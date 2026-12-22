@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { env, once } from "node:process";
+import process from "node:process";
+const { env } = process;
 import { dispatch } from "./index.ts";
 import { handle } from "./app.ts";
 import { Recovery } from "./migrations.ts";
@@ -70,4 +71,4 @@ const server = createServer(async (req,res) => {
 });
 server.listen(Number(env.PORT || 8080), env.HOST || "127.0.0.1");
 for (const signal of ["SIGTERM","SIGINT"])
-  once(signal, () => server.close(() => { void pending.then(() => database.close()); }));
+  process.once(signal, () => server.close(() => { void pending.then(() => database.close()); }));
