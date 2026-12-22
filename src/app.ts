@@ -1,3 +1,4 @@
+import { version, type Recovery } from "./migrations.ts";
 import {
   DEFAULT_LANGUAGE,
   negotiatedLanguage,
@@ -52,12 +53,17 @@ type Result = {
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
-function failure(e: unknown, locale: Language) {
+function failure(e: unknown, request: Request, locale: Language) {
+  const envelope = /^\/api\/(health$|migrations\/|updates\/|recovery\/)/.test(
+    new URL(request.url).pathname,
+  )
+    ? version
+    : { api_version: "1" };
   const error = e instanceof Failure ? e.message : "Internal error";
   return Response.json(
     {
       ok: false,
-      api_version: "1",
+      ...envelope,
       error,
       message: errorMessage(locale, error),
       locale,
@@ -71,6 +77,7 @@ export async function handle(
   env: Config = {},
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
+  recovery?: Recovery,
 ) {
   let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
   try {
@@ -102,9 +109,23 @@ export async function handle(
     locale = normalizeLanguage(b.locale) ?? locale;
     const result = await run(async () => {
       try {
-        return await route(request, url.pathname, b, s, env, atomic, locale);
+        await recovery?.boot(
+          method === "POST" &&
+            url.pathname === "/api/migrations/run" &&
+            b.dry_run === true,
+        );
+        return await route(
+          request,
+          url.pathname,
+          b,
+          s,
+          env,
+          atomic,
+          locale,
+          recovery,
+        );
       } catch (e) {
-        return failure(e, locale);
+        return failure(e, request, locale);
       }
     });
     if (result instanceof Response) return result;
@@ -118,7 +139,7 @@ export async function handle(
       { headers },
     );
   } catch (e) {
-    return failure(e, locale);
+    return failure(e, request, locale);
   }
 }
 async function route(
@@ -129,6 +150,7 @@ async function route(
   env: Config,
   atomic: Atomic,
   locale: Language,
+  recovery?: Recovery,
 ): Promise<Result> {
   const method = req.method,
     action = method + " " + path;
@@ -181,6 +203,8 @@ async function route(
           : null,
     };
   }
+  if (action === "GET /api/health" && recovery)
+    return { data: recovery.health() };
   if (action === "GET /api/capabilities")
     return {
       data: {
@@ -189,6 +213,7 @@ async function route(
           "licenses.verify",
           "licenses.redeem",
           "licenses.offline",
+          ...version.capabilities,
         ],
         plans,
         products,
@@ -234,6 +259,13 @@ async function route(
       return auth;
     }
   }
+  const operation = await recovery?.route(action, b);
+  if (operation) return { data: operation };
+  check(
+    !recovery?.safe || method === "GET",
+    "Blasto Admin is in safe mode",
+    503,
+  );
   if (action === "GET /api/admin/overview") {
     const rows = licenses()
       .map(summary)

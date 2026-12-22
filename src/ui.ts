@@ -406,7 +406,7 @@ function updateLabels() {
     team: t("team"),
     enterprise: t("enterprise"),
   };
-  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings")];
+  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery")];
   labels = { products: t("productsTitle"), bundles: t("bundles"), deals: t("deals") };
 }
 let names, tabs, labels;
@@ -655,6 +655,33 @@ async function render() {
       ]),
       t("noEvents"),
     );
+  } else if (tab === 5) {
+    const [status, updates, history] = await Promise.all([
+      api("migrations/status"), api("updates/components"), api("recovery/snapshots"),
+    ]);
+    const watch = status.watchdog;
+    buttons = status.safe_mode
+      ? btn(t("validateResume"), "resume", true)
+      : btn(t("createSnapshot"), "snapshot", true);
+    function snapshotLabel(label) {
+      const match = /^Before schema v(\d+)$/.exec(label);
+      return match ? t("beforeSchema", { version: match[1] }) : catalogLabel(label);
+    }
+    content =
+      '<div class="pad"><h2>' + t("adminSchema", { version: status.schema_version }) +
+      '</h2><p>' + t("watchdog") + " · " + badge(status.safe_mode ? "safe_mode" : "monitoring") +
+      " · " + t("rollbackThreshold", { count: watch.threshold, minutes: watch.window_ms / 60000 }) + "</p>" +
+      (status.safe_mode ? "<p>" + t("writesPaused", { reason: esc(t(status.recovery_status)) }) + "</p>" : "") +
+      '</div><h2 class="pad">' + t("componentUpdates") + '</h2>' +
+      table([t("component"), t("health"), t("rollout"), t("recentCrashes")],
+        updates.components.map(c => [esc(c.component), badge(c.health), esc(t(c.rollout_status)), c.crashes]), t("noReports")) +
+      '<h2 class="pad">' + t("snapshots") + '</h2>' +
+      table([t("snapshot"), t("created"), t("schema"), t("restore")],
+        history.snapshots.map(s => [esc(snapshotLabel(s.label)) + (s.is_last_known_good ? " · " + t("lastGood") : ""),
+          date(s.created_at), s.schema_version, btn(t("rollback"), "rollback:" + esc(s.id))]), t("noSnapshots")) +
+      '<h2 class="pad">' + t("migrationHistory") + '</h2>' +
+      table([t("version"), t("migration"), t("applied"), t("status")],
+        status.migrations.map(m => [m.version, esc(t(m.name)), date(m.applied_at), badge(m.status)]), t("noMigrations"));
   } else {
     const outbox =
       (await admin("outbox")).outbox
@@ -990,6 +1017,16 @@ document.onclick = async (e) => {
   if (!a) return;
   const [act, id, item] = a.split(":");
   try {
+    if (["snapshot", "rollback", "resume"].includes(act)) {
+      if (act === "rollback") {
+        if (!confirm(t("confirmRollback"))) return;
+        await api("recovery/rollback", { snapshot_id: id });
+      } else if (act === "resume") {
+        await api("migrations/run", {});
+      } else await api("recovery/snapshots", {});
+      await render();
+      return toast(t({ snapshot: "snapshotCreated", rollback: "snapshotRestored", resume: "writesResumed" }[act]));
+    }
     if (act === "close") {
       modal.close();
       modal.replaceChildren();

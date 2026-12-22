@@ -1,0 +1,459 @@
+import { bool, check, choice, Failure, str, type Body } from "./input.ts";
+
+export const version = {
+  api_version: "2026-12-22",
+  capabilities: [
+    "component_auto_updates",
+    "versioned_migrations",
+    "crash_recovery_rollback",
+  ],
+};
+const components = ["core", "admin", "bots", "vibe", "pulse"];
+const threshold = 3,
+  windowMs = 300000;
+const bootstrap = [
+  "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at INTEGER NOT NULL,status TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS migration_locks(lock_key TEXT PRIMARY KEY,owner TEXT NOT NULL,acquired_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS system_snapshots(id TEXT PRIMARY KEY,label TEXT NOT NULL,schema_version INTEGER NOT NULL,state_json TEXT NOT NULL,checksum TEXT NOT NULL,created_at INTEGER NOT NULL,is_last_known_good INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS snapshot_chunks(snapshot_id TEXT NOT NULL,part INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(snapshot_id,part))",
+  "CREATE TABLE IF NOT EXISTS recovery_events(id TEXT PRIMARY KEY,kind TEXT NOT NULL,component TEXT NOT NULL,message TEXT NOT NULL,snapshot_id TEXT,details_json TEXT NOT NULL,created_at INTEGER NOT NULL)",
+];
+// Append only. Keep old readers working even after a data rollback.
+export const migrations = [
+  {
+    version: 1,
+    name: "Snapshot history",
+    sql: "CREATE INDEX IF NOT EXISTS snapshot_history ON system_snapshots(created_at DESC)",
+  },
+  {
+    version: 2,
+    name: "Component crash history",
+    sql: "CREATE INDEX IF NOT EXISTS crash_history ON recovery_events(kind,component,created_at)",
+  },
+];
+const prefixes = ["tenant:", "license:", "code:", "audit:"];
+const safeKey = "recovery:safe";
+const pendingKey = "recovery:pending";
+type PendingRecovery = { reason: string; component: string };
+export async function checksum(data: string) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(data),
+  );
+  return Array.from(new Uint8Array(bytes), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+}
+function capture(kv: SyncKvStorage) {
+  const entries = prefixes.flatMap((prefix) => Array.from(kv.list({ prefix })));
+  const billing = kv.get("billing"); // Includes deals, policy and bundles.
+  if (billing !== undefined) entries.push(["billing", billing]);
+  return entries;
+}
+type Snapshot = {
+  id: string;
+  label: string;
+  schema_version: number;
+  checksum: string;
+  created_at: number;
+  is_last_known_good: number;
+};
+const fields = "id,label,schema_version,checksum,created_at,is_last_known_good";
+export class Recovery {
+  private ready = false;
+  private initialized = false;
+  constructor(
+    private storage: DurableObjectStorage,
+    private steps = migrations,
+  ) {}
+  private get kv() {
+    return this.storage.kv;
+  }
+  private query<T extends Record<string, SqlStorageValue>>(
+    sql: string,
+    ...args: SqlStorageValue[]
+  ) {
+    return this.storage.sql.exec<T>(sql, ...args).toArray();
+  }
+  get safe() {
+    return !!this.kv.get(safeKey);
+  }
+  private history() {
+    return this.query<{
+      version: number;
+      name: string;
+      checksum: string;
+      status: string;
+      applied_at: number;
+    }>("SELECT * FROM schema_migrations ORDER BY version");
+  }
+  private get schema() {
+    return this.history().at(-1)?.version ?? 0;
+  }
+  private event(
+    kind: string,
+    id: string | null = null,
+    component = "admin",
+    details: Body = {},
+  ) {
+    this.query(
+      "INSERT INTO recovery_events VALUES(?,?,?,?,?,?,?)",
+      crypto.randomUUID(),
+      kind,
+      component,
+      kind.replaceAll("_", " "),
+      id,
+      JSON.stringify(details),
+      Date.now(),
+    );
+  }
+  private async snapshot(label: string, guard?: () => void, promote = true) {
+    const id = crypto.randomUUID(),
+      schema = this.schema,
+      json = JSON.stringify(capture(this.kv)),
+      hash = await checksum(json);
+    this.storage.transactionSync(() => {
+      guard?.();
+      // Stay below SQLite's row limit for large catalogs and audit histories.
+      let state = json;
+      if (json.length > 400000) {
+        let part = 0;
+        for (let start = 0; start < json.length;) {
+          let end = Math.min(start + 400000, json.length);
+          if (/[\uD800-\uDBFF]/.test(json[end - 1])) end--;
+          this.query(
+            "INSERT INTO snapshot_chunks VALUES(?,?,?)",
+            id,
+            part++,
+            json.slice(start, end),
+          );
+          start = end;
+        }
+        state = JSON.stringify({ chunks: part });
+      }
+      if (promote)
+        this.query(
+          "UPDATE system_snapshots SET is_last_known_good=0 WHERE is_last_known_good=1",
+        );
+      this.query(
+        "INSERT INTO system_snapshots VALUES(?,?,?,?,?,?,?)",
+        id,
+        label,
+        schema,
+        state,
+        hash,
+        Date.now(),
+        Number(promote),
+      );
+      this.event("snapshot_created", id);
+    });
+    return id;
+  }
+  private async restore(id?: string, recovery?: PendingRecovery) {
+    const [row] = this.query<Snapshot & { state_json: string }>(
+      "SELECT * FROM system_snapshots WHERE " +
+        (id ? "id=?" : "is_last_known_good=1"),
+      ...(id ? [id] : []),
+    );
+    check(row, "Snapshot unavailable", 404);
+    let state = row.state_json;
+    if (state.startsWith("{")) {
+      const chunks = this.query<{ payload: string }>(
+        "SELECT payload FROM snapshot_chunks WHERE snapshot_id=? ORDER BY part",
+        row.id,
+      );
+      check(
+        chunks.length === JSON.parse(state).chunks,
+        "Incomplete snapshot",
+        409,
+      );
+      state = chunks.map((c) => c.payload).join("");
+    }
+    check(
+      row.checksum === (await checksum(state)),
+      "Snapshot checksum mismatch",
+      409,
+    );
+    const entries = JSON.parse(state);
+    check(
+      Array.isArray(entries) &&
+        entries.every(
+          (pair) =>
+            Array.isArray(pair) &&
+            pair.length === 2 &&
+            typeof pair[0] === "string" &&
+            (pair[0] === "billing" ||
+              prefixes.some((p) => pair[0].startsWith(p))),
+        ),
+      "Invalid snapshot",
+      409,
+    );
+    const current = capture(this.kv);
+    // Preserve newer data for owner review without marking it as healthy.
+    if (recovery && JSON.stringify(current) !== state)
+      await this.snapshot(
+        "Before automatic rollback (unverified)",
+        undefined,
+        false,
+      );
+    this.storage.transactionSync(() => {
+      for (const [key] of current) this.kv.delete(key);
+      for (const [key, value] of entries) this.kv.put(key, value);
+      this.query(
+        "UPDATE system_snapshots SET is_last_known_good=(id=?)",
+        row.id,
+      );
+      this.event("rollback", row.id);
+      if (recovery) {
+        this.event(recovery.reason, row.id, recovery.component);
+        this.kv.delete(pendingKey);
+      }
+    });
+    return row.id;
+  }
+  private async recover(reason: string, component = "admin") {
+    const recovery = { reason, component };
+    this.storage.transactionSync(() => {
+      this.kv.put(safeKey, reason);
+      this.kv.put(pendingKey, recovery);
+    });
+    try {
+      return await this.restore(undefined, recovery);
+    } catch {
+      this.kv.put(safeKey, "rollback_failed");
+      this.kv.delete(pendingKey);
+      try {
+        this.event("rollback_failed", null, component, { reason });
+      } catch {
+        /* SQL bootstrap may itself have failed. */
+      }
+      return null;
+    }
+  }
+  async boot(preview = false) {
+    if (this.ready) return;
+    try {
+      for (const sql of bootstrap) this.query(sql);
+      this.initialized = true;
+      if (preview) return;
+      const pending = this.kv.get<PendingRecovery>(pendingKey);
+      if (pending) await this.recover(pending.reason, pending.component);
+      else if (!this.safe) await this.run(false);
+      this.ready = true;
+    } catch (e) {
+      if (e instanceof Failure && e.status === 423) throw e;
+      if (!this.safe) await this.recover("boot_failed");
+      this.ready = this.initialized;
+    }
+  }
+  private async run(dry: boolean) {
+    const owner = crypto.randomUUID(),
+      now = Date.now();
+    const lease = () =>
+      this.query(
+        "SELECT owner FROM migration_locks WHERE lock_key='schema' AND expires_at>?",
+        Date.now(),
+      )[0]?.owner;
+    this.storage.transactionSync(() => {
+      check(!lease(), "Migration locked", 423);
+      this.query(
+        "INSERT OR REPLACE INTO migration_locks VALUES('schema',?,?,?)",
+        owner,
+        now,
+        now + 60000,
+      );
+    });
+    try {
+      const guard = () =>
+        check(lease() === owner, "Migration lease expired", 423);
+      const history = this.history();
+      const plan = await Promise.all(
+        this.steps.map(async (step) => ({
+          ...step,
+          checksum: await checksum(JSON.stringify(step)),
+        })),
+      );
+      check(
+        plan.every((s, i) => s.version === i + 1) &&
+          history.every(
+            (h, i) =>
+              h.version === i + 1 &&
+              h.status === "applied" &&
+              h.checksum === plan[i]?.checksum &&
+              h.name === plan[i].name,
+          ),
+        "Migration checksum or history mismatch",
+        409,
+      );
+      const pending = plan.slice(history.length);
+      if (pending.length && !dry) {
+        try {
+          await this.snapshot("Before schema v" + pending[0].version, guard);
+        } catch (e) {
+          if (e instanceof Failure) throw e;
+          // No step started. Never overwrite intact data with an older backup.
+          this.kv.put(safeKey, "snapshot_failed");
+          throw new Failure("Pre-migration snapshot failed", 503);
+        }
+      }
+      const preview = new Error();
+      try {
+        this.storage.transactionSync(() => {
+          guard();
+          for (const step of pending) {
+            this.query(step.sql);
+            this.query(
+              "INSERT INTO schema_migrations VALUES(?,?,?,?,?)",
+              step.version,
+              step.name,
+              step.checksum,
+              Date.now(),
+              "applied",
+            );
+          }
+          if (dry) throw preview;
+          if (this.safe) {
+            this.kv.delete(safeKey);
+            this.event("resumed");
+          }
+          if (pending.length)
+            this.event("migrated", null, "admin", { version: this.schema });
+        });
+      } catch (e) {
+        if (e !== preview) throw e;
+      }
+      return {
+        dry_run: dry,
+        pending: pending.map((s) => s.version),
+        schema_version: this.schema,
+      };
+    } catch (e) {
+      if (!dry && !this.safe && !(e instanceof Failure && e.status === 423))
+        await this.recover("migration_failed");
+      throw e instanceof Failure ? e : new Failure("Migration failed", 500);
+    } finally {
+      this.query(
+        "DELETE FROM migration_locks WHERE lock_key='schema' AND owner=?",
+        owner,
+      );
+    }
+  }
+  health() {
+    let schema_version = 0,
+      last_known_good_snapshot: string | null = null;
+    if (this.initialized) {
+      schema_version = this.schema;
+      last_known_good_snapshot =
+        this.query<Snapshot>(
+          "SELECT id FROM system_snapshots WHERE is_last_known_good=1",
+        )[0]?.id ?? null;
+    }
+    return {
+      ...version,
+      schema_version,
+      safe_mode: this.safe,
+      last_known_good_snapshot,
+      recovery_status: this.kv.get<string>(safeKey) ?? "healthy",
+    };
+  }
+  private summary() {
+    const since = Date.now() - windowMs;
+    return components.map((component) => {
+      const crashes = Number(
+        this.query(
+          "SELECT count(*) AS n FROM recovery_events WHERE kind='crash' AND component=? AND created_at>=? AND rowid>coalesce((SELECT max(rowid) FROM recovery_events WHERE kind='resumed'),0)",
+          component,
+          since,
+        )[0].n,
+      );
+      const local = component === "admin";
+      return {
+        component,
+        crashes,
+        health:
+          local && this.safe
+            ? "safe_mode"
+            : crashes
+              ? "degraded"
+              : local
+                ? "healthy"
+                : "unknown",
+        rollout_status: this.safe
+          ? "paused"
+          : crashes
+            ? "held"
+            : local
+              ? "current"
+              : "unknown",
+      };
+    });
+  }
+  async route(action: string, b: Body) {
+    switch (action) {
+      case "GET /api/migrations/status":
+        return {
+          ...this.health(),
+          migrations: this.history(),
+          watchdog: {
+            threshold,
+            window_ms: windowMs,
+            components: this.summary(),
+          },
+          events: this.query(
+            "SELECT kind,component,snapshot_id,created_at FROM recovery_events ORDER BY rowid DESC LIMIT 20",
+          ),
+        };
+      case "POST /api/migrations/run":
+        return {
+          ...version,
+          ...(await this.run(
+            b.dry_run === undefined ? false : bool(b.dry_run),
+          )),
+        };
+      case "GET /api/updates/components":
+        return { ...version, components: this.summary() };
+      case "GET /api/recovery/snapshots":
+        return {
+          ...version,
+          snapshots: this.query<Snapshot>(
+            "SELECT " +
+              fields +
+              " FROM system_snapshots ORDER BY created_at DESC,rowid DESC",
+          ),
+        };
+      case "POST /api/recovery/snapshots": {
+        check(!this.safe, "Cannot promote a snapshot in safe mode", 409);
+        const id = await this.snapshot(
+          b.label === undefined ? "Manual snapshot" : str(b.label, 1, 100),
+        );
+        return {
+          ...version,
+          snapshot_id: id,
+          snapshot: this.query<Snapshot>(
+            "SELECT " + fields + " FROM system_snapshots WHERE id=?",
+            id,
+          )[0],
+        };
+      }
+      case "POST /api/recovery/rollback": {
+        const snapshot_id = await this.restore(
+          b.snapshot_id === undefined ? undefined : str(b.snapshot_id, 1, 100),
+        );
+        return { ...this.health(), snapshot_id };
+      }
+      case "POST /api/recovery/crash-report": {
+        const component =
+          b.component === undefined ? "admin" : choice(b.component, components);
+        this.event("crash", null, component);
+        const crashes = this.summary().find(
+          (c) => c.component === component,
+        )!.crashes;
+        const snapshot_id =
+          crashes >= threshold && !this.safe
+            ? await this.recover("crash_loop", component)
+            : null;
+        return { ...this.health(), component, crashes, threshold, snapshot_id };
+      }
+    }
+  }
+}

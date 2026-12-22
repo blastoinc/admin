@@ -49,7 +49,12 @@ function client(env = {}, language = "en") {
     );
     const data = await res.json();
     assert.equal(res.status, status, path + " " + JSON.stringify(data));
-    assert.equal(data.api_version, "1");
+    assert.equal(
+      data.api_version,
+      /^(health$|migrations\/|updates\/|recovery\/)/.test(path)
+        ? "2026-12-22"
+        : "1",
+    );
     const header = res.headers.get("set-cookie");
     if (header) {
       assert.match(header, /HttpOnly.*SameSite=Lax.*Secure/);
