@@ -490,7 +490,7 @@ test("negotiated session, localized errors and optional email locale preserve AP
   assert.equal((await api("auth/session")).locale, "es");
   const denied = await api("admin/overview", undefined, 401);
   assert.equal(denied.error, "Sign in required");
-  assert.equal(denied.message, "Inicia sesión");
+  assert.equal(denied.message, "Inicie sesión");
   await setup();
   const { license } = await api("admin/licenses", {
     plan: "trial",

@@ -267,7 +267,7 @@ if (DatabaseSync) {
     assert.deepEqual(denied.capabilities, version.capabilities);
     assert.equal(denied.error, "Sign in required");
     assert.equal(denied.locale, "es");
-    assert.equal(denied.message, "Inicia sesión");
+    assert.equal(denied.message, "Inicie sesión");
     await setup();
     await api("migrations/run", { dry_run: 1 }, 400);
     await api("recovery/crash-report", { component: "other" }, 400);
