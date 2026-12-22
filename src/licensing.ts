@@ -118,7 +118,7 @@ export function describe(
     grace_until: null,
     tenant_id: p.tenant_id,
     license_id: p.license_id,
-  };
+  } as const;
 }
 export async function verifyOffline(
   value: string,

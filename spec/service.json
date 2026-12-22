@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/blasto-admin",
-  "revision": 3,
+  "revision": 4,
   "purpose": "Blasto Admin manages tenant licenses, redeem codes and the public product catalog.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -53,6 +53,7 @@
     "auth": {
       "type": "cookie",
       "name": "blasto_session",
+      "local_mode": "BLASTO_LOCAL_MODE=true on loopback permits session cookies without Secure and credentialed API CORS with OPTIONS for HTTP(S) loopback origins.",
       "role": "owner",
       "optional_factor": "totp",
       "mechanisms": [

@@ -11,6 +11,8 @@ npm ci
 node --env-file=.env --loader ./scripts/loader.mjs src/server.ts
 ```
 
+For local HTTP setup, set `BLASTO_LOCAL_MODE=true` in .env before starting. Keep HOST=127.0.0.1 and ADMIN_PUBLIC_URL=http://localhost:8080. Both the public URL and incoming Host must use localhost, a subdomain of localhost, 127.0.0.1 or [::1]. The API then omits Secure from HttpOnly, SameSite=Lax session cookies and permits credentialed CORS from HTTP and HTTPS loopback origins on any port. Use the same hostname for the dashboard and API so SameSite cookies work. Enable this only when you trust other local services. Leave it disabled for production. Owner authentication and Ed25519 signing and verification remain required.
+
 The source loader needs the development TypeScript package. With variables already exported, use `npm start`. Open http://localhost:8080 for local setup. On a VPS, use a dedicated unprivileged service account, a persistent working directory, a process supervisor and a loopback reverse proxy. SIGTERM and SIGINT stop new connections and drain queued operations. GET /healthz checks the HTTP process. GET /api/health reports migration and recovery state.
 
 ## Docker and Compose

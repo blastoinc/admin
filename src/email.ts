@@ -8,6 +8,7 @@ export interface Config {
   LICENSE_OFFLINE_GRACE_HOURS?: string;
   EMAIL_FROM?: string;
   ADMIN_PUBLIC_URL?: string;
+  BLASTO_LOCAL_MODE?: string;
   LICENSE_SIGNING_SECRET?: string;
 }
 export async function deliver(

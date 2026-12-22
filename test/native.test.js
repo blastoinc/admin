@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register, isBuiltin } from "node:module";
+import { register } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
@@ -8,8 +8,9 @@ register("../scripts/loader.mjs", import.meta.url);
 const { localObjects, s3 } = await import("../src/adapters/object-storage.ts");
 const { smtp } = await import("../src/adapters/email.ts");
 
+const { DatabaseSync } = await import("node:sqlite").catch(() => ({}));
 test("SQLite persists committed values and rolls back failed writes", {
-  skip: !isBuiltin("node:sqlite"),
+  skip: !DatabaseSync,
 }, async (t) => {
   const { sqlite } = await import("../src/adapters/storage.ts");
   const { Recovery } = await import("../src/migrations.ts");

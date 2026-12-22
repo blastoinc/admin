@@ -85,6 +85,7 @@ export async function authenticate(
   request: Request,
   path: string,
   b: Body,
+  secure = true,
 ) {
   const owner = store.get<Owner>("owner");
   const id = request.headers
@@ -99,7 +100,6 @@ export async function authenticate(
     session.generation === owner.generation &&
     session.until > Date.now()
   );
-  const secure = new URL(request.url).protocol === "https:";
   function login(user: Owner) {
     const sid = token();
     for (const [k, s] of store.list<{ until: number }>({ prefix: "session:" }))

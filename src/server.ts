@@ -45,6 +45,7 @@ const server = createServer(async (req,res) => {
     const headers = new Headers();
     for (const [name,value] of Object.entries(req.headers))
       if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+    if (!headers.has("host")) throw Error("Missing host");
     const body = new Uint8Array(65536);
     let size = 0;
     for await (const chunk of req) {

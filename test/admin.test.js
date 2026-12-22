@@ -64,6 +64,7 @@ function client(env = {}, language = "en") {
   }
   return {
     api,
+    fetch: (request) => app.fetch(request),
     setup: () => api("auth/setup", user),
     restart: () => (app = new AdminDO(state, env)),
   };
@@ -534,6 +535,7 @@ test("signed check-in enforces payment, revocation, expiry and offline deadlines
     api("v1/licenses/checkin", { license_key: license.license_key }, status);
   const active = await verifyManifest((await checkin()).signed, pub);
   assert.equal(active.state, "active");
+  assert.equal(active.renewUrl, "https://admin.blasto.dev");
   assert.equal(active.offlineGraceHours, 72);
   assert.equal(await verifyManifest("A" + (await checkin()).signed, pub), null);
   const next = Date.parse(active.nextCheckInAt);
@@ -568,4 +570,79 @@ test("signed check-in enforces payment, revocation, expiry and offline deadlines
     status: "restore", expires_at: new Date(Date.now() + day).toISOString(),
   });
   assert.equal((await api(endpoint, {license_key: renewed.license.license_key})).state, "active");
+});
+
+test("local CORS requires opt-in and loopback on both sides", async () => {
+  const local = client({ BLASTO_LOCAL_MODE: "true" });
+  const preflight = (app, host, origin, incoming = host) =>
+    app.fetch(new Request("http://" + host + "/api/admin/overview", {
+      method: "OPTIONS",
+      headers: {
+        host: incoming, origin,
+        "Access-Control-Request-Method": "PATCH",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    }));
+  const origin = "http://localhost:5173";
+  for (const host of ["localhost", "app.localhost", "127.0.0.1", "[::1]"]) {
+    const res = await preflight(local, host, origin);
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get("access-control-allow-origin"), origin);
+    assert.equal(res.headers.get("access-control-allow-credentials"), "true");
+    assert.match(res.headers.get("access-control-allow-methods"), /PATCH/);
+    assert.match(res.headers.get("access-control-allow-headers"), /content-type/i);
+  }
+  for (const args of [
+    [client(), "localhost", origin],
+    [local, "localhost.example", origin],
+    [local, "localhost", origin, "public.example"],
+    [local, "localhost", "http://localhost.example"],
+    [local, "localhost", "null"],
+  ]) {
+    const res = await preflight(...args);
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.has("access-control-allow-origin"), false);
+  }
+});
+
+test("local HTTP preserves owner and check-in requirements", async () => {
+  const local = client({ BLASTO_LOCAL_MODE: "true" });
+  const origin = "http://ui.localhost:5173";
+  let cookie = "";
+  function request(path, body) {
+    return local.fetch(new Request("http://localhost:8080/api/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { origin, cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+  }
+  const denied = await request("admin/overview");
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("access-control-allow-origin"), origin);
+  const setup = await request("auth/setup", user);
+  assert.equal(setup.status, 200);
+  const header = setup.headers.get("set-cookie");
+  assert.match(header, /HttpOnly.*SameSite=Lax/);
+  assert.doesNotMatch(header, /Secure/i);
+  cookie = header.split(";")[0];
+  const issued = await request("admin/licenses", { plan: "trial", email });
+  const { license } = await issued.json();
+  const result = await request("v1/licenses/checkin", { license_key: license.license_key });
+  assert.equal(result.status, 503);
+  const logout = await request("auth/logout", {});
+  assert.doesNotMatch(logout.headers.get("set-cookie"), /Secure/i);
+});
+
+test("HTTP keeps Secure by default and on public hosts", async () => {
+  for (const [host, env] of [
+    ["localhost", {}],
+    ["admin.example", { BLASTO_LOCAL_MODE: "true" }],
+  ]) {
+    const res = await client(env).fetch(new Request("http://" + host + "/api/auth/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(user),
+    }));
+    assert.match(res.headers.get("set-cookie"), /; Secure/);
+  }
 });

@@ -77,6 +77,18 @@ function failure(e: unknown, request: Request, locale: Language) {
     { status: e instanceof Failure ? e.status : 500 },
   );
 }
+// Native requests use ADMIN_PUBLIC_URL, so also check the incoming Host.
+const loopback = /^(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+function localOrigin(origin: string) {
+  try {
+    const url = new URL(origin);
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === origin && loopback.test(url.host);
+  } catch {
+    return false;
+  }
+}
+
 export async function handle(
   request: Request,
   s: KeyValues,
@@ -86,13 +98,33 @@ export async function handle(
   recovery?: Recovery,
 ) {
   let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
+  const url = new URL(request.url);
+  const method = request.method;
+  const origin = request.headers.get("origin");
+  const local = env.BLASTO_LOCAL_MODE === "true" && localOrigin(url.origin) &&
+    loopback.test(request.headers.get("host") ?? url.host);
+  const cors = local && origin !== null && localOrigin(origin);
+  function finish(response: Response) {
+    if (local) response.headers.append("Vary", "Origin");
+    if (cors) {
+      response.headers.set("Access-Control-Allow-Origin", origin);
+      response.headers.set("Access-Control-Allow-Credentials", "true");
+    }
+    return response;
+  }
   try {
-    const url = new URL(request.url),
-      method = request.method;
+    if (method === "OPTIONS" && cors) {
+      return finish(new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE",
+          "Access-Control-Allow-Headers": "Content-Type",
+        },
+      }));
+    }
     let b: Body = {};
     if (method !== "GET") {
-      const origin = request.headers.get("origin");
-      check(!origin || origin === url.origin, "Cross-origin request", 403);
+      check(origin === null || origin === url.origin || cors, "Cross-origin request", 403);
       check(
         Number(request.headers.get("content-length") || 0) <= 65536,
         "Payload too large",
@@ -122,7 +154,8 @@ export async function handle(
         );
         return await route(
           request,
-          url.pathname,
+          url,
+          local,
           b,
           s,
           env,
@@ -134,29 +167,30 @@ export async function handle(
         return failure(e, request, locale);
       }
     });
-    if (result instanceof Response) return result;
+    if (result instanceof Response) return finish(result);
     const delivery = result.mail
       ? await deliver(env, s, ...result.mail)
       : undefined;
     const headers = new Headers({ "Cache-Control": "no-store" });
     if (result.blocked)
-      return Response.json({
+      return finish(Response.json({
         ...result.data, ok: false, api_version: "1", locale,
         code: "LICENSE_SUSPENDED", error: "LICENSE_SUSPENDED",
         message: errorMessage(locale, "LICENSE_SUSPENDED"),
-      }, { status: 402, headers });
+      }, { status: 402, headers }));
     if (result.cookie) headers.set("Set-Cookie", result.cookie);
-    return Response.json(
+    return finish(Response.json(
       { ok: true, api_version: "1", ...result.data, delivery },
       { headers },
-    );
+    ));
   } catch (e) {
-    return failure(e, request, locale);
+    return finish(failure(e, request, locale));
   }
 }
 async function route(
   req: Request,
-  path: string,
+  url: URL,
+  local: boolean,
   b: Body,
   s: KeyValues,
   env: Config,
@@ -164,7 +198,8 @@ async function route(
   locale: Language,
   recovery?: Recovery,
 ): Promise<Result> {
-  const method = req.method,
+  const path = url.pathname,
+    method = req.method,
     action = method + " " + path;
   const all = <T>(prefix: string, limit?: number) =>
     Array.from(
@@ -287,7 +322,7 @@ async function route(
   }
   const redeem = action === "POST /api/licenses/redeem";
   if (!redeem) {
-    const auth = await authenticate(s, req, action, b);
+    const auth = await authenticate(s, req, action, b, !local);
     if (auth) {
       if (method === "POST") audit();
       if (action === "GET /api/auth/session")
