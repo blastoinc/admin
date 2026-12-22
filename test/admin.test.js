@@ -7,7 +7,7 @@ const { totp } = await import("../src/auth.ts");
 const { verifyOffline, day } = await import("../src/licensing.ts");
 const user = { username: "owner", password: "test password" };
 const email = "test@blasto.dev";
-function client(env = {}) {
+function client(env = {}, language = "en") {
   const map = new Map();
   const storage = {
     transactionSync: (fn) => fn(),
@@ -39,7 +39,11 @@ function client(env = {}) {
     const res = await app.fetch(
       new Request("https://admin.blasto.dev/api/" + path, {
         method,
-        headers: { cookie, "Content-Type": "application/json" },
+        headers: {
+          cookie,
+          "Accept-Language": language,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify(body),
       }),
     );
@@ -479,4 +483,36 @@ test("v5 service contract matches discovery and protects every owner route", asy
         method,
       );
   }
+});
+
+test("negotiated session, localized errors and optional email locale preserve API v1", async () => {
+  const { api, setup } = client({}, "en;q=.2, es-MX;q=.9");
+  assert.equal((await api("auth/session")).locale, "es");
+  const denied = await api("admin/overview", undefined, 401);
+  assert.equal(denied.error, "Sign in required");
+  assert.equal(denied.message, "Inicia sesión");
+  await setup();
+  const { license } = await api("admin/licenses", {
+    plan: "trial",
+    email,
+    send_email: true,
+    locale: "en-GB",
+  });
+  const { license: extended } = await api(
+    "admin/licenses/" + license.id + "/extend",
+    {
+      days: 14,
+      send_email: true,
+    },
+  );
+  const subjects = (await api("admin/outbox")).outbox.map((m) => m.subject);
+  assert.ok(subjects.some((text) => text.startsWith("Welcome to Blasto")));
+  const expiry = new Intl.DateTimeFormat("es-ES", {
+    dateStyle: "medium",
+    timeStyle: "medium",
+    timeZone: "UTC",
+  }).format(new Date(extended.expires_at));
+  assert.ok(
+    subjects.includes("Prueba de Blasto ampliada hasta el " + expiry + " UTC"),
+  );
 });
