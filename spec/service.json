@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/blasto-admin",
-  "revision": 1,
+  "revision": 2,
   "purpose": "Blasto Admin manages tenant licenses, redeem codes and the public product catalog.",
   "runtime": [
     "cloudflare-worker"
@@ -65,7 +65,23 @@
       ]
     }
   },
+  "i18n": {
+    "spec": "i18n.json",
+    "supported_languages": ["en", "es"],
+    "default_language": "en",
+    "intl_locales": { "en": "en-US", "es": "es-ES" }
+  },
   "invariants": [
+    {
+      "id": "localization",
+      "rule": "No hardcoded UI copy. Require 100% nonempty key and placeholder parity in en and es. Prefer optional locale and saved preference over Accept-Language or device languages, falling back to en. Only additive API fields, including session locale and localized error message.",
+      "severity": "must"
+    },
+    {
+      "id": "localized-datetime",
+      "rule": "Use locale-aware Intl.DateTimeFormat for English and Spanish dates and times, including trials, expirations and audit timestamps. No hardcoded English-only formats. Preserve API timestamps.",
+      "severity": "must"
+    },
     {
       "id": "owner-only",
       "rule": "All admin endpoints require an authenticated owner.",

@@ -1,3 +1,11 @@
+import {
+  DEFAULT_LANGUAGE,
+  negotiatedLanguage,
+  normalizeLanguage,
+  type Language,
+} from "./languages.ts";
+import { translate, errorMessage } from "./i18n.ts";
+import { formatDateTime, timestampOptions } from "./datetime.ts";
 import { authenticate, token } from "./auth.ts";
 import {
   products,
@@ -44,16 +52,17 @@ type Result = {
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
-function failure(e: unknown) {
-  if (e instanceof Failure)
-    return Response.json(
-      { ok: false, api_version: "1", error: e.message },
-      { status: e.status },
-    );
-  console.error(e);
+function failure(e: unknown, locale: Language) {
+  const error = e instanceof Failure ? e.message : "Internal error";
   return Response.json(
-    { ok: false, api_version: "1", error: "Internal error" },
-    { status: 500 },
+    {
+      ok: false,
+      api_version: "1",
+      error,
+      message: errorMessage(locale, error),
+      locale,
+    },
+    { status: e instanceof Failure ? e.status : 500 },
   );
 }
 export async function handle(
@@ -63,6 +72,7 @@ export async function handle(
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
 ) {
+  let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
   try {
     const url = new URL(request.url),
       method = request.method;
@@ -89,11 +99,12 @@ export async function handle(
         }
       }
     }
+    locale = normalizeLanguage(b.locale) ?? locale;
     const result = await run(async () => {
       try {
-        return await route(request, url.pathname, b, s, env, atomic);
+        return await route(request, url.pathname, b, s, env, atomic, locale);
       } catch (e) {
-        return failure(e);
+        return failure(e, locale);
       }
     });
     if (result instanceof Response) return result;
@@ -107,7 +118,7 @@ export async function handle(
       { headers },
     );
   } catch (e) {
-    return failure(e);
+    return failure(e, locale);
   }
 }
 async function route(
@@ -117,6 +128,7 @@ async function route(
   s: SyncKvStorage,
   env: Config,
   atomic: Atomic,
+  locale: Language,
 ): Promise<Result> {
   const method = req.method,
     action = method + " " + path;
@@ -217,6 +229,8 @@ async function route(
     const auth = await authenticate(s, req, action, b);
     if (auth) {
       if (method === "POST") audit();
+      if (action === "GET /api/auth/session")
+        return { data: { ...auth.data, locale } };
       return auth;
     }
   }
@@ -358,7 +372,7 @@ async function route(
       data: { code: invite },
       mail:
         to && b.send_email === true
-          ? [to, "Blasto invite code", code]
+          ? [to, translate(locale, "mailInvite"), code]
           : undefined,
     };
   }
@@ -447,7 +461,13 @@ async function route(
       },
       mail:
         b.send_email === true
-          ? [t.email, "Welcome to Blasto • " + plan, l.license_key]
+          ? [
+              t.email,
+              translate(locale, "mailWelcome", {
+                plan: translate(locale, plan),
+              }),
+              l.license_key,
+            ]
           : undefined,
     };
   }
@@ -475,7 +495,12 @@ async function route(
       if (b.send_email === true)
         mail = [
           t.email,
-          "Blasto trial extended until " + l.expires_at,
+          translate(locale, "mailTrial", {
+            expiry: formatDateTime(l.expires_at, locale, {
+              ...timestampOptions,
+              timeZone: "UTC",
+            }),
+          }),
           l.license_key,
         ];
     }
