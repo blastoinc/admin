@@ -398,16 +398,6 @@ const esc = (x) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-<<<<<<< HEAD
-const names = {
-  free_comp: "Free / Comp",
-  trial: "Trial",
-  pro: "Pro",
-  team: "Team",
-  enterprise: "Enterprise",
-};
-const tabs = ["Tenants & Licenses", "Redeem Codes", "Billing & Bundles", "Audit Log", "Settings", "Updates & Recovery"];
-=======
 function updateLabels() {
   names = {
     free_comp: t("free_comp"),
@@ -416,11 +406,10 @@ function updateLabels() {
     team: t("team"),
     enterprise: t("enterprise"),
   };
-  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings")];
+  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery")];
   labels = { products: t("productsTitle"), bundles: t("bundles"), deals: t("deals") };
 }
 let names, tabs, labels;
->>>>>>> origin/main
 let current = 0,
   security,
   licenses = [],
@@ -672,24 +661,27 @@ async function render() {
     ]);
     const watch = status.watchdog;
     buttons = status.safe_mode
-      ? btn("Validate & Resume", "resume", true)
-      : btn("Create Snapshot", "snapshot", true);
+      ? btn(t("validateResume"), "resume", true)
+      : btn(t("createSnapshot"), "snapshot", true);
+    function snapshotLabel(label) {
+      const match = /^Before schema v(\d+)$/.exec(label);
+      return match ? t("beforeSchema", { version: match[1] }) : catalogLabel(label);
+    }
     content =
-      '<div class="pad"><h2>Blasto Admin · Schema v' + status.schema_version + '</h2><p>Watchdog · ' +
-      badge(status.safe_mode ? "Safe mode" : "Monitoring") + " · " + watch.threshold +
-      " crashes per component in " + watch.window_ms / 60000 + " minutes trigger rollback.</p>" +
-      (status.safe_mode ? "<p>Writes paused · " + esc(status.recovery_status) +
-        ". Review the snapshot and resolve the cause before resuming.</p>" : "") +
-      '</div><h2 class="pad">Component updates</h2>' +
-      table(["Component", "Health", "Rollout", "Recent crashes"],
-        updates.components.map(c => [esc(c.component), badge(c.health), esc(c.rollout_status), c.crashes]), "No reports.") +
-      '<h2 class="pad">Snapshots</h2>' +
-      table(["Snapshot", "Created", "Schema", "Restore"],
-        history.snapshots.map(s => [esc(s.label) + (s.is_last_known_good ? " · Last known good" : ""),
-          new Date(s.created_at).toLocaleString(), s.schema_version, btn("Rollback", "rollback:" + esc(s.id))]), "No snapshots.") +
-      '<h2 class="pad">Migration history</h2>' +
-      table(["Version", "Migration", "Applied", "Status"],
-        status.migrations.map(m => [m.version, esc(m.name), new Date(m.applied_at).toLocaleString(), badge(m.status)]), "No migrations.");
+      '<div class="pad"><h2>' + t("adminSchema", { version: status.schema_version }) +
+      '</h2><p>' + t("watchdog") + " · " + badge(status.safe_mode ? "safe_mode" : "monitoring") +
+      " · " + t("rollbackThreshold", { count: watch.threshold, minutes: watch.window_ms / 60000 }) + "</p>" +
+      (status.safe_mode ? "<p>" + t("writesPaused", { reason: esc(t(status.recovery_status)) }) + "</p>" : "") +
+      '</div><h2 class="pad">' + t("componentUpdates") + '</h2>' +
+      table([t("component"), t("health"), t("rollout"), t("recentCrashes")],
+        updates.components.map(c => [esc(c.component), badge(c.health), esc(t(c.rollout_status)), c.crashes]), t("noReports")) +
+      '<h2 class="pad">' + t("snapshots") + '</h2>' +
+      table([t("snapshot"), t("created"), t("schema"), t("restore")],
+        history.snapshots.map(s => [esc(snapshotLabel(s.label)) + (s.is_last_known_good ? " · " + t("lastGood") : ""),
+          date(s.created_at), s.schema_version, btn(t("rollback"), "rollback:" + esc(s.id))]), t("noSnapshots")) +
+      '<h2 class="pad">' + t("migrationHistory") + '</h2>' +
+      table([t("version"), t("migration"), t("applied"), t("status")],
+        status.migrations.map(m => [m.version, esc(t(m.name)), date(m.applied_at), badge(m.status)]), t("noMigrations"));
   } else {
     const outbox =
       (await admin("outbox")).outbox
@@ -1027,13 +1019,13 @@ document.onclick = async (e) => {
   try {
     if (["snapshot", "rollback", "resume"].includes(act)) {
       if (act === "rollback") {
-        if (!confirm("Replace tenants, licenses, billing, codes and audit history with this snapshot? Later changes will be lost.")) return;
+        if (!confirm(t("confirmRollback"))) return;
         await api("recovery/rollback", { snapshot_id: id });
       } else if (act === "resume") {
         await api("migrations/run", {});
       } else await api("recovery/snapshots", {});
       await render();
-      return toast({snapshot:"Snapshot created", rollback:"Snapshot restored", resume:"Writes resumed"}[act]);
+      return toast(t({ snapshot: "snapshotCreated", rollback: "snapshotRestored", resume: "writesResumed" }[act]));
     }
     if (act === "close") {
       modal.close();

@@ -262,7 +262,12 @@ if (DatabaseSync) {
     const { api, setup, storage, restart } = client();
     assert.equal((await api("health")).safe_mode, false);
     await api("migrations/status", undefined, 401);
-    await api("recovery/crash-report", {}, 401);
+    const denied = await api("recovery/crash-report", { locale: "es" }, 401);
+    assert.equal(denied.api_version, version.api_version);
+    assert.deepEqual(denied.capabilities, version.capabilities);
+    assert.equal(denied.error, "Sign in required");
+    assert.equal(denied.locale, "es");
+    assert.equal(denied.message, "Inicia sesión");
     await setup();
     await api("migrations/run", { dry_run: 1 }, 400);
     await api("recovery/crash-report", { component: "other" }, 400);
@@ -303,9 +308,10 @@ if (DatabaseSync) {
       await worker.fetch(new Request("https://admin.blasto.dev/"), {})
     ).text();
     const root = {},
-      document = { querySelector: (s) => (s === "#root" ? root : {}) };
+      document = { documentElement: {}, querySelector: (s) => (s === "#root" ? root : {}) };
     await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
       document,
+      navigator: {},
       fetch,
       confirm: () => true,
       setTimeout: () => 0,
@@ -317,6 +323,8 @@ if (DatabaseSync) {
     assert.match(root.innerHTML, /Watchdog/);
     await click("snapshot");
     assert.match(root.innerHTML, /Manual snapshot/);
+    await document.onchange({ target: { id: "language", value: "es" } });
+    assert.match(root.innerHTML, /Instantánea manual/);
     storage.kv.put("tenant:later", {});
     await click(root.innerHTML.match(/data-act="(rollback:[^"]+)"/)[1]);
     assert.equal(storage.kv.get("tenant:later"), undefined);

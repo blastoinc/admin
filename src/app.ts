@@ -1,6 +1,4 @@
-<<<<<<< HEAD
 import { version, type Recovery } from "./migrations.ts";
-=======
 import {
   DEFAULT_LANGUAGE,
   negotiatedLanguage,
@@ -9,7 +7,6 @@ import {
 } from "./languages.ts";
 import { translate, errorMessage } from "./i18n.ts";
 import { formatDateTime, timestampOptions } from "./datetime.ts";
->>>>>>> origin/main
 import { authenticate, token } from "./auth.ts";
 import {
   products,
@@ -56,35 +53,22 @@ type Result = {
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
-<<<<<<< HEAD
-function failure(e: unknown, request: Request) {
+function failure(e: unknown, request: Request, locale: Language) {
   const envelope = /^\/api\/(health$|migrations\/|updates\/|recovery\/)/.test(
     new URL(request.url).pathname,
   )
     ? version
     : { api_version: "1" };
-  if (e instanceof Failure)
-    return Response.json(
-      { ok: false, ...envelope, error: e.message },
-      { status: e.status },
-    );
-
-  return Response.json(
-    { ok: false, ...envelope, error: "Internal error" },
-    { status: 500 },
-=======
-function failure(e: unknown, locale: Language) {
   const error = e instanceof Failure ? e.message : "Internal error";
   return Response.json(
     {
       ok: false,
-      api_version: "1",
+      ...envelope,
       error,
       message: errorMessage(locale, error),
       locale,
     },
     { status: e instanceof Failure ? e.status : 500 },
->>>>>>> origin/main
   );
 }
 export async function handle(
@@ -125,20 +109,23 @@ export async function handle(
     locale = normalizeLanguage(b.locale) ?? locale;
     const result = await run(async () => {
       try {
-<<<<<<< HEAD
         await recovery?.boot(
           method === "POST" &&
             url.pathname === "/api/migrations/run" &&
             b.dry_run === true,
         );
-        return await route(request, url.pathname, b, s, env, atomic, recovery);
+        return await route(
+          request,
+          url.pathname,
+          b,
+          s,
+          env,
+          atomic,
+          locale,
+          recovery,
+        );
       } catch (e) {
-        return failure(e, request);
-=======
-        return await route(request, url.pathname, b, s, env, atomic, locale);
-      } catch (e) {
-        return failure(e, locale);
->>>>>>> origin/main
+        return failure(e, request, locale);
       }
     });
     if (result instanceof Response) return result;
@@ -152,11 +139,7 @@ export async function handle(
       { headers },
     );
   } catch (e) {
-<<<<<<< HEAD
-    return failure(e, request);
-=======
-    return failure(e, locale);
->>>>>>> origin/main
+    return failure(e, request, locale);
   }
 }
 async function route(
@@ -166,11 +149,8 @@ async function route(
   s: SyncKvStorage,
   env: Config,
   atomic: Atomic,
-<<<<<<< HEAD
-  recovery?: Recovery,
-=======
   locale: Language,
->>>>>>> origin/main
+  recovery?: Recovery,
 ): Promise<Result> {
   const method = req.method,
     action = method + " " + path;
