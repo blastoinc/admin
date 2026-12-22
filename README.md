@@ -31,3 +31,13 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 ## Billing & Bundles
 
 Edit product prices, bundles, promotions and billing rules from the dashboard. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
+
+## Updates & Recovery
+
+Blasto Admin applies append-only SQLite migrations on first use after startup. Each pending batch gets a pre-migration snapshot and runs in a synchronous transaction. Use Node 22.13+ for the SQLite integration tests. Node 20 runs the portable tests.
+
+Create a snapshot after important changes. This makes it the last known good restore point. Rollback replaces tenants, licenses, billing (including deals), redeem codes and audit history. Changes after that snapshot are lost from the live data, including redemption counts. Owner credentials, sessions, signing material, email and migration history remain in place. Review issued licenses and code usage before resuming.
+
+Three owner-reported crashes for one component within five minutes trigger safe mode and automatic rollback. When the live data differs, the engine saves an unverified copy before replacing it. The dashboard shows unknown health for external components without reports. It does not deploy releases. If recovery fails, inspect the snapshot list and restore a verified snapshot. Resolve the cause before choosing **Validate & Resume**. This rechecks migration checksums, applies pending steps and resets the watchdog.
+
+The recovery API uses version `2026-12-22` and Unix millisecond timestamps. Public `GET /api/health` reports recovery state. The other new routes require the owner session. A `POST /api/migrations/run` with `{"dry_run":true}` validates pending SQL in a transaction that rolls back. Omitting `dry_run` applies the plan and resumes writes on success.

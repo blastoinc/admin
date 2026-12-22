@@ -91,7 +91,10 @@
         "billing.catalog",
         "licenses.verify",
         "licenses.redeem",
-        "licenses.offline"
+        "licenses.offline",
+        "component_auto_updates",
+        "versioned_migrations",
+        "crash_recovery_rollback"
       ],
       "envelope": {
         "success_fields": [
@@ -324,6 +327,66 @@
           "method": "DELETE",
           "path": "/api/admin/billing/deals/:id",
           "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "public",
+          "api_version": "2026-12-22"
+        },
+        {
+          "method": "GET",
+          "path": "/api/migrations/status",
+          "auth": "owner",
+          "api_version": "2026-12-22"
+        },
+        {
+          "method": "POST",
+          "path": "/api/migrations/run",
+          "auth": "owner",
+          "api_version": "2026-12-22",
+          "optional_fields": [
+            "dry_run"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/recovery/snapshots",
+          "auth": "owner",
+          "api_version": "2026-12-22"
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/snapshots",
+          "auth": "owner",
+          "api_version": "2026-12-22",
+          "optional_fields": [
+            "label"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/rollback",
+          "auth": "owner",
+          "api_version": "2026-12-22",
+          "optional_fields": [
+            "snapshot_id"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/crash-report",
+          "auth": "owner",
+          "api_version": "2026-12-22",
+          "optional_fields": [
+            "component"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/updates/components",
+          "auth": "owner",
+          "api_version": "2026-12-22"
         }
       ]
     }

@@ -1,3 +1,4 @@
+import { Recovery } from "./migrations.ts";
 import { handle } from "./app.ts";
 import type { Config } from "./email.ts";
 import { html } from "./ui.ts";
@@ -5,10 +6,13 @@ interface Env extends Config {
   ADMIN: DurableObjectNamespace;
 }
 export class AdminDO {
+  private recovery?: Recovery;
   constructor(
     private state: DurableObjectState,
     private env: Env,
-  ) {}
+  ) {
+    if (state.storage.sql) this.recovery = new Recovery(state.storage);
+  }
   fetch(request: Request) {
     return handle(
       request,
@@ -16,6 +20,7 @@ export class AdminDO {
       this.env,
       (fn) => this.state.blockConcurrencyWhile(fn),
       (fn) => this.state.storage.transactionSync(fn),
+      this.recovery,
     );
   }
 }

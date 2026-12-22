@@ -366,7 +366,7 @@ const names = {
   team: "Team",
   enterprise: "Enterprise",
 };
-const tabs = ["Tenants & Licenses", "Redeem Codes", "Billing & Bundles", "Audit Log", "Settings"];
+const tabs = ["Tenants & Licenses", "Redeem Codes", "Billing & Bundles", "Audit Log", "Settings", "Updates & Recovery"];
 let current = 0,
   security,
   licenses = [],
@@ -598,6 +598,30 @@ async function render() {
       ]),
       "No events.",
     );
+  } else if (tab === 5) {
+    const [status, updates, history] = await Promise.all([
+      api("migrations/status"), api("updates/components"), api("recovery/snapshots"),
+    ]);
+    const watch = status.watchdog;
+    buttons = status.safe_mode
+      ? btn("Validate & Resume", "resume", true)
+      : btn("Create Snapshot", "snapshot", true);
+    content =
+      '<div class="pad"><h2>Blasto Admin · Schema v' + status.schema_version + '</h2><p>Watchdog · ' +
+      badge(status.safe_mode ? "Safe mode" : "Monitoring") + " · " + watch.threshold +
+      " crashes per component in " + watch.window_ms / 60000 + " minutes trigger rollback.</p>" +
+      (status.safe_mode ? "<p>Writes paused · " + esc(status.recovery_status) +
+        ". Review the snapshot and resolve the cause before resuming.</p>" : "") +
+      '</div><h2 class="pad">Component updates</h2>' +
+      table(["Component", "Health", "Rollout", "Recent crashes"],
+        updates.components.map(c => [esc(c.component), badge(c.health), esc(c.rollout_status), c.crashes]), "No reports.") +
+      '<h2 class="pad">Snapshots</h2>' +
+      table(["Snapshot", "Created", "Schema", "Restore"],
+        history.snapshots.map(s => [esc(s.label) + (s.is_last_known_good ? " · Last known good" : ""),
+          new Date(s.created_at).toLocaleString(), s.schema_version, btn("Rollback", "rollback:" + esc(s.id))]), "No snapshots.") +
+      '<h2 class="pad">Migration history</h2>' +
+      table(["Version", "Migration", "Applied", "Status"],
+        status.migrations.map(m => [m.version, esc(m.name), new Date(m.applied_at).toLocaleString(), badge(m.status)]), "No migrations.");
   } else {
     const outbox =
       (await admin("outbox")).outbox
@@ -942,6 +966,16 @@ document.onclick = async (e) => {
   if (!a) return;
   const [act, id, item] = a.split(":");
   try {
+    if (["snapshot", "rollback", "resume"].includes(act)) {
+      if (act === "rollback") {
+        if (!confirm("Replace tenants, licenses, billing, codes and audit history with this snapshot? Later changes will be lost.")) return;
+        await api("recovery/rollback", { snapshot_id: id });
+      } else if (act === "resume") {
+        await api("migrations/run", {});
+      } else await api("recovery/snapshots", {});
+      await render();
+      return toast({snapshot:"Snapshot created", rollback:"Snapshot restored", resume:"Writes resumed"}[act]);
+    }
     if (act === "close") {
       modal.close();
       modal.replaceChildren();

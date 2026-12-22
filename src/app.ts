@@ -1,3 +1,4 @@
+import { version, type Recovery } from "./migrations.ts";
 import { authenticate, token } from "./auth.ts";
 import {
   products,
@@ -44,15 +45,20 @@ type Result = {
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
-function failure(e: unknown) {
+function failure(e: unknown, request: Request) {
+  const envelope = /^\/api\/(health$|migrations\/|updates\/|recovery\/)/.test(
+    new URL(request.url).pathname,
+  )
+    ? version
+    : { api_version: "1" };
   if (e instanceof Failure)
     return Response.json(
-      { ok: false, api_version: "1", error: e.message },
+      { ok: false, ...envelope, error: e.message },
       { status: e.status },
     );
-  console.error(e);
+
   return Response.json(
-    { ok: false, api_version: "1", error: "Internal error" },
+    { ok: false, ...envelope, error: "Internal error" },
     { status: 500 },
   );
 }
@@ -62,6 +68,7 @@ export async function handle(
   env: Config = {},
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
+  recovery?: Recovery,
 ) {
   try {
     const url = new URL(request.url),
@@ -91,9 +98,14 @@ export async function handle(
     }
     const result = await run(async () => {
       try {
-        return await route(request, url.pathname, b, s, env, atomic);
+        await recovery?.boot(
+          method === "POST" &&
+            url.pathname === "/api/migrations/run" &&
+            b.dry_run === true,
+        );
+        return await route(request, url.pathname, b, s, env, atomic, recovery);
       } catch (e) {
-        return failure(e);
+        return failure(e, request);
       }
     });
     if (result instanceof Response) return result;
@@ -107,7 +119,7 @@ export async function handle(
       { headers },
     );
   } catch (e) {
-    return failure(e);
+    return failure(e, request);
   }
 }
 async function route(
@@ -117,6 +129,7 @@ async function route(
   s: SyncKvStorage,
   env: Config,
   atomic: Atomic,
+  recovery?: Recovery,
 ): Promise<Result> {
   const method = req.method,
     action = method + " " + path;
@@ -169,6 +182,8 @@ async function route(
           : null,
     };
   }
+  if (action === "GET /api/health" && recovery)
+    return { data: recovery.health() };
   if (action === "GET /api/capabilities")
     return {
       data: {
@@ -177,6 +192,7 @@ async function route(
           "licenses.verify",
           "licenses.redeem",
           "licenses.offline",
+          ...version.capabilities,
         ],
         plans,
         products,
@@ -220,6 +236,13 @@ async function route(
       return auth;
     }
   }
+  const operation = await recovery?.route(action, b);
+  if (operation) return { data: operation };
+  check(
+    !recovery?.safe || method === "GET",
+    "Blasto Admin is in safe mode",
+    503,
+  );
   if (action === "GET /api/admin/overview") {
     const rows = licenses()
       .map(summary)
