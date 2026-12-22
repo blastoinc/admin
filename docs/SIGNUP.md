@@ -6,15 +6,21 @@ GET /api/capabilities includes invite_codes, waitlist and invite_only_signup as 
 
 Success is HTTP 200 with {"ok":true,"api_version":"1","data":{...}}. The following responses show only data. Errors use {"ok":false,"api_version":"1","error":"INVITE_INVALID","message":"Invalid invite code.","locale":"en"}. Branch on error, never on localized message.
 
-## Public
+## Caller requirements
 
-POST and OPTIONS allow origin * and Content-Type without credentials. OPTIONS returns 204.
+* Call `invites/redeem` only from a trusted backend. Set `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` on Admin and provision the same value in each calling backend. Send `X-Blasto-Service-Secret: <secret>` or `Authorization: Bearer <secret>`. Never expose the secret to client code or forward browser Origin or Sec-Fetch-Mode headers. Redemption has no CORS, including OPTIONS. Missing configuration gives 503 INVITE_SERVICE_UNAVAILABLE. Missing or invalid credentials and browser requests give 401 INVITE_SERVICE_UNAUTHORIZED. Require successful redemption before granting access.
+* Only `waitlist` and `invites/validate` support signup CORS. POST and OPTIONS echo an exact Origin from https://blasto.dev, https://www.blasto.dev or comma-separated ALLOWED_ORIGINS with Vary: Origin. Other or absent origins get no Access-Control-Allow-Origin. OPTIONS returns 204. Website and Pulse server proxies can omit Origin.
+* Fixed windows in AdminDO allow 10 waitlist attempts per IP and 5 per normalized email per hour. Validation allows 30 per IP per 10 minutes and authenticated redemption allows 60 per IP per 10 minutes. IP comes from CF-Connecting-IP or a shared unknown bucket. On 429 RATE_LIMITED, wait the Retry-After seconds before trying again.
+* Custom invite codes must contain 6 to 64 characters after trimming and uppercasing and match `^[A-Z0-9][A-Z0-9_-]*$` or creation returns 400. Generated codes retain the BLASTO-XXXX-XXXX format.
+* Waitlist submissions trim and lowercase email, update pending requests and return `{request:{id,status}}` in data. Only the first submission per email triggers an operator alert, even after approval or archival. Deleting an entry clears the alert marker for that email.
+
+## Signup endpoints
 
 * POST /api/v1/invites/validate {code} returns {valid:true,invite:Summary}. Validation reserves nothing.
 * POST /api/v1/invites/redeem {code,email?,username?,product?,tenant_id?} returns {redeemed:true,invite:Summary} after consuming one use. Require successful redemption before granting signup. Each successful call counts, including retries.
 * Summary = {id,code,max_uses,uses_count,remaining_uses,expires_at}. Counts are integers. Expiry may be null. Codes are trimmed and uppercased.
 * Missing or blank code gives 400 INVITE_REQUIRED. Unknown code gives 404 INVITE_INVALID. Unusable codes give 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED.
-* POST /api/v1/waitlist {name,email,company?,use_case?,language?,source?} returns {request:{id,status:"pending"}}. Use nonempty name and valid email. Pending submissions update by lowercase email. Language normalizes to en or es. Each submission triggers an operator alert.
+* POST /api/v1/waitlist {name,email,company?,use_case?,language?,source?} returns {request:{id,status:"pending"}}. Use nonempty name and valid email. Pending submissions update by lowercase email. Language normalizes to en or es.
 
 ## Owner session
 

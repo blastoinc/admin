@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/blasto-admin",
-  "revision": 3,
+  "revision": 4,
   "purpose": "Blasto Admin manages signup invites, waitlist requests, tenant licenses, redeem codes and the public product catalog.",
   "runtime": [
     "cloudflare-worker"
@@ -34,7 +34,7 @@
   "architecture": {
     "boundaries": [
       "Only AdminDO accesses persistent state.",
-      "Public callers can discover, verify and redeem."
+      "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
     ],
     "storage": {
       "binding": "ADMIN",
@@ -137,9 +137,37 @@
         "defaults_for_missing_fields": true,
         "min_supported_version": "1"
       },
+      "signup": {
+        "prefixes": ["/api/", "/api/v1/"],
+        "service": {
+          "route": "invites/redeem",
+          "secret": "BLASTO_INVITE_SERVICE_SECRET",
+          "headers_any": ["X-Blasto-Service-Secret: <secret>", "Authorization: Bearer <secret>"],
+          "reject_headers": ["Origin", "Sec-Fetch-Mode"],
+          "cors": false,
+          "errors": {"503": "INVITE_SERVICE_UNAVAILABLE", "401": "INVITE_SERVICE_UNAUTHORIZED"}
+        },
+        "cors": {
+          "routes": ["waitlist", "invites/validate"],
+          "methods": ["POST", "OPTIONS"],
+          "origins": ["https://blasto.dev", "https://www.blasto.dev"],
+          "additional_origins_csv": "ALLOWED_ORIGINS",
+          "policy": "Echo exact allowed Origin with Vary: Origin. Otherwise omit Access-Control-Allow-Origin."
+        },
+        "fixed_windows": {
+          "ip": "CF-Connecting-IP or unknown",
+          "waitlist": {"seconds": 3600, "per_ip": 10, "per_normalized_email": 5},
+          "invites/validate": {"seconds": 600, "per_ip": 30},
+          "invites/redeem": {"seconds": 600, "per_ip": 60},
+          "exceeded": {"status": 429, "error": "RATE_LIMITED", "seconds_header": "Retry-After"}
+        },
+        "custom_code": {"normalize": "trim then uppercase", "pattern": "^[A-Z0-9][A-Z0-9_-]{5,63}$", "invalid_status": 400},
+        "generated_code": "BLASTO-XXXX-XXXX",
+        "waitlist_alert": "Update pending requests. Alert once per trimmed lowercase email until entry deletion."
+      },
       "endpoints": [
         {"method": "POST", "path": "/api/invites/validate", "auth": "public", "response": ["ok", "api_version", "data"]},
-        {"method": "POST", "path": "/api/invites/redeem", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/invites/redeem", "auth": "service", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/waitlist", "auth": "public", "response": ["ok", "api_version", "data"]},
         {"method": "GET", "path": "/api/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
@@ -151,7 +179,7 @@
         {"method": "PATCH", "path": "/api/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {"method": "DELETE", "path": "/api/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/invites/validate", "auth": "public", "response": ["ok", "api_version", "data"]},
-        {"method": "POST", "path": "/api/v1/invites/redeem", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/invites/redeem", "auth": "service", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/waitlist", "auth": "public", "response": ["ok", "api_version", "data"]},
         {"method": "GET", "path": "/api/v1/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},

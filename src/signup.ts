@@ -3,7 +3,7 @@ import { normalizeLanguage, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
 import { day } from "./licensing.ts";
 
-export const publicSignup = /^\/api\/(?:v1\/)?(?:waitlist|invites\/(?:validate|redeem))$/;
+export const signupRoute = /^\/api\/(?:v1\/)?(?:waitlist|invites\/(?:validate|redeem))$/;
 const states = ["pending", "approved", "declined", "archived"] as const;
 type SignupInvite = {
   id: string;
@@ -49,6 +49,18 @@ function expiry(b: Body, previous: string | null = null) {
   return date(b.expires_at);
 }
 
+// Expiry sorts first so each request can reclaim stale counters in bounded work.
+function charge(s: SyncKvStorage, bucket: string, limit: number, minutes: number) {
+  const now = Date.now();
+  const size = minutes * 60000;
+  const end = (Math.floor(now / size) + 1) * size;
+  const key = "signup-rate:" + end + ":" + bucket;
+  const count = s.get<number>(key) ?? 0;
+  if (count >= limit) return Math.ceil((end - now) / 1000);
+  s.put(key, count + 1);
+  return 0;
+}
+
 export function signup(
   s: SyncKvStorage,
   url: URL,
@@ -56,7 +68,35 @@ export function signup(
   b: Body,
   locale: Language,
   audit: (id: string, event: string) => void,
+  atomic: <T>(fn: () => T) => T,
+  ip: string,
 ): { data: { data: object }; alert?: [string, string] } {
+  if (method === "POST" && signupRoute.test(url.pathname)) {
+    const waitlist = url.pathname.endsWith("/waitlist");
+    const retry = atomic(() => {
+      for (const [key] of s.list({ prefix: "signup-rate:", limit: 8 })) {
+        if (Number(key.split(":")[1]) > Date.now()) break;
+        s.delete(key);
+      }
+      if (waitlist) return charge(s, "wait:" + ip, 10, 60);
+      return url.pathname.endsWith("/redeem")
+        ? charge(s, "redeem:" + ip, 60, 10)
+        : charge(s, "validate:" + ip, 30, 10);
+    });
+    if (retry) throw new Failure("RATE_LIMITED", 429, retry);
+    if (waitlist) {
+      const address = email(b.email);
+      const delay = atomic(() => charge(s, "email:" + address, 5, 60));
+      if (delay) throw new Failure("RATE_LIMITED", 429, delay);
+    }
+  }
+  return atomic(() => applySignup(s, url, method, b, locale, audit));
+}
+
+function applySignup(
+  s: SyncKvStorage, url: URL, method: string, b: Body, locale: Language,
+  audit: (id: string, event: string) => void,
+) {
   const path = url.pathname.replace("/api/v1/", "/api/");
   const now = new Date().toISOString();
   const result = (data: object) => ({ data: { data } });
@@ -72,7 +112,8 @@ export function signup(
       (byte) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[byte % 32]).join("");
     const code = options.code === undefined
       ? "BLASTO-" + random.slice(0, 4) + "-" + random.slice(4)
-      : str(options.code, 1, 128).toUpperCase();
+      : str(options.code, 1, 65536).toUpperCase();
+    check(code.length >= 6 && code.length <= 64 && /^[A-Z0-9][A-Z0-9_-]*$/.test(code));
     check(!find(code), "INVITE_EXISTS", 409);
     const invite: SignupInvite = {
       id: crypto.randomUUID(), code, waitlist_id, created_at: now,
@@ -86,7 +127,7 @@ export function signup(
     return invite;
   }
 
-  if (publicSignup.test(path)) {
+  if (signupRoute.test(path)) {
     check(method === "POST", "Not found", 404);
     if (path === "/api/waitlist") {
       const address = email(b.email);
@@ -108,11 +149,15 @@ export function signup(
       };
       s.put("waitlist:" + request.id, request);
       s.put(pendingKey, request.id);
+      const response = result({ request: { id: request.id, status: request.status } });
+      const marker = "waitlist-alerted:" + address;
+      if (s.get(marker)) return response;
+      s.put(marker, true);
       const alert: [string, string] = [
         translate(request.language, "waitAlert"),
         translate(request.language, "waitDetails", { ...request }),
       ];
-      return { ...result({ request: { id: request.id, status: request.status } }), alert };
+      return { ...response, alert };
     }
     check(b.code !== undefined && b.code !== null && b.code !== "", "INVITE_REQUIRED");
     check(typeof b.code === "string", "INVITE_INVALID", 404);
@@ -175,6 +220,7 @@ export function signup(
   if (method === "DELETE" && !action) {
     if (pendingId === id) s.delete(pendingKey);
     s.delete(key);
+    s.delete("waitlist-alerted:" + request.email);
     audit(id, "waitChanged");
     return result({ deleted: true });
   }

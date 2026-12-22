@@ -1,5 +1,9 @@
 # Blasto Admin setup
 
+## Signup integration
+
+Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).
+
 ## Local development
 
 Use Node 20.19+ or 22. Install Wrangler 4 separately and make its executable available on PATH. The project has two development dependencies and no runtime packages.

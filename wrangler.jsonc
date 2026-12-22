@@ -4,6 +4,8 @@
  "compatibility_date":"2026-05-01",
  "durable_objects":{"bindings":[{"name":"ADMIN","class_name":"AdminDO"}]},
  "migrations":[{"tag":"v1","new_sqlite_classes":["AdminDO"]}]
+ // Required for invite redemption: wrangler secret put BLASTO_INVITE_SERVICE_SECRET
+ // ALLOWED_ORIGINS optionally adds comma-separated origins for waitlist and validation.
  // Optional Cloudflare Email Sending
  // ,"send_email":[{"name":"EMAIL"}]
  // Set LICENSE_SIGNING_SECRET via wrangler secret put, or keep the generated secret.

@@ -1,4 +1,4 @@
-import { publicSignup, signup } from "./signup.ts";
+import { signupRoute, signup } from "./signup.ts";
 import { version, type Recovery } from "./migrations.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -70,7 +70,11 @@ function failure(e: unknown, request: Request, locale: Language) {
       message: errorMessage(locale, error),
       locale,
     },
-    { status: e instanceof Failure ? e.status : 500 },
+    {
+      status: e instanceof Failure ? e.status : 500,
+      headers: e instanceof Failure && e.retryAfter
+        ? { "Retry-After": String(e.retryAfter) } : undefined,
+    },
   );
 }
 export async function handle(
@@ -82,17 +86,22 @@ export async function handle(
   recovery?: Recovery,
   waitUntil?: (task: Promise<void>) => void,
 ) {
-  const cors = publicSignup.test(new URL(request.url).pathname);
-  const headers = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-  };
-  if (cors && request.method === "OPTIONS")
-    return new Response(null, { status: 204, headers });
-  const response = await dispatch();
-  if (cors) {
-    for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
+  const path = new URL(request.url).pathname;
+  const signupPath = signupRoute.test(path);
+  const redeemInvite = signupPath && path.endsWith("/redeem");
+  const origin = request.headers.get("Origin");
+  const response = signupPath && request.method === "OPTIONS"
+    ? new Response(null, { status: 204 })
+    : await dispatch();
+  if (signupPath && !redeemInvite) {
+    response.headers.append("Vary", "Origin");
+    const allowed = ["https://blasto.dev", "https://www.blasto.dev",
+      ...(env.ALLOWED_ORIGINS ?? "").split(",").map(value => value.trim())];
+    if (origin && origin !== "*" && allowed.includes(origin)) {
+      response.headers.set("Access-Control-Allow-Origin", origin);
+      response.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+      response.headers.set("Access-Control-Allow-Headers", "Content-Type");
+    }
   }
   return response;
 
@@ -103,8 +112,21 @@ export async function handle(
         method = request.method;
       let b: Body = {};
       if (method !== "GET") {
-        const origin = request.headers.get("origin");
-        check(cors || !origin || origin === url.origin, "Cross-origin request", 403);
+        if (redeemInvite) {
+          const secret = env.BLASTO_INVITE_SERVICE_SECRET;
+          check(secret && secret.trim(), "INVITE_SERVICE_UNAVAILABLE", 503);
+          const supplied = request.headers.get("X-Blasto-Service-Secret") ||
+            request.headers.get("Authorization")?.match(/^Bearer +(.+)$/i)?.[1] || "";
+          const digest = async (value: string) => new Uint8Array(
+            await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+          );
+          const [actual, expected] = await Promise.all([digest(supplied), digest(secret)]);
+          let difference = 0;
+          for (let i = 0; i < expected.length; i++) difference |= actual[i] ^ expected[i];
+          check(!difference && origin === null && !request.headers.has("Sec-Fetch-Mode"),
+            "INVITE_SERVICE_UNAUTHORIZED", 401);
+        }
+        check(signupPath || !origin || origin === url.origin, "Cross-origin request", 403);
         check(
           Number(request.headers.get("content-length") || 0) <= 65536,
           "Payload too large",
@@ -280,8 +302,8 @@ async function route(
     };
   }
   const redeem = action === "POST /api/licenses/redeem";
-  const isPublicSignup = publicSignup.test(path);
-  if (!redeem && !isPublicSignup) {
+  const isSignup = signupRoute.test(path);
+  if (!redeem && !isSignup) {
     const auth = await authenticate(s, req, action, b);
     if (auth) {
       if (method === "POST") audit();
@@ -297,8 +319,9 @@ async function route(
     "Blasto Admin is in safe mode",
     503,
   );
-  if (isPublicSignup || /^\/api\/(?:v1\/)?admin\/(invites|waitlist)(?:\/|$)/.test(path))
-    return atomic(() => signup(s, new URL(req.url), method, b, locale, audit));
+  if (isSignup || /^\/api\/(?:v1\/)?admin\/(invites|waitlist)(?:\/|$)/.test(path))
+    return signup(s, new URL(req.url), method, b, locale, audit, atomic,
+      req.headers.get("CF-Connecting-IP") || "unknown");
   if (action === "GET /api/admin/overview") {
     const rows = licenses()
       .map(summary)

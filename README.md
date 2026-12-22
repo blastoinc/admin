@@ -46,4 +46,4 @@ The recovery API uses version `2026-12-22` and Unix millisecond timestamps. Publ
 
 Use Invite Codes to create and revoke signup access. In Waitlist, approve a request and copy its generated code to share with the requester. Approval does not send the code automatically. Configure EMAIL and EMAIL_FROM for live alerts. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed alerts.
 
-Core and product services must require successful redemption before granting signup. See the [signup API contract](docs/SIGNUP.md) for caller configuration, CORS and error handling. Rate limit public submissions and invite attempts at the edge.
+Core and product services must use the server-side BLASTO_INVITE_SERVICE_SECRET and require successful redemption before granting signup. See the [signup API contract](docs/SIGNUP.md) for caller configuration, CORS and error handling. Rate limit public submissions and invite attempts at the edge.
