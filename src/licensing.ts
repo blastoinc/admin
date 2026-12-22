@@ -1,6 +1,6 @@
 import { bytes } from "./auth.ts";
 export const day = 86400000;
-export const products = ["core", "vibe", "bots", "pulse"] as const;
+export const products = ["core", "vibe", "bots", "pulse", "command-center"] as const;
 export type Product = (typeof products)[number];
 export type Tenant = {
   id: string;

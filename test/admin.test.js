@@ -433,7 +433,7 @@ test("discovery, timed grants, offline expiry, and explicit delivery opt-in", as
     duration_days: 30,
   });
   assert.equal(l.trial_days_remaining, 30);
-  assert.deepEqual(l.entitlements.products, ["core", "vibe", "bots", "pulse"]);
+  assert.deepEqual(l.entitlements.products, ["core", "vibe", "bots", "pulse", "command-center"]);
   assert.equal(
     (await verifyOffline(l.license_key, secret, Date.parse(l.expires_at)))
       .status,
