@@ -12,6 +12,7 @@ const { normalizeLanguage, languageFromAcceptLanguage } =
   await import("../src/languages.ts");
 const { formatDate, formatTime, formatDateTime, formatRelativeTime } =
   await import("../src/datetime.ts");
+const { atTimeWord } = await import("../src/locale-format.ts");
 const { default: worker } = await import("../src/index.ts");
 
 test("English and Spanish catalogs have identical nonempty keys and placeholders", () => {
@@ -21,6 +22,25 @@ test("English and Spanish catalogs have identical nonempty keys and placeholders
   for (const key of Object.keys(en)) {
     assert.ok(key.trim() && en[key].trim() && es[key].trim(), key);
     assert.deepEqual(params(en[key]), params(es[key]), key);
+  }
+});
+
+test("Spanish copy uses formal usted and reserves em dashes for missing values", () => {
+  const informal =
+    /(?<![\p{L}\p{N}_])(?:tú|tu|tus|ti|contigo|tuy[oa]s?|te|puedes|quieres|tienes|decides|necesitas|debes|sabes|haces|eliges|cambias|cambiáis|digas|puedas|quieras|tengas|hagas|necesites|suscribes|inténtalo|pruébalo)(?![\p{L}\p{N}_])/iu;
+  const command =
+    /(?:^|[.!?¡¿:·\n]|\s[yo]\s)\s*(?:empieza|comienza|crea|elige|configura|contacta|instala|abre|selecciona|escribe|haz|pon|revisa|guarda|pulsa|usa|vuelve|lee|descubre|conoce|conecta|cambia|añade|agrega|envía|ejecuta|conserva|toma|observa|espera|termina|ahorra|inicia|concede|deja|introduce|ingresa|indica|elimina|soluciona)(?![\p{L}\p{N}_])/iu;
+  // Require a command cue for words also used in labels like "Prueba activa".
+  const ambiguousCommand =
+    /(?:^|[.!?¡¿:·\n]|\s[yo]\s)\s*(?:prueba|descarga|consulta|copia|activa)\s+(?:el|la|los|las|un|una|este|esta|estos|estas|su|sus|ahora|gratis|Blasto)(?![\p{L}\p{N}_])/iu;
+
+  // The dashboard embeds the same catalog used by the API and email subjects.
+  const copy = [...Object.entries(es), ["atTimeWord", atTimeWord("es")]];
+  for (const [key, value] of copy) {
+    const text = value.normalize().replace(/{{?\s*[\w.]+\s*}}?/g, " ");
+    for (const pattern of [informal, command, ambiguousCommand])
+      assert.doesNotMatch(text, pattern, key + " " + value);
+    assert.doesNotMatch(value.replace(/(?:^|·)\s*—\s*$/u, ""), /—/u, key);
   }
 });
 
