@@ -3,8 +3,8 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/blasto-admin",
-  "revision": 2,
-  "purpose": "Blasto Admin manages tenant licenses, redeem codes and the public product catalog.",
+  "revision": 3,
+  "purpose": "Blasto Admin manages signup invites, waitlist requests, tenant licenses, redeem codes and the public product catalog.",
   "runtime": [
     "cloudflare-worker"
   ],
@@ -110,8 +110,14 @@
         "licenses.offline",
         "component_auto_updates",
         "versioned_migrations",
-        "crash_recovery_rollback"
+        "crash_recovery_rollback",
+        "invite_codes",
+        "waitlist",
+        "invite_only_signup"
       ],
+      "invite_codes": true,
+      "waitlist": true,
+      "invite_only_signup": true,
       "envelope": {
         "success_fields": [
           "ok",
@@ -132,6 +138,30 @@
         "min_supported_version": "1"
       },
       "endpoints": [
+        {"method": "POST", "path": "/api/invites/validate", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/invites/redeem", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/waitlist", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "GET", "path": "/api/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "PATCH", "path": "/api/admin/invites/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "DELETE", "path": "/api/admin/invites/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/admin/invites/:id/revoke", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "GET", "path": "/api/admin/waitlist", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/admin/waitlist/:id/approve", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "PATCH", "path": "/api/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "DELETE", "path": "/api/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/invites/validate", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/invites/redeem", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/waitlist", "auth": "public", "response": ["ok", "api_version", "data"]},
+        {"method": "GET", "path": "/api/v1/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/admin/invites", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "PATCH", "path": "/api/v1/admin/invites/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "DELETE", "path": "/api/v1/admin/invites/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/admin/invites/:id/revoke", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "GET", "path": "/api/v1/admin/waitlist", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/admin/waitlist/:id/approve", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "PATCH", "path": "/api/v1/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
+        {"method": "DELETE", "path": "/api/v1/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {
           "method": "GET",
           "path": "/api/capabilities",

@@ -12,7 +12,7 @@ npm test
 npm run dev
 ```
 
-Open the local URL printed by Wrangler. The first visitor creates the single owner with a username and a 12–256 character password. Local data persists in Wrangler's state directory. Production uses a separate SQLite-backed Durable Object.
+Open the local URL printed by Wrangler. The first visitor creates the single owner with a username and a 12-256 character password. Local data persists in Wrangler's state directory. Production uses a separate SQLite-backed Durable Object.
 
 In Settings, choose Set up 2FA, enter the displayed secret in an authenticator and submit its current six-digit code. Store a backup of the secret securely. Changing 2FA invalidates other sessions. Disabling it requires a current code. Sessions last 12 hours. There is no password reset or second operator.
 

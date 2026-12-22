@@ -64,6 +64,7 @@ function client(env = {}, language = "en") {
   }
   return {
     api,
+    fetch: (request) => app.fetch(request),
     setup: () => api("auth/setup", user),
     restart: () => (app = new AdminDO(state, env)),
   };
@@ -515,4 +516,122 @@ test("negotiated session, localized errors and optional email locale preserve AP
   assert.ok(
     subjects.includes("Prueba de Blasto ampliada hasta el " + expiry + " UTC"),
   );
+});
+
+test("signup invite lifecycle, metadata privacy and redemption limits", async () => {
+  const { api, setup, restart } = client();
+  await setup();
+  const flags = await api("capabilities");
+  for (const key of ["invite_codes", "waitlist", "invite_only_signup"])
+    assert.equal(flags[key], true);
+  const validate = "v1/invites/validate";
+  const redeem = "invites/redeem";
+  const code = " custom ";
+  assert.equal((await api(validate, {}, 400)).error, "INVITE_REQUIRED");
+  assert.equal((await api(redeem, { code }, 404)).error, "INVITE_INVALID");
+  for (const max_uses of [0, -1, 1.5, "2"])
+    await api("admin/invites", { max_uses }, 400);
+  const { invite } = (await api("v1/admin/invites", { code })).data;
+  assert.equal(invite.code, "CUSTOM");
+  assert.equal(invite.max_uses, 1);
+  await api("admin/invites", { code: "CUSTOM" }, 409);
+  const path = "admin/invites/" + invite.id;
+  await api(path, { max_uses: 2, note: "internal" }, 200, "PATCH");
+  assert.deepEqual((await api(validate, { code })).data, {
+    valid: true,
+    invite: { id: invite.id, code: "CUSTOM", max_uses: 2, uses_count: 0,
+      remaining_uses: 2, expires_at: null },
+  });
+  const metadata = { email, username: "visitor", product: "core", tenant_id: "example" };
+  assert.equal((await api(redeem, { code, ...metadata })).data.invite.remaining_uses, 1);
+  restart();
+  assert.equal((await api("v1/invites/redeem", { code })).data.redeemed, true);
+  for (const route of [validate, redeem])
+    assert.equal((await api(route, { code }, 410)).error, "INVITE_EXHAUSTED");
+  const [saved] = (await api("admin/invites")).data.invites;
+  assert.equal(saved.redemptions.length, 2);
+  assert.ok(saved.redemptions[0].redeemed_at);
+  for (const [key, value] of Object.entries(metadata))
+    assert.equal(saved.redemptions[0][key], value);
+  await api(path, { max_uses: 1 }, 400, "PATCH");
+  await api(path + "/revoke", {});
+  assert.equal((await api(validate, { code }, 410)).error, "INVITE_REVOKED");
+  const expired = (await api("admin/invites", { expires_at: "2000-01-01T00:00:00Z" })).data.invite;
+  assert.equal((await api(redeem, { code: expired.code }, 410)).error, "INVITE_EXPIRED");
+  await api("admin/invites/" + expired.id, undefined, 200, "DELETE");
+  assert.equal((await api(redeem, { code: expired.code }, 410)).error, "INVITE_REVOKED");
+});
+
+test("public signup CORS, including errors and competing redemptions", async () => {
+  const { api, setup, fetch } = client();
+  const send = (path, method, body) => fetch(new Request("https://admin.blasto.dev/api/" + path, {
+    method, headers: { Origin: "https://blasto.dev", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+  for (const prefix of ["", "v1/"]) {
+    for (const path of ["waitlist", "invites/redeem", "invites/validate"]) {
+      const res = await send(prefix + path, "OPTIONS");
+      assert.equal(res.status, 204);
+      assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    }
+  }
+  assert.equal((await send("admin/invites", "POST", {})).status, 403);
+  await setup();
+  const { code } = (await api("admin/invites", {})).data.invite;
+  const responses = await Promise.all([1, 2].map(() => send("invites/redeem", "POST", { code })));
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 410]);
+  for (const res of responses) assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+});
+
+test("pending waitlist updates alert the outbox each time and approval is idempotent", async () => {
+  const { api, setup } = client();
+  await api("waitlist", { name: " ", email }, 400);
+  await api("waitlist", { name: "Visitor", email: "bad" }, 400);
+  const body = { name: "Visitor", email: email.toUpperCase(), language: "es",
+    company: "Example", use_case: "Demo", source: "Website" };
+  const { request } = (await api("v1/waitlist", body)).data;
+  assert.equal((await api("waitlist", { name: "Updated", email })).data.request.id, request.id);
+  await setup();
+  const { outbox } = await api("admin/outbox");
+  assert.equal(outbox.length, 2);
+  for (const mail of outbox) {
+    assert.equal(mail.to, "hello@blasto.dev");
+    assert.equal(mail.status, "outbox");
+    for (const value of [request.id, email, "Example", "Demo", "Website", "Idioma: es"])
+      assert.ok(mail.text.includes(value));
+  }
+  const { requests } = (await api("v1/admin/waitlist?status=pending")).data;
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].name, "Updated");
+  const path = "admin/waitlist/" + request.id;
+  const approval = (await api(path + "/approve", {})).data;
+  assert.equal(approval.request.status, "approved");
+  assert.equal(approval.request.invite_code, approval.invite.code);
+  assert.equal(approval.invite.waitlist_id, request.id);
+  assert.equal(approval.invite.max_uses, 1);
+  assert.match(approval.invite.code, /^BLASTO-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal((await api(path + "/approve", {})).data.invite.id, approval.invite.id);
+  assert.equal((await api("admin/waitlist?status=pending")).data.requests.length, 0);
+  await api(path, { status: "archived", note: "done" }, 200, "PATCH");
+  assert.equal((await api("admin/waitlist")).data.requests[0].note, "done");
+  await api(path, undefined, 200, "DELETE");
+  assert.deepEqual((await api("admin/waitlist")).data.requests, []);
+});
+
+test("waitlist sends live alerts and preserves failed sends", async () => {
+  const sent = [];
+  const env = { EMAIL_FROM: "admin@blasto.dev", EMAIL: { async send(message) {
+    sent.push(message);
+    if (sent.length > 1) throw new Error("unavailable");
+  } } };
+  const { api, setup } = client(env);
+  await setup();
+  await api("waitlist", { name: "Visitor", email });
+  assert.equal(sent[0].to, "hello@blasto.dev");
+  assert.equal((await api("admin/outbox")).outbox.length, 0);
+  env.WAITLIST_ALERT_EMAIL = "alerts@example.org";
+  await api("waitlist", { name: "Visitor", email });
+  const [failed] = (await api("admin/outbox")).outbox;
+  assert.equal(failed.to, env.WAITLIST_ALERT_EMAIL);
+  assert.equal(failed.status, "failed");
 });
