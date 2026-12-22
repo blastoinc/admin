@@ -22,10 +22,11 @@ test("English and Spanish catalogs have identical nonempty keys and placeholders
   for (const key of Object.keys(en)) {
     assert.ok(key.trim() && en[key].trim() && es[key].trim(), key);
     assert.deepEqual(params(en[key]), params(es[key]), key);
+    assert.doesNotMatch(en[key] + es[key], /\u2014/u, key);
   }
 });
 
-test("Spanish copy uses formal usted and reserves em dashes for missing values", () => {
+test("Spanish copy uses formal usted", () => {
   const informal =
     /(?<![\p{L}\p{N}_])(?:tú|tu|tus|ti|contigo|tuy[oa]s?|te|puedes|quieres|tienes|decides|necesitas|debes|sabes|haces|eliges|cambias|cambiáis|digas|puedas|quieras|tengas|hagas|necesites|suscribes|inténtalo|pruébalo)(?![\p{L}\p{N}_])/iu;
   const command =
@@ -40,7 +41,7 @@ test("Spanish copy uses formal usted and reserves em dashes for missing values",
     const text = value.normalize().replace(/{{?\s*[\w.]+\s*}}?/g, " ");
     for (const pattern of [informal, command, ambiguousCommand])
       assert.doesNotMatch(text, pattern, key + " " + value);
-    assert.doesNotMatch(value.replace(/(?:^|·)\s*—\s*$/u, ""), /—/u, key);
+    assert.doesNotMatch(value, /\u2014/u, key);
   }
 });
 
@@ -111,7 +112,8 @@ test("localized dates and clocks preserve calendar and wall-clock inputs", () =>
   assert.match(formatTime("18:45", "en"), /6:45\s*PM/);
   assert.equal(formatTime("18:45", "es"), "18:45");
   assert.notEqual(formatDateTime(instant, "en"), formatDateTime(instant, "es"));
-  assert.equal(formatDate("invalid", "es"), "—");
+  assert.equal(formatDate("invalid", "es"), es.unknown);
+  assert.equal(formatRelativeTime("invalid", "en"), en.unknown);
 });
 
 const page = async (headers) =>

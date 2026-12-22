@@ -3,3 +3,5 @@
 Follow [AGENTS.md](AGENTS.md). Read [setup](docs/SETUP.md) before changing owner authentication or email handling. The Worker entry is src/index.ts and routing lives in src/app.ts. Keep public verification responses compatible with API v1. Use test fixtures for credentials, recipients and keys.
 
 Follow `spec/i18n.json` on every PR. Localize all UI and email copy in both `src/locales/en.json` and `es.json` with identical keys and placeholders. Use `src/datetime.ts` and the selected Intl locale for every displayed date and time. Never hardcode English dates or show raw ISO timestamps. Preserve API fields and pass the i18n checks in `npm test`.
+
+Consult the Trust & Guardrails consumer in [BlastoSpec v5](spec/service.json) and [setup](docs/SETUP.md) for the optional Core integration. Keep enforcement and immutable audit data in Core. Use the owner-only client, honor each v1 capability and keep previews free of dispatches and automatic retries.

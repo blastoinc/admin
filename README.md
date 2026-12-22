@@ -32,6 +32,12 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 
 Edit product prices, bundles, promotions and billing rules from the dashboard. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
 
+## Trust & Guardrails
+
+[Connect Blasto Core](docs/SETUP.md#optional-blasto-core-connection) to review approvals and risk tiers, set daily and monthly hard limits, inspect usage alerts, and pause work by scope. Use the immutable Core log to search, export JSON or CSV, and undo eligible changes. Connector permissions, task leases, dry runs and circuit breakers are available when Core advertises them.
+
+The owner dashboard checks Core v1 capabilities on demand. Older installations can continue using all existing Admin features. Core owns its audit history and enforcement. Admin snapshots and the local Audit Log cover Admin data only.
+
 ## Updates & Recovery
 
 Blasto Admin applies append-only SQLite migrations on first use after startup. Each pending batch gets a pre-migration snapshot and runs in a synchronous transaction. Use Node 22.13+ for the SQLite integration tests. Node 20 runs the portable tests.

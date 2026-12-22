@@ -1,4 +1,5 @@
 import { catalogs } from "./i18n.ts";
+import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
@@ -354,6 +355,7 @@ nav button {
 #language { width: auto; margin: 0; cursor: pointer; }
 .auth #language { margin: 12px 0; }
 #estimate:empty { display: none; }
+${trustStyles}
 </style></head><body>
 <div id="root"></div><dialog id="modal"></dialog><div role="status" id="toast"></div>
 <script>
@@ -384,7 +386,7 @@ function switcher() {
       (lang === k ? " selected" : "") + '>' + t(k) + '</option>').join("") + '</select>';
 }
 document.onchange = (event) => {
-  if (event.target.id !== "language") return;
+  if (event.target.id !== "language") return trustChange(event.target);
   setLanguage(event.target.value);
   document.cookie = "blasto_locale=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax";
   $("#toast").textContent = "";
@@ -406,7 +408,7 @@ function updateLabels() {
     team: t("team"),
     enterprise: t("enterprise"),
   };
-  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery")];
+  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery"), t("trust.title")];
   labels = { products: t("productsTitle"), bundles: t("bundles"), deals: t("deals") };
 }
 let names, tabs, labels;
@@ -422,15 +424,16 @@ function toast(s) {
   clearTimeout(timer);
   timer = setTimeout(() => ($("#toast").textContent = ""), 3500);
 }
-async function api(path, body, method) {
+async function api(path, body, method, headers = {}, csv = false) {
   const r = await fetch("/api/" + path, {
     method: method || (body ? "POST" : "GET"),
-    headers: { "Content-Type": "application/json", "Accept-Language": lang },
+    headers: { "Content-Type": "application/json", "Accept-Language": lang, ...headers },
     body: JSON.stringify(body),
   });
+  if (r.ok && csv) return r.blob();
   const data = await r.json();
   if (!r.ok) {
-    if (r.status === 401 && security?.authenticated) location.reload();
+    if (r.status === 401 && !data.code && security?.authenticated) location.reload();
     throw new ApiError(data.message || t("requestFailed"));
   }
   return data;
@@ -521,7 +524,7 @@ async function display() {
 function date(value) {
   if (!value) return t("never");
   const instant = new Date(value);
-  return Number.isFinite(instant.getTime()) ? timestamp.format(instant) : "—";
+  return Number.isFinite(instant.getTime()) ? timestamp.format(instant) : t("unknown");
 }
 function localInput(value) {
   if (!value) return "";
@@ -562,9 +565,9 @@ function rows() {
             "</button><small>" +
             esc(tenant.email) +
             "</small>",
-          l ? names[l.plan] : "—",
+          l ? names[l.plan] : t("notApplicable"),
           badge(l?.status || tenant.status),
-          l ? date(l.expires_at) : "—",
+          l ? date(l.expires_at) : t("notApplicable"),
           l
             ? (l.plan === "trial" && ["active", "expired"].includes(l.status)
                 ? action(t("days", { n: 14 }), "14") + action(t("days", { n: 30 }), "30")
@@ -574,7 +577,7 @@ function rows() {
                 : action(t("restore"), "active")) +
               (l.status !== "revoked" ? action(t("revoke"), "revoked") : "") +
               action(t("copyKey"), "key")
-            : "—",
+            : t("notApplicable"),
         ];
       }),
     query
@@ -584,6 +587,8 @@ function rows() {
 }
 async function render() {
   const tab = current, language = lang;
+  const generation = ++trustGeneration;
+  if (trustTimer) clearTimeout(trustTimer);
   let content = "",
     buttons = "";
   if (tab === 0) {
@@ -682,6 +687,8 @@ async function render() {
       '<h2 class="pad">' + t("migrationHistory") + '</h2>' +
       table([t("version"), t("migration"), t("applied"), t("status")],
         status.migrations.map(m => [m.version, esc(t(m.name)), date(m.applied_at), badge(m.status)]), t("noMigrations"));
+  } else if (tab === 6) {
+    content = await trustPage(generation);
   } else {
     const outbox =
       (await admin("outbox")).outbox
@@ -706,7 +713,7 @@ async function render() {
       '</div><h2 class="pad">' + t("outboxTitle") + '</h2>' +
       outbox;
   }
-  if (tab !== current || language !== lang) return;
+  if (tab !== current || language !== lang || generation !== trustGeneration) return;
   root.innerHTML =
     "<header>" +
     brand +
@@ -732,6 +739,7 @@ async function render() {
     "</div></div>" +
     (tab ? '<section class="panel">' + content + "</section>" : content) +
     "</main>";
+  if (tab === 6 && trustFlags) await refreshTrust();
   if (!tab) {
     rows();
     $("input[type=search]").oninput = (e) => {
@@ -796,7 +804,7 @@ function issue(mode) {
 let billing;
 const money = (n) =>
   n === null
-    ? "—"
+    ? t("notApplicable")
     : new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(n / 100);
 
 function billingPage() {
@@ -1012,11 +1020,13 @@ function billingDialog(act, kind, id) {
   });
 }
 
+${trustScript}
 document.onclick = async (e) => {
   const a = e.target.closest("[data-act]")?.dataset.act;
   if (!a) return;
   const [act, id, item] = a.split(":");
   try {
+    if (act === "trust") return await trustClick(id, item, e.target.closest("[data-act]"));
     if (["snapshot", "rollback", "resume"].includes(act)) {
       if (act === "rollback") {
         if (!confirm(t("confirmRollback"))) return;
