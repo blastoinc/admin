@@ -22,7 +22,7 @@ jobs:
           docker build -t admin-ci .
           docker run -d --name admin-ci -p 127.0.0.1:8080:8080 admin-ci
           trap 'docker rm -f admin-ci' EXIT
-          curl -fsS --retry 8 --retry-connrefused http://localhost:8080/healthz
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8080/healthz
           curl -fsS http://localhost:8080/api/health
           curl -fsS http://localhost:8080/api/capabilities | grep -q licenses.checkin
       - name: Smoke test PostgreSQL persistence across requests
