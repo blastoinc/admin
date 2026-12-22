@@ -1,0 +1,477 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+register("../scripts/loader.mjs", import.meta.url);
+const { AdminDO } = await import("../src/index.ts");
+const { totp } = await import("../src/auth.ts");
+const { verifyOffline, day } = await import("../src/licensing.ts");
+const user = { username: "owner", password: "test password" };
+const email = "test@blasto.dev";
+function client(env = {}) {
+  const map = new Map();
+  const storage = {
+    transactionSync: (fn) => fn(),
+    kv: {
+      get: (k) => structuredClone(map.get(k)),
+      put: (k, v) => map.set(k, structuredClone(v)),
+      delete: (k) => map.delete(k),
+      list: ({ prefix }) =>
+        structuredClone(
+          [...map].filter(([k]) => k.startsWith(prefix)).reverse(),
+        ),
+    },
+  };
+  let pending = Promise.resolve();
+  const state = {
+    storage,
+    blockConcurrencyWhile(fn) {
+      const result = pending.then(fn);
+      pending = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
+    },
+  };
+  let app = new AdminDO(state, env),
+    cookie = "";
+  async function api(path, body, status = 200, method = body ? "POST" : "GET") {
+    const res = await app.fetch(
+      new Request("https://admin.blasto.dev/api/" + path, {
+        method,
+        headers: { cookie, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    const data = await res.json();
+    assert.equal(res.status, status, path + " " + JSON.stringify(data));
+    assert.equal(data.api_version, "1");
+    const header = res.headers.get("set-cookie");
+    if (header) {
+      assert.match(header, /HttpOnly.*SameSite=Lax.*Secure/);
+      cookie = header.split(";")[0];
+    }
+    return data;
+  }
+  return {
+    api,
+    setup: () => api("auth/setup", user),
+    restart: () => (app = new AdminDO(state, env)),
+  };
+}
+test("owner setup is exclusive, all operator collections require sessions", async () => {
+  const { api, setup } = client();
+  assert.equal((await api("auth/session")).setup_required, true);
+  for (const path of [
+    "overview",
+    "audit",
+    "outbox",
+    "tenants",
+    "licenses",
+    "codes",
+  ])
+    await api("admin/" + path, undefined, 401);
+  await setup();
+  await api("auth/setup", user, 409);
+  assert.equal((await api("auth/session")).authenticated, true);
+  await api("auth/logout", {});
+  await api("admin/overview", undefined, 401);
+  await api("auth/login", { ...user, password: "incorrect" }, 401);
+  await api("auth/login", user);
+});
+test("RFC 6238 vector, enrollment and login challenge, removal", async () => {
+  assert.equal(await totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59000), "287082");
+  const { api, setup } = client();
+  await setup();
+  const { secret } = await api("auth/totp/setup", {});
+  await api("auth/totp/enable", { code: "bad" }, 400);
+  await api("auth/totp/enable", { code: await totp(secret) });
+  await api("auth/logout", {});
+  await api("auth/login", user, 401);
+  await api("auth/login", { ...user, totp: await totp(secret) });
+  await api("auth/totp/disable", { code: "bad" }, 400);
+  await api("auth/totp/disable", { code: await totp(secret) });
+  assert.equal((await api("auth/session")).totp_enabled, false);
+});
+test("comp grants, signed claims, live overrides, tenant CRUD and audit", async () => {
+  const secret = "test-only";
+  const { api, setup } = client({ LICENSE_SIGNING_SECRET: secret });
+  await setup();
+  const { tenant } = await api("admin/tenants", {
+    email,
+    company: "Blasto Inc",
+  });
+  const tenant_id = tenant.id;
+  const { license, license_key } = await api("admin/licenses", {
+    tenant_id,
+    plan: "free_comp",
+    entitlements: { max_users: 9, products: ["core"] },
+    send_email: true,
+  });
+  assert.equal(license.expires_at, null);
+  assert.match(license_key, /^BLASTO-[\w-]+\.[\w-]+$/);
+  const offline = await verifyOffline(license_key, secret);
+  assert.equal(offline.entitlements.max_users, 9);
+  assert.equal(offline.is_comped, true);
+  assert.equal(await verifyOffline(license_key, "other"), null);
+  assert.equal(await verifyOffline(license_key + "x", secret), null);
+  const verify = () => api("licenses/verify", { license_key });
+  assert.deepEqual(await verify(), offline);
+  assert.equal(
+    (
+      await api("licenses/verify", {
+        license_key: license_key + "!",
+        tenant_id,
+      })
+    ).valid,
+    false,
+  );
+  for (const status of ["suspended", "revoked", "active"]) {
+    await api("admin/licenses/" + license.id + "/status", { status });
+    assert.equal((await verify()).status, status);
+    assert.equal(
+      (await api("licenses/verify", { tenant_id })).valid,
+      status === "active",
+    );
+  }
+  assert.equal((await api("admin/overview")).comped_licenses, 1);
+  assert.ok(
+    (await api("admin/audit")).audit.some(
+      (e) => e.action === "license.revoked",
+    ),
+  );
+  const [mail] = (await api("admin/outbox")).outbox;
+  assert.ok(mail.html.includes(license_key) && mail.text.includes(license_key));
+  await api(
+    "admin/tenants/" + tenant_id,
+    { status: "suspended" },
+    200,
+    "PATCH",
+  );
+  assert.equal((await verify()).valid, false);
+  await api("admin/tenants/" + tenant_id, undefined, 200, "DELETE");
+  assert.equal((await api("admin/licenses")).licenses.length, 0);
+});
+test("trial defaults, extension, persistent secret and expiry", async () => {
+  const { api, setup, restart } = client();
+  await setup();
+  const { license: l } = await api("admin/licenses", {
+    email,
+    plan: "trial",
+    send_email: true,
+  });
+  restart();
+  assert.equal(
+    (await api("licenses/verify", { license_key: l.license_key }))
+      .trial_days_remaining,
+    14,
+  );
+  let remaining = 14;
+  for (const days of [14, 30]) {
+    const { license } = await api("admin/licenses/" + l.id + "/extend", {
+      days,
+      send_email: true,
+    });
+    remaining += days;
+    assert.equal(license.trial_days_remaining, remaining);
+    assert.equal(
+      (await api("licenses/verify", { license_key: license.license_key }))
+        .valid,
+      true,
+    );
+  }
+  assert.equal(
+    (await api("licenses/verify", { license_key: l.license_key })).valid,
+    false,
+  );
+  assert.equal((await api("admin/outbox")).outbox.length, 3);
+  const { license } = await api("admin/licenses", {
+    email,
+    plan: "free_comp",
+    expires_at: new Date(Date.now() - day),
+  });
+  assert.equal(license.status, "expired");
+});
+test("redemption is serialized, enforces limits, dates and plan, and updates tenant", async () => {
+  const { api, setup } = client();
+  await setup();
+  const make = async (opts) =>
+    (await api("admin/codes", { plan: "trial", ...opts })).code;
+  const single = await make({ send_email: true, email });
+  const claim = (c, status = 200) =>
+    api(
+      "licenses/redeem",
+      {
+        code: c.code,
+        email,
+        company: "Blasto",
+        plan: "enterprise",
+        send_email: true,
+      },
+      status,
+    );
+  const [{ license }] = await Promise.all([claim(single), claim(single, 400)]);
+  assert.equal(license.plan, "trial");
+  const multi = await make({ plan: "free_comp", max_redemptions: 2 });
+  await claim(multi);
+  await claim(multi);
+  await claim(multi, 400);
+  await claim(await make({ expires_at: new Date(0) }), 400);
+  assert.equal((await api("admin/tenants")).tenants.length, 1);
+  assert.equal(
+    (await api("admin/codes")).codes.find((c) => c.id === multi.id)
+      .redemptions_count,
+    2,
+  );
+  assert.equal(
+    (await api("admin/audit")).audit.filter((e) => e.action === "code.redeem")
+      .length,
+    3,
+  );
+  assert.equal((await api("admin/outbox")).outbox.length, 4);
+  await api("admin/codes/" + multi.id, undefined, 200, "DELETE");
+});
+test("email binding receives multipart content and failed delivery persists", async () => {
+  const sent = [];
+  const { api, setup } = client({
+    EMAIL_FROM: email,
+    EMAIL: {
+      send: (m) => {
+        if (sent.length) throw Error();
+        sent.push(m);
+      },
+    },
+  });
+  await setup();
+  const body = { email, plan: "pro", send_email: true };
+  assert.equal((await api("admin/licenses", body)).delivery, "sent");
+  assert.ok(sent[0].html && sent[0].text);
+  assert.equal((await api("admin/licenses", body)).delivery, "failed");
+  assert.equal((await api("admin/outbox")).outbox.length, 1);
+});
+test("discovery, annual and bundle prices, policy persistence and proration", async () => {
+  const { api, setup, restart } = client();
+  assert.ok(
+    (await api("capabilities")).capabilities.includes("licenses.verify"),
+  );
+  const catalog = () => api("billing/catalog");
+  const c = await catalog();
+  assert.deepEqual(
+    c.products.map((p) => p.id),
+    ["vibe", "bots", "pulse"],
+  );
+  assert.equal(c.products[2].name, "Blasto Pulse");
+  assert.match(c.products[2].description, /research/);
+  for (const p of c.products)
+    assert.equal(p.annual_cents, p.monthly_cents * 12 * 0.8);
+  assert.deepEqual(
+    c.bundles.map((x) => x.products),
+    [
+      ["pulse", "vibe"],
+      ["vibe", "bots"],
+      ["pulse", "vibe", "bots", "core"],
+    ],
+  );
+  for (const b of c.bundles)
+    for (const key of ["monthly_cents", "annual_cents"]) {
+      const sum = c.products
+        .filter((p) => b.products.includes(p.id))
+        .reduce((n, p) => n + p[key], 0);
+      assert.equal(
+        b[key],
+        Math.round((sum * (100 - b.bundle_discount_pct)) / 100),
+      );
+    }
+  assert.equal(c.policy.payment_offline_grace_days, 7);
+  assert.equal(c.policy.overage_policy.hard_lock, false);
+  assert.equal(c.policy.refund_cancellation_policy.new_annual_refund_days, 14);
+  await api("admin/billing", undefined, 401);
+  await setup();
+  const preview = {
+    products: ["vibe", "bots"],
+    proration: { current_cents: 2900, remaining_days: 15, period_days: 30 },
+  };
+  assert.equal(
+    (await api("admin/billing/quote", preview)).proration_cents,
+    1950,
+  );
+  await api("admin/billing/policy", { annual_discount_pct: 101 }, 400, "PUT");
+  await api(
+    "admin/billing/policy",
+    {
+      annual_discount_pct: 10,
+      auto_proration: false,
+      default_trial_days: 21,
+      overage_policy: { per_worker_cents: 123 },
+    },
+    200,
+    "PUT",
+  );
+  restart();
+  assert.equal((await catalog()).products[0].annual_cents, 31320);
+  assert.equal((await catalog()).policy.overage_policy.per_worker_cents, 123);
+  assert.equal(
+    (await api("admin/billing/quote", preview)).proration_cents,
+    null,
+  );
+  assert.equal(
+    (await api("admin/licenses", { plan: "trial", email })).license
+      .trial_days_remaining,
+    21,
+  );
+  const expiry = new Date(Date.now() + day).toISOString();
+  const { license_key } = await api("admin/licenses", {
+    email,
+    plan: "team",
+    expires_at: expiry,
+  });
+  assert.equal(
+    Date.parse((await api("licenses/verify", { license_key })).grace_until),
+    Date.parse(expiry) + 7 * day,
+  );
+});
+test("deals restrict scope, expiry, visibility and usage without consuming preview codes", async () => {
+  const { api, setup } = client();
+  await setup();
+  const deals = "admin/billing/deals",
+    quote = "admin/billing/quote";
+  for (const [type, value, total] of [
+    ["percent_off", 25, 20880],
+    ["fixed_amount_off", 1000, 26840],
+    ["free_months", 2, 23200],
+    ["trial_extension", 7, 27840],
+    ["lifetime_free_comp", 0, 0],
+  ]) {
+    const { id } = await api(deals, {
+      type,
+      value,
+      code: type,
+      applicable_skus: ["vibe"],
+      max_redemptions: 1,
+    });
+    const body = { sku: "vibe", deal_code: type, interval: "annual" };
+    const q = await api(quote, body);
+    assert.equal(q.total_cents, total);
+    assert.equal(q.trial_days, type === "trial_extension" ? 21 : 14);
+    await api(quote, { ...body, sku: "bots" }, 400);
+    await api(quote, body);
+    await api(deals + "/" + id, { redemptions_count: 1 }, 200, "PATCH");
+    await api(quote, body, 400);
+    await api(deals + "/" + id, undefined, 200, "DELETE");
+  }
+  const { id } = await api(deals, {
+    code: "bundle",
+    type: "percent_off",
+    value: 50,
+    applicable_bundles: ["builder"],
+    public: false,
+  });
+  const body = { bundle_id: "builder", deal_code: "bundle" };
+  assert.equal((await api(quote, body)).total_cents, 2160);
+  await api(quote, { ...body, bundle_id: "complete" }, 400);
+  assert.equal((await api("billing/catalog")).deals.length, 0);
+  for (const patch of [
+    { public: true },
+    { active: false },
+    { active: true, expires_at: new Date(0) },
+  ]) {
+    await api(deals + "/" + id, patch, 200, "PATCH");
+    assert.equal(
+      (await api("billing/catalog")).deals.length,
+      patch.public ? 1 : 0,
+    );
+  }
+  await api(quote, body, 400);
+});
+test("catalog changes validate references and recompute prices", async () => {
+  const { api, setup } = client();
+  await setup();
+  const products = "admin/billing/products",
+    bundles = "admin/billing/bundles";
+  await api(products, { id: "extra", name: "Blasto", monthly_cents: 100 });
+  await api(bundles, {
+    id: "pair",
+    name: "Pair",
+    products: ["extra", "pulse"],
+    bundle_discount_pct: 10,
+  });
+  await api(products + "/extra", undefined, 400, "DELETE");
+  await api(products + "/extra", { monthly_cents: 1100 }, 200, "PATCH");
+  const result = await api(
+    bundles + "/pair",
+    { bundle_discount_pct: 20 },
+    200,
+    "PATCH",
+  );
+  assert.equal(result.bundles.at(-1).monthly_cents, 2400);
+  await api(bundles + "/pair", undefined, 200, "DELETE");
+  await api(products + "/extra", undefined, 200, "DELETE");
+});
+
+test("discovery, timed grants, offline expiry, and explicit delivery opt-in", async () => {
+  const secret = "local-test-secret";
+  const { api, setup } = client({ LICENSE_SIGNING_SECRET: secret });
+  const { capabilities } = await api("capabilities");
+  assert.ok(
+    capabilities.includes("licenses.verify") &&
+      capabilities.includes("licenses.redeem"),
+  );
+  await setup();
+  const { license: l } = await api("admin/licenses", {
+    email,
+    plan: "trial",
+    duration_days: 30,
+  });
+  assert.equal(l.trial_days_remaining, 30);
+  assert.deepEqual(l.entitlements.products, ["core", "vibe", "bots", "pulse"]);
+  assert.equal(
+    (await verifyOffline(l.license_key, secret, Date.parse(l.expires_at)))
+      .status,
+    "expired",
+  );
+  await api("admin/licenses/" + l.id + "/extend", {
+    days: 14,
+    send_email: false,
+  });
+  const { code } = await api("admin/codes", {
+    email,
+    plan: "team",
+    send_email: false,
+  });
+  await api("licenses/redeem", {
+    email,
+    code: code.code,
+    send_email: false,
+    instance_urls: { core: "https://blasto.dev" },
+  });
+  assert.equal((await api("admin/outbox")).outbox.length, 0);
+  assert.equal(
+    (await api("admin/tenants")).tenants[0].instance_urls.core,
+    "https://blasto.dev",
+  );
+});
+
+test("v5 service contract matches discovery and protects every owner route", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const spec = JSON.parse(
+    await readFile(new URL("../spec/service.json", import.meta.url), "utf8"),
+  );
+  const { api } = client();
+  assert.equal(spec.version, 5);
+  assert.deepEqual(spec.products, ["core", "vibe", "bots", "pulse"]);
+  const [contract] = spec.provides;
+  assert.deepEqual(
+    contract.capabilities,
+    (await api("capabilities")).capabilities,
+  );
+  for (const { path, method, auth } of contract.endpoints) {
+    if (path.startsWith("/api/admin/")) assert.equal(auth, "owner");
+    if (auth === "owner")
+      await api(
+        path.slice(5).replace(":id", "sample"),
+        method === "GET" ? undefined : {},
+        401,
+        method,
+      );
+  }
+});

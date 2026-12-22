@@ -1,0 +1,11 @@
+{
+ "name":"blasto-admin",
+ "main":"src/index.ts",
+ "compatibility_date":"2026-05-01",
+ "durable_objects":{"bindings":[{"name":"ADMIN","class_name":"AdminDO"}]},
+ "migrations":[{"tag":"v1","new_sqlite_classes":["AdminDO"]}]
+ // Optional Cloudflare Email Sending
+ // ,"send_email":[{"name":"EMAIL"}]
+ // Set LICENSE_SIGNING_SECRET via wrangler secret put, or keep the generated secret.
+ // ,"vars":{"EMAIL_FROM":"admin@blasto.dev","ADMIN_PUBLIC_URL":"https://admin.blasto.dev"}
+}

@@ -1,0 +1,332 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin",
+  "repo": "blastoinc/blasto-admin",
+  "revision": 1,
+  "purpose": "Blasto Admin manages tenant licenses, redeem codes and the public product catalog.",
+  "runtime": [
+    "cloudflare-worker"
+  ],
+  "base_url": "https://admin.blasto.dev",
+  "api_version": "1",
+  "products": [
+    "core",
+    "vibe",
+    "bots",
+    "pulse"
+  ],
+  "plans": [
+    "free_comp",
+    "trial",
+    "pro",
+    "team",
+    "enterprise"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Retain public fields, routes and types. Default new optional inputs."
+    ]
+  },
+  "architecture": {
+    "boundaries": [
+      "Only AdminDO accesses persistent state.",
+      "Public callers can discover, verify and redeem."
+    ],
+    "storage": {
+      "binding": "ADMIN",
+      "class": "AdminDO",
+      "backend": "sqlite",
+      "durable_backends": [
+        "durable_objects",
+        "sqlite"
+      ],
+      "blob_backends": [],
+      "worker_local_rules": [
+        "Persist all state in AdminDO."
+      ]
+    },
+    "auth": {
+      "type": "cookie",
+      "name": "blasto_session",
+      "role": "owner",
+      "optional_factor": "totp",
+      "mechanisms": [
+        "session"
+      ],
+      "rbac_scopes": [
+        "owner"
+      ],
+      "mfa_methods": [
+        "totp"
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "owner-only",
+      "rule": "All admin endpoints require an authenticated owner.",
+      "severity": "must"
+    },
+    {
+      "id": "redemption",
+      "rule": "Commit license, tenant, usage and audit together.",
+      "severity": "must"
+    },
+    {
+      "id": "verification",
+      "rule": "Check signature and current license state online.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.licenses.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "billing.catalog",
+        "licenses.verify",
+        "licenses.redeem",
+        "licenses.offline"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "api_version",
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/capabilities",
+          "auth": "public"
+        },
+        {
+          "method": "GET",
+          "path": "/api/billing/catalog",
+          "auth": "public"
+        },
+        {
+          "method": "POST",
+          "path": "/api/licenses/verify",
+          "auth": "public",
+          "one_of": [
+            "license_key",
+            "tenant_id"
+          ],
+          "response": [
+            "ok",
+            "api_version",
+            "valid",
+            "status",
+            "plan",
+            "is_comped",
+            "is_trial",
+            "trial_days_remaining",
+            "expires_at",
+            "entitlements",
+            "grace_until",
+            "tenant_id",
+            "license_id"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/licenses/redeem",
+          "auth": "code",
+          "required": [
+            "code",
+            "email"
+          ],
+          "optional": [
+            "name",
+            "company",
+            "instance_urls",
+            "send_email"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "public"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/setup",
+          "auth": "first_visit"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/login",
+          "auth": "credentials"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/logout",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/totp/setup",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/totp/enable",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/totp/disable",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/overview",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/tenants",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/tenants",
+          "auth": "owner"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/admin/tenants/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/admin/tenants/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/licenses",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/licenses",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/licenses/:id/extend",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/licenses/:id/status",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/codes",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/codes",
+          "auth": "owner"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/admin/codes/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/audit",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/outbox",
+          "auth": "owner"
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/billing",
+          "auth": "owner"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/admin/billing/policy",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/billing/quote",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/billing/products",
+          "auth": "owner"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/admin/billing/products/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/admin/billing/products/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/billing/bundles",
+          "auth": "owner"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/admin/billing/bundles/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/admin/billing/bundles/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/billing/deals",
+          "auth": "owner"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/admin/billing/deals/:id",
+          "auth": "owner"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/admin/billing/deals/:id",
+          "auth": "owner"
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

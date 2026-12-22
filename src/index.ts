@@ -1,0 +1,37 @@
+import { handle } from "./app.ts";
+import type { Config } from "./email.ts";
+import { html } from "./ui.ts";
+interface Env extends Config {
+  ADMIN: DurableObjectNamespace;
+}
+export class AdminDO {
+  constructor(
+    private state: DurableObjectState,
+    private env: Env,
+  ) {}
+  fetch(request: Request) {
+    return handle(
+      request,
+      this.state.storage.kv,
+      this.env,
+      (fn) => this.state.blockConcurrencyWhile(fn),
+      (fn) => this.state.storage.transactionSync(fn),
+    );
+  }
+}
+export default {
+  fetch(request: Request, env: Env) {
+    const path = new URL(request.url).pathname;
+    if (path === "/" && request.method === "GET")
+      return new Response(html, {
+        headers: {
+          "Content-Type": "text/html;charset=utf-8",
+          "Content-Security-Policy":
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        },
+      });
+    if (!path.startsWith("/api/"))
+      return new Response("Not found", { status: 404 });
+    return env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request);
+  },
+};

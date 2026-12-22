@@ -1,0 +1,3 @@
+ADMIN_PUBLIC_URL=http://localhost:8787
+EMAIL_FROM=admin@blasto.dev
+# LICENSE_SIGNING_SECRET=
