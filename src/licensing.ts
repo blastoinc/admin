@@ -7,7 +7,7 @@ export type Tenant = {
   name: string;
   email: string;
   company: string;
-  status: "active" | "trial" | "comped" | "suspended" | "revoked";
+  status: "active" | "trial" | "comped" | "suspended" | "suspended_unpaid" | "revoked";
   notes: string;
   instance_urls: Partial<Record<Product, string>>;
   created_at: string;
@@ -48,7 +48,7 @@ export interface Payload {
 export type License = Payload & {
   id: string;
   license_key: string;
-  status: "active" | "suspended" | "revoked";
+  status: "active" | "suspended" | "suspended_unpaid" | "revoked";
 };
 export type Invite = Pick<Payload, "plan" | "expires_at" | "entitlements"> & {
   id: string;
@@ -197,6 +197,7 @@ export function tenant(input: Body, old?: Tenant): Tenant {
       "trial",
       "comped",
       "suspended",
+      "suspended_unpaid",
       "revoked",
     ] as const),
     created_at: old?.created_at ?? now,
@@ -225,4 +226,47 @@ function validUrl(value: string) {
   } catch {
     return false;
   }
+}
+
+export type Manifest = {
+  access: "active" | "suspended_unpaid";
+  plan: Plan;
+  entitlements: Entitlements;
+  license_id: string;
+  tenant_id: string;
+  state: "active" | "grace" | "suspended_unpaid" | "expired" | "revoked";
+  issuedAt: string;
+  nextCheckInAt: string;
+  expires_at: string | null;
+  offlineGraceHours: number;
+  renewUrl: string;
+};
+export async function signManifest(manifest: Manifest, privateKey: string) {
+  const signing = await crypto.subtle.importKey("pkcs8", decode(privateKey), "Ed25519", false, ["sign"]);
+  const body = encode(bytes(JSON.stringify(manifest)));
+  const signature = await crypto.subtle.sign("Ed25519", signing, bytes(body));
+  return body + "." + encode(new Uint8Array(signature));
+}
+export async function verifyManifest(token: string, publicKey: string): Promise<Manifest | null> {
+  try {
+    const match = /^([\w-]+)\.([\w-]+)$/.exec(token);
+    if (!match) return null;
+    const verification = await crypto.subtle.importKey("spki", decode(publicKey), "Ed25519", false, ["verify"]);
+    const sig = decode(match[2]);
+    if (encode(sig) !== match[2] ||
+        !await crypto.subtle.verify("Ed25519", verification, sig, bytes(match[1]))) return null;
+    return JSON.parse(new TextDecoder().decode(decode(match[1])));
+  } catch {
+    return null;
+  }
+}
+
+// Only evaluate a verified manifest bound to the expected tenant and license.
+export function accessState(m: Manifest, now = Date.now()) {
+  const due = Date.parse(m.nextCheckInAt);
+  if (m.access !== "active" || (m.state !== "active" && m.state !== "grace") ||
+      !(Date.parse(m.issuedAt) <= now) ||
+      !(m.expires_at === null || now < Date.parse(m.expires_at)) ||
+      !(now < due + m.offlineGraceHours * 3600000)) return "suspended_unpaid";
+  return now < due ? m.state : "grace";
 }

@@ -48,7 +48,7 @@ function client(env = {}, language = "en") {
       }),
     );
     const data = await res.json();
-    assert.equal(res.status, status, path + " " + JSON.stringify(data));
+    assert.equal(res.status, status, path);
     assert.equal(
       data.api_version,
       /^(health$|migrations\/|updates\/|recovery\/)/.test(path)
@@ -515,4 +515,57 @@ test("negotiated session, localized errors and optional email locale preserve AP
   assert.ok(
     subjects.includes("Prueba de Blasto ampliada hasta el " + expiry + " UTC"),
   );
+});
+
+test("signed check-in enforces payment, revocation, expiry and offline deadlines", async () => {
+  const { accessState, verifyManifest } = await import("../src/licensing.ts");
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const exportKey = async (format, key) =>
+    Buffer.from(await crypto.subtle.exportKey(format, key)).toString("base64");
+  const pub = await exportKey("spki", pair.publicKey);
+  const { setup, api } = client({
+    LICENSE_ED25519_PRIVATE_KEY: await exportKey("pkcs8", pair.privateKey),
+    LICENSE_ED25519_PUBLIC_KEY: pub,
+  });
+  await setup();
+  const { license } = await api("admin/licenses", { plan: "trial", email });
+  const path = "admin/licenses/" + license.id;
+  const checkin = (status = 200) =>
+    api("v1/licenses/checkin", { license_key: license.license_key }, status);
+  const active = await verifyManifest((await checkin()).signed, pub);
+  assert.equal(active.state, "active");
+  assert.equal(active.offlineGraceHours, 72);
+  assert.equal(await verifyManifest("A" + (await checkin()).signed, pub), null);
+  const next = Date.parse(active.nextCheckInAt);
+  assert.equal(accessState(active, next - 1), "active");
+  assert.equal(accessState(active, next), "grace");
+  assert.equal(accessState(active, next + 3 * day), "suspended_unpaid");
+  for (const status of ["suspended_unpaid", "revoked"]) {
+    await api(path + "/status", { status });
+    const blocked = await checkin(402);
+    assert.equal(blocked.code, "LICENSE_SUSPENDED");
+    const denied = await verifyManifest(blocked.signed, pub);
+    assert.equal(denied.state, status);
+    assert.equal(accessState(denied), "suspended_unpaid");
+    if (status === "suspended_unpaid")
+      assert.equal((await api(path + "/extend", {}, 402)).code, blocked.code);
+    await api(path + "/status", { status: "restore" });
+    assert.equal((await checkin()).state, "active");
+  }
+  const tenantPath = "admin/tenants/" + license.tenant_id;
+  await api(tenantPath, {status: "suspended_unpaid"}, 200, "PATCH");
+  assert.equal((await checkin(402)).access, "suspended_unpaid");
+  const rejected = await api("admin/licenses", {email, plan: "trial"}, 402);
+  assert.equal(rejected.code, "LICENSE_SUSPENDED");
+  await api(tenantPath, {status: "active"}, 200, "PATCH");
+  assert.equal((await checkin()).state, "active");
+  const { license: expired } = await api("admin/licenses", {
+    plan: "pro", email, expires_at: new Date(Date.now() - day).toISOString(),
+  });
+  const endpoint = "v1/licenses/checkin";
+  assert.equal((await api(endpoint, {license_key: expired.license_key}, 402)).state, "expired");
+  const renewed = await api("admin/licenses/" + expired.id + "/status", {
+    status: "restore", expires_at: new Date(Date.now() + day).toISOString(),
+  });
+  assert.equal((await api(endpoint, {license_key: renewed.license.license_key})).state, "active");
 });

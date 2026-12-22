@@ -16,3 +16,29 @@ jobs:
       - run: npx tsc --noEmit
       - name: Run service, i18n and date/time tests
         run: npm test
+      - name: Smoke test native container
+        if: matrix.node == 22
+        run: |
+          docker build -t admin-ci .
+          docker run -d --name admin-ci -p 127.0.0.1:8080:8080 admin-ci
+          trap 'docker rm -f admin-ci' EXIT
+          curl -fsS --retry 8 --retry-connrefused http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/api/health
+          curl -fsS http://localhost:8080/api/capabilities | grep -q licenses.checkin
+      - name: Smoke test PostgreSQL persistence across requests
+        if: matrix.node == 22
+        run: |
+          docker network create --internal admin-ci-db
+          trap 'docker rm -f admin-pg admin-db; docker network rm admin-ci-db' EXIT
+          docker run -d --name admin-db --network admin-ci-db -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine
+          docker run -d --name admin-pg --network admin-ci-db -e STORAGE_BACKEND=postgres -e DATABASE_URL=postgres://postgres@admin-db/postgres admin-ci
+          for attempt in {1..30}; do
+            if docker exec admin-db pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec admin-pg node --input-type=module -e '
+            const health = async () => (await fetch("http://localhost:8080/api/health")).json()
+            const first = await health()
+            const second = await health()
+            if (!first.last_known_good_snapshot || first.safe_mode || second.safe_mode ||
+                first.last_known_good_snapshot !== second.last_known_good_snapshot) process.exit(1)'

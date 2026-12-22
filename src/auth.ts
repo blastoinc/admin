@@ -1,3 +1,4 @@
+import type { KeyValues } from "./adapters/storage.ts";
 export const bytes = (s: string) => new TextEncoder().encode(s);
 export function random(n = 32) {
   return crypto.getRandomValues(new Uint8Array(n));
@@ -80,7 +81,7 @@ export function sessionCookie(id: string, secure: boolean) {
 }
 import { check, str, type Body } from "./input.ts";
 export async function authenticate(
-  store: SyncKvStorage,
+  store: KeyValues,
   request: Request,
   path: string,
   b: Body,

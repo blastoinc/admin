@@ -1,3 +1,4 @@
+import type { KeyValues } from "./adapters/storage.ts";
 import { version, type Recovery } from "./migrations.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -17,6 +18,9 @@ import {
   plans,
   tenant,
   verifyOffline,
+  signManifest,
+  verifyManifest,
+  type Manifest,
   type Tenant,
   type License,
   type Invite,
@@ -47,6 +51,7 @@ type Run = <T>(fn: () => Promise<T>) => Promise<T>;
 type Atomic = <T>(fn: () => T) => T;
 type Result = {
   data: object;
+  blocked?: boolean;
   cookie?: string;
   mail?: [string, string, string];
 };
@@ -65,6 +70,7 @@ function failure(e: unknown, request: Request, locale: Language) {
       ok: false,
       ...envelope,
       error,
+      ...(error === "LICENSE_SUSPENDED" && { code: error }),
       message: errorMessage(locale, error),
       locale,
     },
@@ -73,7 +79,7 @@ function failure(e: unknown, request: Request, locale: Language) {
 }
 export async function handle(
   request: Request,
-  s: SyncKvStorage,
+  s: KeyValues,
   env: Config = {},
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
@@ -133,6 +139,12 @@ export async function handle(
       ? await deliver(env, s, ...result.mail)
       : undefined;
     const headers = new Headers({ "Cache-Control": "no-store" });
+    if (result.blocked)
+      return Response.json({
+        ...result.data, ok: false, api_version: "1", locale,
+        code: "LICENSE_SUSPENDED", error: "LICENSE_SUSPENDED",
+        message: errorMessage(locale, "LICENSE_SUSPENDED"),
+      }, { status: 402, headers });
     if (result.cookie) headers.set("Set-Cookie", result.cookie);
     return Response.json(
       { ok: true, api_version: "1", ...result.data, delivery },
@@ -146,7 +158,7 @@ async function route(
   req: Request,
   path: string,
   b: Body,
-  s: SyncKvStorage,
+  s: KeyValues,
   env: Config,
   atomic: Atomic,
   locale: Language,
@@ -186,8 +198,8 @@ async function route(
       l,
       !t || t.status === "revoked" || l.status === "revoked"
         ? "revoked"
-        : t.status === "suspended"
-          ? "suspended"
+        : t.status === "suspended" || t.status === "suspended_unpaid"
+          ? t.status
           : l.status,
     );
     return {
@@ -211,6 +223,7 @@ async function route(
         capabilities: [
           "billing.catalog",
           "licenses.verify",
+          "licenses.checkin",
           "licenses.redeem",
           "licenses.offline",
           ...version.capabilities,
@@ -220,7 +233,9 @@ async function route(
       },
     };
   if (action === "GET /api/billing/catalog") return { data: catalog(billing) };
-  if (action === "POST /api/licenses/verify") {
+  const checkin = action === "POST /api/v1/licenses/checkin";
+  if (checkin || action === "POST /api/licenses/verify") {
+    if (checkin) check(b.license_key, "Invalid input");
     check(b.license_key || b.tenant_id, "Supply license_key or tenant_id");
     let l: License | undefined;
     if (b.license_key !== undefined) {
@@ -230,6 +245,27 @@ async function route(
     } else {
       const matches = licenses().filter((x) => x.tenant_id === b.tenant_id);
       l = matches.find((x) => summary(x).valid) ?? matches[0];
+    }
+    if (checkin) {
+      check(l && (b.tenant_id === undefined || b.tenant_id === l.tenant_id), "Invalid input", 403);
+      const { LICENSE_ED25519_PRIVATE_KEY: priv, LICENSE_ED25519_PUBLIC_KEY: pub } = env;
+      check(priv && pub, "Internal error", 503);
+      const info = summary(l);
+      const hours = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72);
+      check(Number.isSafeInteger(hours) && hours >= 0 && hours <= 8760, "Internal error", 503);
+      const manifest: Manifest = {
+        license_id: l.id,
+        tenant_id: l.tenant_id,
+        plan: l.plan,
+        entitlements: l.entitlements,
+        access: info.valid ? "active" : "suspended_unpaid",
+        state: info.status === "suspended" ? "suspended_unpaid" : info.status,
+        issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
+        offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
+      };
+      const signed = await signManifest(manifest, priv);
+      check(await verifyManifest(signed, pub), "Internal error", 503);
+      return { blocked: !info.valid, data: { ...manifest, signed } };
     }
     if (l && (b.tenant_id === undefined || b.tenant_id === l.tenant_id))
       return { data: summary(l) };
@@ -273,7 +309,7 @@ async function route(
     return {
       data: {
         active_tenants: tenants().filter(
-          (t) => !["suspended", "revoked"].includes(t.status),
+          (t) => !["suspended", "suspended_unpaid", "revoked"].includes(t.status),
         ).length,
         active_trials: rows.filter((x) => x.is_trial).length,
         comped_licenses: rows.filter((x) => x.is_comped).length,
@@ -422,6 +458,7 @@ async function route(
     const old = address
       ? tenants().find((t) => t.email === address)
       : s.get<Tenant>("tenant:" + str(b.tenant_id));
+    check(old?.status !== "suspended_unpaid", "LICENSE_SUSPENDED", 402);
     check(old || address, "Unknown tenant", 404);
     check(
       !old || !["revoked", "suspended"].includes(old.status),
@@ -509,12 +546,19 @@ async function route(
     const t = s.get<Tenant>("tenant:" + l.tenant_id);
     check(t, "Unknown tenant", 404);
     let mail: Result["mail"];
-    if (op === "status")
+    if (op === "status") {
       l.status =
         b.status === "restore"
           ? "active"
-          : choice(b.status, ["active", "suspended", "revoked"] as const);
-    else {
+          : choice(b.status, ["active", "suspended", "suspended_unpaid", "revoked"] as const);
+      if (l.status === "active" && b.expires_at !== undefined) {
+        const expiry = date(b.expires_at);
+        check(expiry && Date.parse(expiry) > Date.now(), "Invalid date");
+        l.expires_at = expiry;
+        l.license_key = (await issue(l, secret())).license_key;
+      }
+    } else {
+      check(summary(l).status !== "suspended_unpaid", "LICENSE_SUSPENDED", 402);
       check(
         l.plan === "trial" && l.status === "active",
         "Expected an active or expired trial",

@@ -1,12 +1,18 @@
+import type { KeyValues } from "./adapters/storage.ts";
 export interface Config {
-  EMAIL?: SendEmail;
+  OBJECTS?: import("./adapters/object-storage.ts").Objects;
+  EMAIL?: SendEmail | import("./adapters/email.ts").Mailer;
+  LICENSE_ED25519_PRIVATE_KEY?: string;
+  LICENSE_ED25519_PUBLIC_KEY?: string;
+  LICENSE_RENEW_URL?: string;
+  LICENSE_OFFLINE_GRACE_HOURS?: string;
   EMAIL_FROM?: string;
   ADMIN_PUBLIC_URL?: string;
   LICENSE_SIGNING_SECRET?: string;
 }
 export async function deliver(
   env: Config,
-  store: SyncKvStorage,
+  store: KeyValues,
   to: string,
   subject: string,
   value: string,

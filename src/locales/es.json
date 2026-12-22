@@ -1,4 +1,7 @@
 {
+  "suspended_unpaid": "Pago pendiente",
+  "license.suspended_unpaid": "Licencia suspendida por falta de pago",
+  "LICENSE_SUSPENDED": "Renueve su licencia para continuar.",
   "free_comp": "Gratuita / Cortesía",
   "trial": "Prueba",
   "pro": "Pro",

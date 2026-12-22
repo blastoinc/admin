@@ -1,3 +1,4 @@
+import type { KeyValues, AdminStorage } from "./adapters/storage.ts";
 import { bool, check, choice, Failure, str, type Body } from "./input.ts";
 
 export const version = {
@@ -44,7 +45,7 @@ export async function checksum(data: string) {
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
-function capture(kv: SyncKvStorage) {
+function capture(kv: KeyValues) {
   const entries = prefixes.flatMap((prefix) => Array.from(kv.list({ prefix })));
   const billing = kv.get("billing"); // Includes deals, policy and bundles.
   if (billing !== undefined) entries.push(["billing", billing]);
@@ -63,7 +64,7 @@ export class Recovery {
   private ready = false;
   private initialized = false;
   constructor(
-    private storage: DurableObjectStorage,
+    private storage: AdminStorage,
     private steps = migrations,
   ) {}
   private get kv() {

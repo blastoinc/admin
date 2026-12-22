@@ -1,0 +1,22 @@
+services:
+  admin:
+    image: ${ADMIN_IMAGE:-blastoinc/admin:local}
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      SQLITE_PATH: /data/admin.db
+      OBJECT_DIR: /data/objects
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - admin-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  admin-data:

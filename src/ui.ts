@@ -521,7 +521,7 @@ async function display() {
 function date(value) {
   if (!value) return t("never");
   const instant = new Date(value);
-  return Number.isFinite(instant.getTime()) ? timestamp.format(instant) : "—";
+  return Number.isFinite(instant.getTime()) ? timestamp.format(instant) : "–";
 }
 function localInput(value) {
   if (!value) return "";
@@ -562,9 +562,9 @@ function rows() {
             "</button><small>" +
             esc(tenant.email) +
             "</small>",
-          l ? names[l.plan] : "—",
+          l ? names[l.plan] : "–",
           badge(l?.status || tenant.status),
-          l ? date(l.expires_at) : "—",
+          l ? date(l.expires_at) : "–",
           l
             ? (l.plan === "trial" && ["active", "expired"].includes(l.status)
                 ? action(t("days", { n: 14 }), "14") + action(t("days", { n: 30 }), "30")
@@ -574,7 +574,7 @@ function rows() {
                 : action(t("restore"), "active")) +
               (l.status !== "revoked" ? action(t("revoke"), "revoked") : "") +
               action(t("copyKey"), "key")
-            : "—",
+            : "–",
         ];
       }),
     query
@@ -796,7 +796,7 @@ function issue(mode) {
 let billing;
 const money = (n) =>
   n === null
-    ? "—"
+    ? "–"
     : new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(n / 100);
 
 function billingPage() {
@@ -1041,7 +1041,7 @@ document.onclick = async (e) => {
           input(t("name"), "name", tenant.name) +
             input(t("email"), "email", tenant.email, "email") +
             input(t("company"), "company", tenant.company, "text", "") +
-            select(t("status"), "status", ["active", "comped", "trial", "suspended", "revoked"], tenant.status) +
+            select(t("status"), "status", ["active", "comped", "trial", "suspended", "suspended_unpaid", "revoked"], tenant.status) +
             '<label>' + t("notes") + '<textarea name="notes">' +
             esc(tenant.notes) +
             "</textarea></label><details><summary>" + t("urls") + "</summary>" +

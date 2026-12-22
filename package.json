@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "node --loader ./scripts/loader.mjs src/server.ts",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/admin.test.js test/i18n.test.js test/migrations.test.js"
+    "test": "node --test test/admin.test.js test/i18n.test.js test/migrations.test.js test/native.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
