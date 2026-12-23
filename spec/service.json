@@ -3,10 +3,10 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 5,
+  "revision": 6,
   "purpose": "Blasto Admin manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
-    "cloudflare-worker"
+    "cloudflare-worker", "node", "docker"
   ],
   "base_url": "https://admin.blasto.dev",
   "api_version": "1",
@@ -32,8 +32,9 @@
     ]
   },
   "architecture": {
+    "native_liveness": {"method": "GET", "path": "/healthz", "auth": "public", "status": 200},
     "boundaries": [
-      "Only AdminDO accesses persistent state.",
+      "AdminDO or the serialized native backend owns persistent state.",
       "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
     ],
     "storage": {
@@ -42,9 +43,9 @@
       "backend": "sqlite",
       "durable_backends": [
         "durable_objects",
-        "sqlite"
+        "sqlite", "postgres"
       ],
-      "blob_backends": [],
+      "blob_backends": ["r2", "s3", "local"],
       "worker_local_rules": [
         "Persist all state in AdminDO."
       ]
@@ -52,6 +53,7 @@
     "auth": {
       "type": "cookie",
       "name": "blasto_session",
+      "local_mode": "BLASTO_LOCAL_MODE=true on loopback permits session cookies without Secure and credentialed API CORS with OPTIONS for HTTP(S) loopback origins.",
       "role": "owner",
       "optional_factor": "totp",
       "mechanisms": [
@@ -111,6 +113,7 @@
       "capabilities": [
         "billing.catalog",
         "licenses.verify",
+        "licenses.checkin",
         "licenses.redeem",
         "licenses.offline",
         "component_auto_updates",
@@ -208,6 +211,17 @@
         },
         {
           "method": "POST",
+          "path": "/api/v1/licenses/checkin",
+          "auth": "public",
+          "required": ["license_key"],
+          "response": ["signed", "state", "access", "plan", "entitlements", "issuedAt", "nextCheckInAt", "offlineGraceHours", "renewUrl", "license_id", "tenant_id", "expires_at"],
+          "states": ["active", "grace", "suspended_unpaid", "revoked", "expired"],
+          "signature": "Ed25519 over base64url JSON, dot, base64url signature",
+          "offline_grace_default_hours": 72,
+          "blocked": {"status": 402, "code": "LICENSE_SUSPENDED", "access": "suspended_unpaid"}
+        },
+        {
+          "method": "POST",
           "path": "/api/licenses/verify",
           "auth": "public",
           "one_of": [
@@ -298,6 +312,7 @@
         {
           "method": "PATCH",
           "path": "/api/admin/tenants/:id",
+          "status_values": ["active", "trial", "comped", "suspended", "suspended_unpaid", "revoked"],
           "auth": "owner"
         },
         {
@@ -323,6 +338,8 @@
         {
           "method": "POST",
           "path": "/api/admin/licenses/:id/status",
+          "status_values": ["active", "restore", "suspended", "suspended_unpaid", "revoked"],
+          "renewal": "Optional future expires_at with active or restore replaces the key.",
           "auth": "owner"
         },
         {

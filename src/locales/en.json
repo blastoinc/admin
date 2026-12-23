@@ -1,4 +1,7 @@
 {
+  "suspended_unpaid": "Payment required",
+  "license.suspended_unpaid": "License suspended for non-payment",
+  "LICENSE_SUSPENDED": "Renew your license to continue.",
   "signupCreated": "Signup invite created",
   "signupRedeemed": "Signup invite redeemed",
   "signupChanged": "Signup invite updated",

@@ -1,4 +1,6 @@
 {
+ "upload_source_maps":false,
+ "minify":true,
  "name":"blasto-admin",
  "main":"src/index.ts",
  "compatibility_date":"2026-05-01",

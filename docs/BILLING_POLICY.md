@@ -48,3 +48,5 @@ Quotes have no side effects. Update a deal's redemptions_count when recording ac
 - Customers may cancel anytime and keep access through the period end. New annual plans have a 14-day no-questions-asked refund window.
 
 PUT partial updates to `/api/admin/billing/policy`. Trial length, annual discount, grace days, proration, overage rates, period-end cancellation and refund days persist across restarts. Existing signed licenses retain their original dates and limits.
+
+Signed check-ins enforce expiry immediately. The legacy grace_until field applies to v1 verification only. See [self-hosting](self-hosting.md) for offline deadlines and owner payment controls.

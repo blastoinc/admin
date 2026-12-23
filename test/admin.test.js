@@ -51,7 +51,7 @@ function client(env = {}, language = "en") {
       }),
     );
     const data = await res.json();
-    assert.equal(res.status, status, path + " " + JSON.stringify(data));
+    assert.equal(res.status, status, path);
     assert.equal(
       data.api_version,
       /^(health$|migrations\/|updates\/|recovery\/)/.test(path)
@@ -436,7 +436,7 @@ test("discovery, timed grants, offline expiry, and explicit delivery opt-in", as
     duration_days: 30,
   });
   assert.equal(l.trial_days_remaining, 30);
-  assert.deepEqual(l.entitlements.products, ["core", "vibe", "bots", "pulse"]);
+  assert.deepEqual(l.entitlements.products, ["core", "vibe", "bots", "pulse", "command-center"]);
   assert.equal(
     (await verifyOffline(l.license_key, secret, Date.parse(l.expires_at)))
       .status,
@@ -519,6 +519,135 @@ test("negotiated session, localized errors and optional email locale preserve AP
   assert.ok(
     subjects.includes("Prueba de Blasto ampliada hasta el " + expiry + " UTC"),
   );
+});
+
+test("signed check-in enforces payment, revocation, expiry and offline deadlines", async () => {
+  const { accessState, verifyManifest } = await import("../src/licensing.ts");
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const exportKey = async (format, key) =>
+    Buffer.from(await crypto.subtle.exportKey(format, key)).toString("base64");
+  const pub = await exportKey("spki", pair.publicKey);
+  const { setup, api } = client({
+    LICENSE_ED25519_PRIVATE_KEY: await exportKey("pkcs8", pair.privateKey),
+    LICENSE_ED25519_PUBLIC_KEY: pub,
+  });
+  await setup();
+  const { license } = await api("admin/licenses", { plan: "trial", email });
+  const path = "admin/licenses/" + license.id;
+  const checkin = (status = 200) =>
+    api("v1/licenses/checkin", { license_key: license.license_key }, status);
+  const active = await verifyManifest((await checkin()).signed, pub);
+  assert.equal(active.state, "active");
+  assert.equal(active.renewUrl, "https://admin.blasto.dev");
+  assert.equal(active.offlineGraceHours, 72);
+  assert.equal(await verifyManifest("A" + (await checkin()).signed, pub), null);
+  const next = Date.parse(active.nextCheckInAt);
+  assert.equal(accessState(active, next - 1), "active");
+  assert.equal(accessState(active, next), "grace");
+  assert.equal(accessState(active, next + 3 * day), "suspended_unpaid");
+  for (const status of ["suspended_unpaid", "revoked"]) {
+    await api(path + "/status", { status });
+    const blocked = await checkin(402);
+    assert.equal(blocked.code, "LICENSE_SUSPENDED");
+    const denied = await verifyManifest(blocked.signed, pub);
+    assert.equal(denied.state, status);
+    assert.equal(accessState(denied), "suspended_unpaid");
+    if (status === "suspended_unpaid")
+      assert.equal((await api(path + "/extend", {}, 402)).code, blocked.code);
+    await api(path + "/status", { status: "restore" });
+    assert.equal((await checkin()).state, "active");
+  }
+  const tenantPath = "admin/tenants/" + license.tenant_id;
+  await api(tenantPath, {status: "suspended_unpaid"}, 200, "PATCH");
+  assert.equal((await checkin(402)).access, "suspended_unpaid");
+  const rejected = await api("admin/licenses", {email, plan: "trial"}, 402);
+  assert.equal(rejected.code, "LICENSE_SUSPENDED");
+  await api(tenantPath, {status: "active"}, 200, "PATCH");
+  assert.equal((await checkin()).state, "active");
+  const { license: expired } = await api("admin/licenses", {
+    plan: "pro", email, expires_at: new Date(Date.now() - day).toISOString(),
+  });
+  const endpoint = "v1/licenses/checkin";
+  assert.equal((await api(endpoint, {license_key: expired.license_key}, 402)).state, "expired");
+  const renewed = await api("admin/licenses/" + expired.id + "/status", {
+    status: "restore", expires_at: new Date(Date.now() + day).toISOString(),
+  });
+  assert.equal((await api(endpoint, {license_key: renewed.license.license_key})).state, "active");
+});
+
+test("local CORS requires opt-in and loopback on both sides", async () => {
+  const local = client({ BLASTO_LOCAL_MODE: "true" });
+  const preflight = (app, host, origin, incoming = host) =>
+    app.fetch(new Request("http://" + host + "/api/admin/overview", {
+      method: "OPTIONS",
+      headers: {
+        host: incoming, origin,
+        "Access-Control-Request-Method": "PATCH",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    }));
+  const origin = "http://localhost:5173";
+  for (const host of ["localhost", "app.localhost", "127.0.0.1", "[::1]"]) {
+    const res = await preflight(local, host, origin);
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get("access-control-allow-origin"), origin);
+    assert.equal(res.headers.get("access-control-allow-credentials"), "true");
+    assert.match(res.headers.get("access-control-allow-methods"), /PATCH/);
+    assert.match(res.headers.get("access-control-allow-headers"), /content-type/i);
+  }
+  for (const args of [
+    [client(), "localhost", origin],
+    [local, "localhost.example", origin],
+    [local, "localhost", origin, "public.example"],
+    [local, "localhost", "http://localhost.example"],
+    [local, "localhost", "null"],
+  ]) {
+    const res = await preflight(...args);
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.has("access-control-allow-origin"), false);
+  }
+});
+
+test("local HTTP preserves owner and check-in requirements", async () => {
+  const local = client({ BLASTO_LOCAL_MODE: "true" });
+  const origin = "http://ui.localhost:5173";
+  let cookie = "";
+  function request(path, body) {
+    return local.fetch(new Request("http://localhost:8080/api/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { origin, cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+  }
+  const denied = await request("admin/overview");
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("access-control-allow-origin"), origin);
+  const setup = await request("auth/setup", user);
+  assert.equal(setup.status, 200);
+  const header = setup.headers.get("set-cookie");
+  assert.match(header, /HttpOnly.*SameSite=Lax/);
+  assert.doesNotMatch(header, /Secure/i);
+  cookie = header.split(";")[0];
+  const issued = await request("admin/licenses", { plan: "trial", email });
+  const { license } = await issued.json();
+  const result = await request("v1/licenses/checkin", { license_key: license.license_key });
+  assert.equal(result.status, 503);
+  const logout = await request("auth/logout", {});
+  assert.doesNotMatch(logout.headers.get("set-cookie"), /Secure/i);
+});
+
+test("HTTP keeps Secure by default and on public hosts", async () => {
+  for (const [host, env] of [
+    ["localhost", {}],
+    ["admin.example", { BLASTO_LOCAL_MODE: "true" }],
+  ]) {
+    const res = await client(env).fetch(new Request("http://" + host + "/api/auth/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(user),
+    }));
+    assert.match(res.headers.get("set-cookie"), /; Secure/);
+  }
 });
 
 test("signup invite lifecycle, metadata privacy and redemption limits", async () => {

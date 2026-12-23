@@ -1104,7 +1104,7 @@ document.onclick = async (e) => {
           input(t("name"), "name", tenant.name) +
             input(t("email"), "email", tenant.email, "email") +
             input(t("company"), "company", tenant.company, "text", "") +
-            select(t("status"), "status", ["active", "comped", "trial", "suspended", "revoked"], tenant.status) +
+            select(t("status"), "status", ["active", "comped", "trial", "suspended", "suspended_unpaid", "revoked"], tenant.status) +
             '<label>' + t("notes") + '<textarea name="notes">' +
             esc(tenant.notes) +
             "</textarea></label><details><summary>" + t("urls") + "</summary>" +

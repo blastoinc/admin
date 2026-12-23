@@ -1,6 +1,6 @@
 # Blasto Admin
 
-Single-owner management panel for Blasto Core, Blasto Vibe, Blasto Bots and Blasto Pulse. One Cloudflare Worker serves the dashboard and forwards API requests to a single SQLite-backed AdminDO. It uses the synchronous key-value interface to SQLite, Web Crypto and no runtime dependencies.
+Single-owner management panel for Blasto Core, Blasto Vibe, Blasto Bots and Blasto Pulse. Deploy on Cloudflare Workers with AdminDO or use the [Node and Docker self-hosting guide](docs/self-hosting.md) for SQLite, PostgreSQL, object storage, SMTP and signed check-ins. See the [commercial license](LICENSE).
 
 With Node 20.19+ or 22 and Wrangler 4 on PATH, run `npm ci`, `npm run typecheck`, `npm test` and `npm run dev`. Open the local URL to create the owner. **Restrict production access before first setup.** See [Setup](docs/SETUP.md) for deployment, 2FA, email and key handling.
 
