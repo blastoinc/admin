@@ -11,3 +11,7 @@ Consult the Trust & Guardrails consumer in [BlastoSpec v5](spec/service.json) an
 Signup and waitlist logic lives in src/signup.ts. Read docs/SIGNUP.md before changing the integration. Keep owner notes and redemption history private. Schedule waitlist alerts outside the transaction and concurrency gate. Use formal Spanish and avoid long dashes in all copy.
 
 Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both aliases. Allowlist CORS only for waitlist and validation. Persist fixed-window limits in AdminDO and deduplicate alerts by normalized email until deletion. Keep the 6 to 64 character custom code rule, tests, docs/SIGNUP.md and spec/service.json aligned.
+
+Keep the database choice consistent across Blasto services: `BLASTO_DATABASE` is `hyperdrive` (MySQL, recommended) or `d1`, with bindings `HYPERDRIVE` and `DB`. Unset must keep Durable Object storage. Self-hosted MySQL uses `STORAGE_BACKEND=mysql`. Write state only through the storage passed to the handlers so src/adapters/mirror.ts can commit it, and register new SQL tables there. Import mysql2 only through src/hyperdrive.ts and the Node server.
+
+Write install docs for people without technical knowledge. They know at most their domain and never paste keys. blastoinc/stack-installer automates the technical setup, so keep manual steps in the developer sections and keep `npm run setup` usable without prompts. Blasto Node installs compute and the AI worker only.

@@ -1,6 +1,6 @@
 FROM node:22-bookworm-slim AS bundle
 WORKDIR /build
-RUN npm install --no-save --no-audit --no-fund esbuild@0.25.12 pg@8.16.3
+RUN npm install --no-save --no-audit --no-fund esbuild@0.25.12 pg@8.16.3 mysql2@3.27.0
 COPY src ./src
 RUN ./node_modules/.bin/esbuild src/server.ts --bundle --platform=node --target=node22 \
     --format=esm --minify --external:pg-native --outfile=/out/server.mjs \

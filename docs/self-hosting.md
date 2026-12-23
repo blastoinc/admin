@@ -1,5 +1,7 @@
 # Self-hosting Blasto Admin
 
+This guide is for developers and server administrators. To install Admin without technical steps, see [Install](SETUP.md#install).
+
 Both entrypoints serve the same dashboard, owner sessions, v1 APIs and recovery handlers. Restrict ingress to the owner until setup finishes. Use a dedicated HTTPS origin in production, set ADMIN_PUBLIC_URL to that exact origin and terminate TLS at a trusted proxy. Keep request bodies, cookies, environment values and mail out of logs. Protect backups like production credentials.
 
 ## Node and VPS
@@ -22,22 +24,23 @@ Prepare .env as above. Compose maps the service to loopback and stores the datab
 * Build locally with `docker compose up -d --build`.
 * For private Docker Hub deployment, authenticate with `docker login`, set ADMIN_IMAGE to your authorized image tag or digest, then use `docker compose pull` and `docker compose up -d --no-build`.
 
-The image copies only the minified application bundle into a fresh Node runtime. It runs as the node user. The builder bundles the PostgreSQL driver too. Keep the registry private. Minification and disabled source maps cannot prevent inspection of executable code or browser assets.
+The image copies only the minified application bundle into a fresh Node runtime. It runs as the node user. The builder bundles the MySQL and PostgreSQL drivers too. Keep the registry private. Minification and disabled source maps cannot prevent inspection of executable code or browser assets.
 
 ## Storage and mail
 
 * For SQLite, keep one process per database on persistent local disk. Stop writes before copying the database and object directory for backup. Restore them together with the original signing configuration. The sqlite factory accepts a compatible synchronous driver.
+* For MySQL, set STORAGE_BACKEND=mysql and DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/DATABASE. Hyperdrive and D1 are Cloudflare bindings, so Node and Docker connect to MySQL directly. Across a network, append `?ssl={"verifyIdentity":true}` to verify the server certificate and name. The driver is included in the image and in `npm ci`. Records and table names match the [Worker setup](SETUP.md#database), including table creation, packet size and the errors returned when the database is unavailable. Each request commits only the records it changed, and mail is sent after the commit. Several replicas can share one database. Every replica loads the records into memory on its first request. Changing the backend starts a separate store.
 * For PostgreSQL, set STORAGE_BACKEND=postgres and DATABASE_URL for a direct TLS connection. Source deployments need the optional `pg@8.16.3` package available alongside the app. Grant table creation in a dedicated schema or precreate `blasto_admin(id integer primary key, image bytea not null)` with read and write access. The adapter loads a SQLite image into a private temporary directory, then commits the image before delivery and saves outbox changes afterward. A session advisory lock serializes requests through delivery. Use session pooling only. This transfers the entire database per request and suits small, low-traffic installations. Provide protected temporary space and regular PostgreSQL backups. Changing the backend starts a separate store.
 * OBJECT_STORAGE_BACKEND selects local or s3. Local keys are hashed into filenames. Configure an existing bucket, path-style regional endpoint origin, matching region and AWS credentials for S3 or MinIO. Include AWS_SESSION_TOKEN for temporary credentials. The application exposes these adapters internally. Existing records and recovery snapshots remain in the database. No public object routes are added.
 * For SMTP set EMAIL_FROM and SMTP_HOST. Default transport uses implicit TLS on port 465. Set both SMTP_USER and SMTP_PASS for AUTH PLAIN. Plaintext mode is for a trusted unauthenticated relay only. STARTTLS is unsupported. Without mail configuration or on delivery failure, inspect the owner outbox.
 
 ## AWS and Kubernetes
 
-On EC2 use the VPS instructions with encrypted EBS. On ECS use a private image, an HTTPS load balancer, Secrets Manager injection and persistent storage or RDS PostgreSQL. For Kubernetes use a single replica, Recreate strategy, private registry pull secret, Secret environment variables, HTTPS ingress and a writable persistent volume at /data for UID 1000. Probe port 8080 at /healthz. Allow shutdown time for pending requests and mail. Rotate injected credentials before expiry.
+On EC2 use the VPS instructions with encrypted EBS. On ECS use a private image, an HTTPS load balancer, Secrets Manager injection and persistent storage, RDS MySQL or RDS PostgreSQL. For Kubernetes use a single replica, Recreate strategy, private registry pull secret, Secret environment variables, HTTPS ingress and a writable persistent volume at /data for UID 1000. Probe port 8080 at /healthz. Allow shutdown time for pending requests and mail. Rotate injected credentials before expiry.
 
 ## Cloudflare
 
-Follow [Worker setup](SETUP.md). Wrangler selects cloudflare storage through ADMIN and send_email through EMAIL. Bind an optional R2 bucket as BUCKET. Native selectors apply only to the Node entrypoint. Keep upload_source_maps disabled and use Wrangler secrets for signing material.
+Follow [Worker setup](SETUP.md). Run `npm run setup` to select Hyperdrive with MySQL (recommended) or D1. Without a choice, storage stays in ADMIN. Wrangler selects send_email through EMAIL. Bind an optional R2 bucket as BUCKET. STORAGE_BACKEND applies only to the Node entrypoint and BLASTO_DATABASE only to the Worker. Keep upload_source_maps disabled and use Wrangler secrets for signing material.
 
 ## Signed check-in and payment enforcement
 

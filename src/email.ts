@@ -1,4 +1,3 @@
-import type { KeyValues } from "./adapters/storage.ts";
 export interface Config {
   OBJECTS?: import("./adapters/object-storage.ts").Objects;
   EMAIL?: SendEmail | import("./adapters/email.ts").Mailer;
@@ -16,7 +15,7 @@ export interface Config {
 }
 export async function deliver(
   env: Config,
-  store: KeyValues,
+  store: { put(key: string, value: unknown): unknown },
   to: string,
   subject: string,
   value: string,
@@ -52,7 +51,7 @@ export async function deliver(
   const id = crypto.randomUUID(),
     created_at = new Date().toISOString();
   const status = env.EMAIL ? "failed" : "outbox";
-  store.put("outbox:" + created_at + id, {
+  await store.put("outbox:" + created_at + id, {
     ...message,
     id,
     created_at,

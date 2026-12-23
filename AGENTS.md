@@ -13,3 +13,7 @@ For Trust & Guardrails, update the BlastoSpec v5 consumption and owner routes in
 Keep signup invites and their lookup indexes separate from license codes. Commit redemption, approval, pending email indexes and related audit changes under the AdminDO gate in synchronous transactions. Preserve signup state across license snapshot rollback. Keep docs/SIGNUP.md aligned with spec/service.json.
 
 Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both aliases. Allowlist CORS only for waitlist and validation. Persist fixed-window limits in AdminDO and deduplicate alerts by normalized email until deletion. Keep the 6 to 64 character custom code rule, tests, docs/SIGNUP.md and spec/service.json aligned.
+
+Keep the database choice consistent across Blasto services: `BLASTO_DATABASE` is `hyperdrive` (MySQL, recommended) or `d1`, with bindings `HYPERDRIVE` and `DB`. Unset must keep Durable Object storage. Self-hosted MySQL uses `STORAGE_BACKEND=mysql`. Write state only through the storage passed to the handlers so src/adapters/mirror.ts can commit it, and register new SQL tables there. Import mysql2 only through src/hyperdrive.ts and the Node server.
+
+Write install docs for people without technical knowledge. They know at most their domain and never paste keys. blastoinc/stack-installer automates the technical setup, so keep manual steps in the developer sections and keep `npm run setup` usable without prompts. Blasto Node installs compute and the AI worker only.

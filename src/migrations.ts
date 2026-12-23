@@ -12,7 +12,7 @@ export const version = {
 const components = ["core", "admin", "bots", "vibe", "pulse"];
 const threshold = 3,
   windowMs = 300000;
-const bootstrap = [
+export const bootstrap = [
   "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at INTEGER NOT NULL,status TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS migration_locks(lock_key TEXT PRIMARY KEY,owner TEXT NOT NULL,acquired_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS system_snapshots(id TEXT PRIMARY KEY,label TEXT NOT NULL,schema_version INTEGER NOT NULL,state_json TEXT NOT NULL,checksum TEXT NOT NULL,created_at INTEGER NOT NULL,is_last_known_good INTEGER NOT NULL)",
@@ -67,6 +67,10 @@ export class Recovery {
     private storage: AdminStorage,
     private steps = migrations,
   ) {}
+  // Boot again after the storage underneath was replaced.
+  reset() {
+    this.ready = this.initialized = false;
+  }
   private get kv() {
     return this.storage.kv;
   }

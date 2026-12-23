@@ -1,12 +1,36 @@
 # Blasto Admin setup
 
-## Signup integration
+## Install
 
-Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).
+Use the [Blasto stack installer](https://github.com/blastoinc/stack-installer). It is planned to run in a window or from the command line and to do the technical setup for you. **It is still in development and has no release yet.** Until then, ask a developer to follow [manual setup](#manual-setup-for-developers).
 
-## Local development
+**What you need.** At most, your domain name. You should never have to copy or paste keys, connection details or IDs.
 
-Use Node 20.19+ or 22. Install Wrangler 4 separately and make its executable available on PATH. The project has two development dependencies and no runtime packages.
+**Choosing a database.** Keep the recommended choice if you are unsure.
+
+- **Hyperdrive with MySQL (recommended).** More reliable than D1.
+- **D1.** Supported and fine for many cases.
+
+**After installation.** Open Admin and create your owner username and a password of 12 to 256 characters. Do this right away, because the first person to finish this step becomes the owner. Admin has no password reset, so keep the password somewhere safe.
+
+**Blasto Node is separate.** It adds computers to your stack as compute or as an AI worker. It does not install Admin, and Admin does not need it.
+
+## Two-factor authentication
+
+In Settings, choose Set up 2FA, enter the displayed secret in an authenticator and submit its current six-digit code. Store a backup of the secret securely. Changing 2FA invalidates other sessions. Disabling it requires a current code. Sessions last 12 hours. There is no password reset or second operator.
+
+## Manual setup for developers
+
+Everything below is for developers, and for the installer that automates it. For each install, the installer needs to do the following without showing any value to the user:
+
+1. Create the MySQL database and its Hyperdrive configuration, or the D1 database.
+2. Run `npm run setup -- --database hyperdrive|d1 --id ID`. See [Database](#database).
+3. Set `ADMIN_PUBLIC_URL` from the user's domain, then generate and store the secrets. Blasto services that redeem signup invites need the same `BLASTO_INVITE_SERVICE_SECRET`.
+4. Restrict access until the owner exists, then deploy. See [Production](#production).
+
+### Local development
+
+Use Node 20.19+ or 22. Install Wrangler 4 separately and make its executable available on PATH. The project has three development dependencies and no runtime packages.
 
 ```sh
 npm ci
@@ -18,15 +42,46 @@ npm run dev
 
 Open the local URL printed by Wrangler. The first visitor creates the single owner with a username and a 12-256 character password. Local data persists in Wrangler's state directory. Production uses a separate SQLite-backed Durable Object.
 
-In Settings, choose Set up 2FA, enter the displayed secret in an authenticator and submit its current six-digit code. Store a backup of the secret securely. Changing 2FA invalidates other sessions. Disabling it requires a current code. Sessions last 12 hours. There is no password reset or second operator.
+### Database
 
-## Production
+`npm run setup` chooses where Admin keeps its records. Setup recommends Hyperdrive with MySQL because it is more reliable than D1. D1 is supported and fine for many cases. The choice is saved in wrangler.jsonc and takes effect on the next deployment.
 
-1. Authenticate Wrangler with the intended Cloudflare account. Review the binding and v1 migration in wrangler.jsonc.
+```sh
+npm run setup
+npm run setup -- --database hyperdrive --id HYPERDRIVE_CONFIG_ID
+npm run setup -- --database d1 --id D1_DATABASE_ID
+```
+
+| Key in wrangler.jsonc | Hyperdrive with MySQL | D1 |
+| --- | --- | --- |
+| `vars.BLASTO_DATABASE` | `hyperdrive` | `d1` |
+| Binding | `hyperdrive` entry named `HYPERDRIVE` | `d1_databases` entry named `DB` |
+| `main` | `src/hyperdrive.ts` | `src/index.ts` |
+| `compatibility_flags` | includes `nodejs_compat` | not required |
+
+Create the resource first with the command that setup prints. Keep `--caching-disabled` for Hyperdrive, because its default cache returns reads that are up to a minute old. The MySQL password stays in Hyperdrive. The IDs in wrangler.jsonc are not credentials. Use MySQL 8.0 or later and a dedicated database per installation. Allow packets of at least 16 MB (`max_allowed_packet`).
+
+Admin creates `blasto_admin_records` and `blasto_admin_meta` on first use. If the MySQL user cannot create tables, create them first with the statements in [mysql.ts](../src/adapters/mysql.ts).
+
+**How it works.** AdminDO still handles every request in order and keeps a working copy. The chosen database holds the committed records. Each request checks the database revision first and succeeds only after its changes are committed there. If the database is unreachable, requests return 503 `DATABASE_UNAVAILABLE`. If the choice has no matching binding or entry, they return 503 `DATABASE_NOT_CONFIGURED` instead of using another store.
+
+**Existing installations.** Leave `BLASTO_DATABASE` unset to keep using Durable Object storage. To move, run setup and deploy. The first request copies all records into an empty database, including the owner, licenses, audit history and snapshots. Moving between D1 and MySQL works the same way. Take a recovery snapshot first. A database that already belongs to another installation is refused with 503 `DATABASE_MISMATCH`.
+
+**Going back.** The Durable Object keeps a complete copy up to the last request. Remove `BLASTO_DATABASE` and set `main` to `src/index.ts` to use it again. Changes made after that do not reach the old database, so use an empty one if you switch again.
+
+For local development `npm run dev` provides D1. For Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` in your shell to a local `mysql://` URL.
+
+### Production
+
+1. Authenticate Wrangler with the intended Cloudflare account. Choose a [database](#database). Review the bindings and v1 migration in wrangler.jsonc.
 2. Restrict first access to the owner before publishing. For example, protect the setup route and panel with Cloudflare Access and disable or cover alternate Worker hostnames. The first successful setup request claims the deployment. Keep discovery, verification and redemption reachable by authorized integrations.
 3. Set ADMIN_PUBLIC_URL to the HTTPS panel origin. If using offline verification, provision a strong random shared secret using `wrangler secret put LICENSE_SIGNING_SECRET`. With no configured value the object generates and stores its own key. There is no public key export. Changing signing secrets invalidates existing keys.
 4. For live email, enable the commented EMAIL binding and set EMAIL_FROM to a verified sender. Leave EMAIL unbound during development. Send requests with `send_email: true` to opt in. Inspect the delivery field for sent, outbox or failed. Stored messages contain keys and codes. Failed delivery does not undo grants, and there is no automatic retry.
 5. Run `npm run deploy`, complete owner setup immediately and test sign-out, sign-in and 2FA. Configure edge rate limits on public endpoints. Keep stored state, secrets and outbox data private.
+
+### Signup integration
+
+Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).
 
 ## Optional Blasto Core connection
 

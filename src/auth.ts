@@ -150,7 +150,11 @@ export async function authenticate(
     check(
       typeof b.password === "string" &&
         b.password.length <= 256 &&
-        equal(await passwordHash(b.password, owner.salt), owner.hash) &&
+        equal(
+          await passwordHash(b.password, owner.salt),
+          // JSON-backed stores return the bytes as a plain object with index keys.
+          Uint8Array.from(Object.values(owner.hash)),
+        ) &&
         owner.username === b.username &&
         (!owner.secret ||
           (await verifyTotp(owner.secret, str(b.totp ?? b.code ?? "")))),
