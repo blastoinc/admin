@@ -19,3 +19,7 @@ Keep the database choice consistent across Blasto services: `BLASTO_DATABASE` is
 Installer sign-in (src/installer.ts, src/device-page.ts) is public and must not reveal whether an address has an account. Store only hashes of device codes, email codes and access tokens. Pass a `record` to `deliver` so that failed mail never puts a code in the outbox. Read release files outside the gate. Keep docs/INSTALLER.md, spec/service.json and docs/ACCOUNT_API.md in blastoinc/stack-installer aligned.
 
 Write install docs for people without technical knowledge. They know at most their domain and never paste keys. blastoinc/stack-installer automates the technical setup, so keep manual steps in the developer sections and keep `npm run setup` usable without prompts. Blasto Node installs compute and the AI worker only.
+
+## Core safety
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
