@@ -6,7 +6,7 @@ Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same se
 
 ## Local development
 
-Use Node 20.19+ or 22. Install Wrangler 4 separately and make its executable available on PATH. The project has two development dependencies and no runtime packages.
+Use Node 20.19+ or 22. Install Wrangler 4 separately and make its executable available on PATH. The project has three development dependencies and no runtime packages.
 
 ```sh
 npm ci
@@ -20,9 +20,38 @@ Open the local URL printed by Wrangler. The first visitor creates the single own
 
 In Settings, choose Set up 2FA, enter the displayed secret in an authenticator and submit its current six-digit code. Store a backup of the secret securely. Changing 2FA invalidates other sessions. Disabling it requires a current code. Sessions last 12 hours. There is no password reset or second operator.
 
+## Database
+
+Run `npm run setup` and choose where Admin keeps its records. Setup recommends Hyperdrive with MySQL because it is more reliable than D1. D1 is supported and fine for many cases. The choice is saved in wrangler.jsonc and takes effect on the next deployment.
+
+```sh
+npm run setup
+npm run setup -- --database hyperdrive --id HYPERDRIVE_CONFIG_ID
+npm run setup -- --database d1 --id D1_DATABASE_ID
+```
+
+| Key in wrangler.jsonc | Hyperdrive with MySQL | D1 |
+| --- | --- | --- |
+| `vars.BLASTO_DATABASE` | `hyperdrive` | `d1` |
+| Binding | `hyperdrive` entry named `HYPERDRIVE` | `d1_databases` entry named `DB` |
+| `main` | `src/hyperdrive.ts` | `src/index.ts` |
+| `compatibility_flags` | includes `nodejs_compat` | not required |
+
+Create the resource first with the command that setup prints. Keep `--caching-disabled` for Hyperdrive, because its default cache returns reads that are up to a minute old. The MySQL password stays in Hyperdrive. The IDs in wrangler.jsonc are not credentials. Use MySQL 8.0 or later and a dedicated database per installation. Allow packets of at least 16 MB (`max_allowed_packet`).
+
+Admin creates `blasto_admin_records` and `blasto_admin_meta` on first use. If the MySQL user cannot create tables, create them first with the statements in [mysql.ts](../src/adapters/mysql.ts).
+
+**How it works.** AdminDO still handles every request in order and keeps a working copy. The chosen database holds the committed records. Each request checks the database revision first and succeeds only after its changes are committed there. If the database is unreachable, requests return 503 `DATABASE_UNAVAILABLE`. If the choice has no matching binding or entry, they return 503 `DATABASE_NOT_CONFIGURED` instead of using another store.
+
+**Existing installations.** Leave `BLASTO_DATABASE` unset to keep using Durable Object storage. To move, run setup and deploy. The first request copies all records into an empty database, including the owner, licenses, audit history and snapshots. Moving between D1 and MySQL works the same way. Take a recovery snapshot first. A database that already belongs to another installation is refused with 503 `DATABASE_MISMATCH`.
+
+**Going back.** The Durable Object keeps a complete copy up to the last request. Remove `BLASTO_DATABASE` and set `main` to `src/index.ts` to use it again. Changes made after that do not reach the old database, so use an empty one if you switch again.
+
+For local development `npm run dev` provides D1. For Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` in your shell to a local `mysql://` URL.
+
 ## Production
 
-1. Authenticate Wrangler with the intended Cloudflare account. Review the binding and v1 migration in wrangler.jsonc.
+1. Authenticate Wrangler with the intended Cloudflare account. Choose a [database](#database). Review the bindings and v1 migration in wrangler.jsonc.
 2. Restrict first access to the owner before publishing. For example, protect the setup route and panel with Cloudflare Access and disable or cover alternate Worker hostnames. The first successful setup request claims the deployment. Keep discovery, verification and redemption reachable by authorized integrations.
 3. Set ADMIN_PUBLIC_URL to the HTTPS panel origin. If using offline verification, provision a strong random shared secret using `wrangler secret put LICENSE_SIGNING_SECRET`. With no configured value the object generates and stores its own key. There is no public key export. Changing signing secrets invalidates existing keys.
 4. For live email, enable the commented EMAIL binding and set EMAIL_FROM to a verified sender. Leave EMAIL unbound during development. Send requests with `send_email: true` to opt in. Inspect the delivery field for sent, outbox or failed. Stored messages contain keys and codes. Failed delivery does not undo grants, and there is no automatic retry.

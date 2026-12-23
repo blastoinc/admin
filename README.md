@@ -1,8 +1,18 @@
 # Blasto Admin
 
-Single-owner management panel for Blasto Core, Blasto Vibe, Blasto Bots and Blasto Pulse. Deploy on Cloudflare Workers with AdminDO or use the [Node and Docker self-hosting guide](docs/self-hosting.md) for SQLite, PostgreSQL, object storage, SMTP and signed check-ins. See the [commercial license](LICENSE).
+Single-owner management panel for Blasto Core, Blasto Vibe, Blasto Bots and Blasto Pulse. Deploy on Cloudflare Workers with AdminDO or use the [Node and Docker self-hosting guide](docs/self-hosting.md) for SQLite, MySQL, PostgreSQL, object storage, SMTP and signed check-ins. See the [commercial license](LICENSE).
 
-With Node 20.19+ or 22 and Wrangler 4 on PATH, run `npm ci`, `npm run typecheck`, `npm test` and `npm run dev`. Open the local URL to create the owner. **Restrict production access before first setup.** See [Setup](docs/SETUP.md) for deployment, 2FA, email and key handling.
+With Node 20.19+ or 22 and Wrangler 4 on PATH, run `npm ci`, `npm run typecheck`, `npm test` and `npm run dev`. Open the local URL to create the owner. For a deployment, run `npm run setup` to choose the database. **Restrict production access before first setup.** See [Setup](docs/SETUP.md) for deployment, 2FA, email and key handling.
+
+## Database
+
+| `BLASTO_DATABASE` | Database | Binding | Worker entry |
+| --- | --- | --- | --- |
+| `hyperdrive` | Hyperdrive with MySQL. **Recommended** because it is more reliable than D1. | `HYPERDRIVE` | `src/hyperdrive.ts` |
+| `d1` | Cloudflare D1. Supported and fine for many cases. | `DB` | `src/index.ts` |
+| Unset | Durable Object storage, as in earlier releases. | `ADMIN` | `src/index.ts` |
+
+Run `npm run setup` to pick one. Existing installations keep working without a choice. See [Database](docs/SETUP.md#database). Hyperdrive is a Cloudflare binding, so [self-hosted installations](docs/self-hosting.md#storage-and-mail) connect to MySQL directly with `STORAGE_BACKEND=mysql`.
 
 ## Operator workflow
 

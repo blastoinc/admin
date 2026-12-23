@@ -1,6 +1,7 @@
 ADMIN_PUBLIC_URL=http://localhost:8787
 EMAIL_FROM=admin@blasto.dev
 # LICENSE_SIGNING_SECRET=
+# npm run setup saves BLASTO_DATABASE (hyperdrive or d1) in wrangler.jsonc.
 # CORE_URL=https://core.example
 # CORE_API_TOKEN=
 # BLASTO_CORE_USER_IDS=
