@@ -32,6 +32,7 @@ import {
   type Billing,
 } from "./billing.ts";
 import { deliver, type Config } from "./email.ts";
+import { trustRequest, type CoreConfig } from "./trust.ts";
 import {
   Failure,
   bool,
@@ -80,7 +81,7 @@ function failure(e: unknown, request: Request, locale: Language) {
 export async function handle(
   request: Request,
   s: SyncKvStorage,
-  env: Config = {},
+  env: Config & CoreConfig = {},
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
   recovery?: Recovery,
@@ -169,6 +170,7 @@ export async function handle(
         }
       });
       if (result instanceof Response) return result;
+      if ("trust" in result) return await result.trust();
       if (result.alert) {
         const task = deliver(env, s, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert)
           .then(() => {}, () => {});
@@ -193,11 +195,11 @@ async function route(
   path: string,
   b: Body,
   s: SyncKvStorage,
-  env: Config,
+  env: Config & CoreConfig,
   atomic: Atomic,
   locale: Language,
   recovery?: Recovery,
-): Promise<Result> {
+): Promise<Result | { trust: () => Promise<Response> }> {
   const method = req.method,
     action = method + " " + path;
   const all = <T>(prefix: string, limit?: number) =>
@@ -263,6 +265,7 @@ async function route(
           "licenses.redeem",
           "licenses.offline",
           ...version.capabilities,
+          "trust_guardrails.client",
           "invite_codes",
           "waitlist",
           "invite_only_signup",
@@ -319,6 +322,9 @@ async function route(
     "Blasto Admin is in safe mode",
     503,
   );
+  // Authorize inside the gate, then release it before waiting on Core.
+  if (path.startsWith("/api/admin/trust/"))
+    return { trust: () => trustRequest(req, b, env, locale) };
   if (isSignup || /^\/api\/(?:v1\/)?admin\/(invites|waitlist)(?:\/|$)/.test(path))
     return signup(s, new URL(req.url), method, b, locale, audit, atomic,
       req.headers.get("CF-Connecting-IP") || "unknown");

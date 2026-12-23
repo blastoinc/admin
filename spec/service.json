@@ -2,9 +2,9 @@
   "version": 5,
   "kind": "service",
   "service": "blasto-admin",
-  "repo": "blastoinc/blasto-admin",
-  "revision": 4,
-  "purpose": "Blasto Admin manages signup invites, waitlist requests, tenant licenses, redeem codes and the public product catalog.",
+  "repo": "blastoinc/admin",
+  "revision": 5,
+  "purpose": "Blasto Admin manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker"
   ],
@@ -88,6 +88,11 @@
       "severity": "must"
     },
     {
+      "id": "trust-guardrails",
+      "rule": "Only the owner can use the Core client. Restrict calls to configured principals and discovered v1 capabilities. Core owns enforcement, identity, immutable history and redaction. Never persist or log bearer or lease tokens.",
+      "severity": "must"
+    },
+    {
       "id": "redemption",
       "rule": "Commit license, tenant, usage and audit together.",
       "severity": "must"
@@ -111,6 +116,7 @@
         "component_auto_updates",
         "versioned_migrations",
         "crash_recovery_rollback",
+        "trust_guardrails.client",
         "invite_codes",
         "waitlist",
         "invite_only_signup"
@@ -463,9 +469,75 @@
           "path": "/api/updates/components",
           "auth": "owner",
           "api_version": "2026-12-22"
-        }
+        },
+        { "method": "GET", "path": "/api/admin/trust/capabilities", "auth": "owner" },
+        { "method": "GET", "path": "/api/admin/trust/approvals", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/approvals/:id/approve", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/approvals/:id/deny", "auth": "owner", "api_version": "v1" },
+        { "method": "GET", "path": "/api/admin/trust/caps", "auth": "owner", "api_version": "v1" },
+        { "method": "PUT", "path": "/api/admin/trust/caps", "auth": "owner", "api_version": "v1" },
+        { "method": "GET", "path": "/api/admin/trust/usage", "auth": "owner", "api_version": "v1" },
+        { "method": "GET", "path": "/api/admin/trust/audit", "auth": "owner", "api_version": "v1" },
+        { "method": "GET", "path": "/api/admin/trust/audit/export", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/audit/:id/undo", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/leases", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/leases/verify", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/leases/:id/revoke", "auth": "owner", "api_version": "v1" },
+        { "method": "GET", "path": "/api/admin/trust/kill-switch", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/kill-switch/pause", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/kill-switch/resume", "auth": "owner", "api_version": "v1" },
+        { "method": "GET", "path": "/api/admin/trust/breakers", "auth": "owner", "api_version": "v1" },
+        { "method": "PUT", "path": "/api/admin/trust/breakers", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/breakers/:id/reset", "auth": "owner", "api_version": "v1" },
+        { "method": "POST", "path": "/api/admin/trust/dry-run", "auth": "owner", "api_version": "v1" }
       ]
     }
   ],
-  "consumes": []
+  "consumes": [
+    {
+      "id": "core.trust_guardrails.v1",
+      "repo": "blastoinc/core",
+      "contract": "spec/trust-guardrails.blasto.json",
+      "optional": true,
+      "discovery_endpoint": "/api/capabilities",
+      "discovery_version": "2026-12-22",
+      "discovery_field": "capabilities.trust_guardrails",
+      "api_version": "v1",
+      "base": "/api/trust",
+      "capabilities": [
+        "risk_tiers", "approvals", "hard_caps", "audit", "undo",
+        "scoped_leases", "secret_redaction", "kill_switch", "dry_run", "circuit_breakers"
+      ],
+      "auth": "Core bearer with fleet:manage, subject to Core MFA and owner checks",
+      "rules": [
+        "Admin discovery returns trust_guardrails or null and user_ids. Missing flags are unavailable. Ignore unknown fields. Keep licensing and recovery independent of Core.",
+        "Use the admin surface and a fixed HTTPS origin. Only configured installation or service principals may select X-Blasto-User-Id. Core isolates each tenant.",
+        "Relay v1 snake_case JSON with localized errors by code. Audit export also supports CSV. URL-encode opaque IDs and send inclusive UTC audit bounds.",
+        "Show Core risk tiers, pending decisions, UTC caps, usage alerts and freezes. Only reversible events with an undo hook offer Undo.",
+        "Show advertised secret redaction and session-local lease metadata from issuance and verification. Core v1 has no lease listing route.",
+        "Poll scoped stops, usage and breaker alerts. Pulse and Vibe supply signals to Core. Reset open rules before explicit resume. Dry-run never commits or dispatches."
+      ],
+      "endpoints": [
+        { "method": "GET", "path": "/api/trust/approvals", "requires": "approvals" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/approve", "requires": "approvals" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/deny", "requires": "approvals" },
+        { "method": "GET", "path": "/api/trust/caps", "requires": "hard_caps" },
+        { "method": "PUT", "path": "/api/trust/caps", "requires": "hard_caps" },
+        { "method": "GET", "path": "/api/trust/usage", "requires": "hard_caps" },
+        { "method": "GET", "path": "/api/trust/audit", "requires": "audit" },
+        { "method": "GET", "path": "/api/trust/audit/export", "requires": "audit" },
+        { "method": "POST", "path": "/api/trust/audit/:id/undo", "requires": "undo" },
+        { "method": "POST", "path": "/api/trust/leases", "requires": "scoped_leases" },
+        { "method": "POST", "path": "/api/trust/leases/verify", "requires": "scoped_leases" },
+        { "method": "POST", "path": "/api/trust/leases/:id/revoke", "requires": "scoped_leases" },
+        { "method": "GET", "path": "/api/trust/kill-switch", "requires": "kill_switch" },
+        { "method": "POST", "path": "/api/trust/kill-switch/pause", "requires": "kill_switch" },
+        { "method": "POST", "path": "/api/trust/kill-switch/resume", "requires": "kill_switch" },
+        { "method": "GET", "path": "/api/trust/breakers", "requires": "circuit_breakers" },
+        { "method": "PUT", "path": "/api/trust/breakers", "requires": "circuit_breakers" },
+        { "method": "POST", "path": "/api/trust/breakers/:id/reset", "requires": "circuit_breakers" },
+        { "method": "POST", "path": "/api/trust/dry-run", "requires": "dry_run" }
+      ]
+    }
+  ]
 }

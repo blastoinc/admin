@@ -28,6 +28,21 @@ In Settings, choose Set up 2FA, enter the displayed secret in an authenticator a
 4. For live email, enable the commented EMAIL binding and set EMAIL_FROM to a verified sender. Leave EMAIL unbound during development. Send requests with `send_email: true` to opt in. Inspect the delivery field for sent, outbox or failed. Stored messages contain keys and codes. Failed delivery does not undo grants, and there is no automatic retry.
 5. Run `npm run deploy`, complete owner setup immediately and test sign-out, sign-in and 2FA. Configure edge rate limits on public endpoints. Keep stored state, secrets and outbox data private.
 
+## Optional Blasto Core connection
+
+Set `BLASTO_CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler variables. Store a Core bearer with `fleet:manage` using `wrangler secret put BLASTO_CORE_TOKEN`. For local development use the corresponding entries in the ignored `.dev.vars` with a test installation. Keep the bearer out of tenant instance URLs and the browser. Core enforces MFA and role checks. Lease issuance requires the owner role. Only the installation owner can set or clear a global stop.
+
+By default the dashboard uses the bearer's own user and tenant. Only for a service or installation bearer, set `BLASTO_CORE_USER_IDS` to a comma-separated list of authorized Core user IDs to enable the user selector. Leave it unset for personal tokens. Core validates the selected user and isolates each tenant. Approval filters and audit searches operate within that user's visibility.
+
+Open **Trust & Guardrails** as the Admin owner. The client checks public Core `GET /api/capabilities` for API version `2026-12-22` and `capabilities.trust_guardrails` v1 at `/api/trust`. The owner-only Admin routes under `/api/admin/trust` are listed in the [service contract](../spec/service.json). Missing flags disable the corresponding controls. No Core setup is required for licensing, billing or recovery.
+
+- Review the redacted preview before deciding a pending approval. A dry run simulates the decision without queuing, charging or dispatching the action.
+- Each policy replaces the selected scope's limits. Blank means unlimited and zero freezes immediately. Supply a bot ID to include bot usage. Core tracks UTC windows, alerts at 75% and 90%, and freezes at 100%. For AI limits, configure provider-enforced `BLASTO_AI_MAX_TOKENS` and `BLASTO_AI_MAX_SPEND_USD` bounds on Core.
+- Audit filters and row limits also apply to downloads. Undo submits the original event ID and Core records the inverse event.
+- Grant exact connector scopes for one task. Copy the one-time lease token into secure storage before closing the dialog. Core v1 has no lease list. The dashboard retains lease metadata in memory for the current page and selected user. Verify existing tokens with their original context and a subset of scopes, or revoke by ID.
+- Pause takes effect in Core immediately. Workers observe stopped claims on heartbeat. Review each visible stop. Resuming requires a reason and leaves cancelled work and revoked grants inactive.
+- Blasto Pulse and Blasto Vibe report signals directly to Core. Admin polls the selected view and stop status every 15 seconds while monitoring. Reset each tripped rule for the bot with a reason, then explicitly resume its bot stop.
+
 ## Integration checks
 
 Post JSON with Content-Type application/json. For example, replace the placeholder code with a test invite from Redeem Codes.

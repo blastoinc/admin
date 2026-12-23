@@ -22,6 +22,7 @@ test("English and Spanish catalogs have identical nonempty keys and placeholders
   for (const key of Object.keys(en)) {
     assert.ok(key.trim() && en[key].trim() && es[key].trim(), key);
     assert.deepEqual(params(en[key]), params(es[key]), key);
+    assert.doesNotMatch(en[key] + es[key], /\u2014/u, key);
   }
 });
 

@@ -1,10 +1,11 @@
 import { Recovery } from "./migrations.ts";
 import { handle } from "./app.ts";
 import type { Config } from "./email.ts";
+import type { CoreConfig } from "./trust.ts";
 import { negotiatedLanguage, DEFAULT_LANGUAGE } from "./languages.ts";
 import { translate } from "./i18n.ts";
 import { renderHtml } from "./ui.ts";
-interface Env extends Config {
+interface Env extends Config, CoreConfig {
   ADMIN: DurableObjectNamespace;
 }
 export class AdminDO {
