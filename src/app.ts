@@ -1,3 +1,4 @@
+import { signupRoute, signup } from "./signup.ts";
 import { version, type Recovery } from "./migrations.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -48,6 +49,7 @@ type Atomic = <T>(fn: () => T) => T;
 type Result = {
   data: object;
   cookie?: string;
+  alert?: [string, string];
   mail?: [string, string, string];
 };
 const now = () => new Date().toISOString();
@@ -68,7 +70,11 @@ function failure(e: unknown, request: Request, locale: Language) {
       message: errorMessage(locale, error),
       locale,
     },
-    { status: e instanceof Failure ? e.status : 500 },
+    {
+      status: e instanceof Failure ? e.status : 500,
+      headers: e instanceof Failure && e.retryAfter
+        ? { "Retry-After": String(e.retryAfter) } : undefined,
+    },
   );
 }
 export async function handle(
@@ -78,68 +84,108 @@ export async function handle(
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
   recovery?: Recovery,
+  waitUntil?: (task: Promise<void>) => void,
 ) {
-  let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
-  try {
-    const url = new URL(request.url),
-      method = request.method;
-    let b: Body = {};
-    if (method !== "GET") {
-      const origin = request.headers.get("origin");
-      check(!origin || origin === url.origin, "Cross-origin request", 403);
-      check(
-        Number(request.headers.get("content-length") || 0) <= 65536,
-        "Payload too large",
-        413,
-      );
-      const raw = await request.text();
-      if (raw) {
+  const path = new URL(request.url).pathname;
+  const signupPath = signupRoute.test(path);
+  const redeemInvite = signupPath && path.endsWith("/redeem");
+  const origin = request.headers.get("Origin");
+  const response = signupPath && request.method === "OPTIONS"
+    ? new Response(null, { status: 204 })
+    : await dispatch();
+  if (signupPath && !redeemInvite) {
+    response.headers.append("Vary", "Origin");
+    const allowed = ["https://blasto.dev", "https://www.blasto.dev",
+      ...(env.ALLOWED_ORIGINS ?? "").split(",").map(value => value.trim())];
+    if (origin && origin !== "*" && allowed.includes(origin)) {
+      response.headers.set("Access-Control-Allow-Origin", origin);
+      response.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+      response.headers.set("Access-Control-Allow-Headers", "Content-Type");
+    }
+  }
+  return response;
+
+  async function dispatch() {
+    let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
+    try {
+      const url = new URL(request.url),
+        method = request.method;
+      let b: Body = {};
+      if (method !== "GET") {
+        if (redeemInvite) {
+          const secret = env.BLASTO_INVITE_SERVICE_SECRET;
+          check(secret && secret.trim(), "INVITE_SERVICE_UNAVAILABLE", 503);
+          const supplied = request.headers.get("X-Blasto-Service-Secret") ||
+            request.headers.get("Authorization")?.match(/^Bearer +(.+)$/i)?.[1] || "";
+          const digest = async (value: string) => new Uint8Array(
+            await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+          );
+          const [actual, expected] = await Promise.all([digest(supplied), digest(secret)]);
+          let difference = 0;
+          for (let i = 0; i < expected.length; i++) difference |= actual[i] ^ expected[i];
+          check(!difference && origin === null && !request.headers.has("Sec-Fetch-Mode"),
+            "INVITE_SERVICE_UNAUTHORIZED", 401);
+        }
+        check(signupPath || !origin || origin === url.origin, "Cross-origin request", 403);
         check(
-          request.headers.get("content-type")?.split(";")[0] ===
-            "application/json" && raw.length <= 65536,
-          "Expected JSON",
+          Number(request.headers.get("content-length") || 0) <= 65536,
+          "Payload too large",
+          413,
         );
-        try {
-          b = object(JSON.parse(raw));
-        } catch {
-          throw new Failure("Invalid JSON");
+        const raw = await request.text();
+        if (raw) {
+          check(
+            request.headers.get("content-type")?.split(";")[0] ===
+              "application/json" && raw.length <= 65536,
+            "Expected JSON",
+          );
+          try {
+            b = object(JSON.parse(raw));
+          } catch {
+            throw new Failure("Invalid JSON");
+          }
         }
       }
-    }
-    locale = normalizeLanguage(b.locale) ?? locale;
-    const result = await run(async () => {
-      try {
-        await recovery?.boot(
-          method === "POST" &&
-            url.pathname === "/api/migrations/run" &&
-            b.dry_run === true,
-        );
-        return await route(
-          request,
-          url.pathname,
-          b,
-          s,
-          env,
-          atomic,
-          locale,
-          recovery,
-        );
-      } catch (e) {
-        return failure(e, request, locale);
+      locale = normalizeLanguage(b.locale) ?? locale;
+      const result = await run(async () => {
+        try {
+          await recovery?.boot(
+            method === "POST" &&
+              url.pathname === "/api/migrations/run" &&
+              b.dry_run === true,
+          );
+          return await route(
+            request,
+            url.pathname,
+            b,
+            s,
+            env,
+            atomic,
+            locale,
+            recovery,
+          );
+        } catch (e) {
+          return failure(e, request, locale);
+        }
+      });
+      if (result instanceof Response) return result;
+      if (result.alert) {
+        const task = deliver(env, s, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert)
+          .then(() => {}, () => {});
+        waitUntil?.(task);
       }
-    });
-    if (result instanceof Response) return result;
-    const delivery = result.mail
-      ? await deliver(env, s, ...result.mail)
-      : undefined;
-    const headers = new Headers({ "Cache-Control": "no-store" });
-    if (result.cookie) headers.set("Set-Cookie", result.cookie);
-    return Response.json(
-      { ok: true, api_version: "1", ...result.data, delivery },
-      { headers },
-    );
-  } catch (e) {
-    return failure(e, request, locale);
+      const delivery = result.mail
+        ? await deliver(env, s, ...result.mail)
+        : undefined;
+      const headers = new Headers({ "Cache-Control": "no-store" });
+      if (result.cookie) headers.set("Set-Cookie", result.cookie);
+      return Response.json(
+        { ok: true, api_version: "1", ...result.data, delivery },
+        { headers },
+      );
+    } catch (e) {
+      return failure(e, request, locale);
+    }
   }
 }
 async function route(
@@ -208,12 +254,18 @@ async function route(
   if (action === "GET /api/capabilities")
     return {
       data: {
+        invite_codes: true,
+        waitlist: true,
+        invite_only_signup: true,
         capabilities: [
           "billing.catalog",
           "licenses.verify",
           "licenses.redeem",
           "licenses.offline",
           ...version.capabilities,
+          "invite_codes",
+          "waitlist",
+          "invite_only_signup",
         ],
         plans,
         products,
@@ -250,7 +302,8 @@ async function route(
     };
   }
   const redeem = action === "POST /api/licenses/redeem";
-  if (!redeem) {
+  const isSignup = signupRoute.test(path);
+  if (!redeem && !isSignup) {
     const auth = await authenticate(s, req, action, b);
     if (auth) {
       if (method === "POST") audit();
@@ -266,6 +319,9 @@ async function route(
     "Blasto Admin is in safe mode",
     503,
   );
+  if (isSignup || /^\/api\/(?:v1\/)?admin\/(invites|waitlist)(?:\/|$)/.test(path))
+    return signup(s, new URL(req.url), method, b, locale, audit, atomic,
+      req.headers.get("CF-Connecting-IP") || "unknown");
   if (action === "GET /api/admin/overview") {
     const rows = licenses()
       .map(summary)

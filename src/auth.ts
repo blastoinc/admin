@@ -128,7 +128,7 @@ export async function authenticate(
       typeof b.password === "string" &&
         b.password.length >= 12 &&
         b.password.length <= 256,
-      "Use 12–256 password characters",
+      "Use 12\u2013256 password characters",
     );
     const user = {
       username,

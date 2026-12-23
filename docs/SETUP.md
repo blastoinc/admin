@@ -1,5 +1,9 @@
 # Blasto Admin setup
 
+## Signup integration
+
+Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).
+
 ## Local development
 
 Use Node 20.19+ or 22. Install Wrangler 4 separately and make its executable available on PATH. The project has two development dependencies and no runtime packages.
@@ -12,7 +16,7 @@ npm test
 npm run dev
 ```
 
-Open the local URL printed by Wrangler. The first visitor creates the single owner with a username and a 12–256 character password. Local data persists in Wrangler's state directory. Production uses a separate SQLite-backed Durable Object.
+Open the local URL printed by Wrangler. The first visitor creates the single owner with a username and a 12-256 character password. Local data persists in Wrangler's state directory. Production uses a separate SQLite-backed Durable Object.
 
 In Settings, choose Set up 2FA, enter the displayed secret in an authenticator and submit its current six-digit code. Store a backup of the secret securely. Changing 2FA invalidates other sessions. Disabling it requires a current code. Sessions last 12 hours. There is no password reset or second operator.
 
