@@ -310,7 +310,7 @@ async function dashboard(flags = features) {
   const html = renderHtml("es", true);
   await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
   const click = act => document.onclick({ target: { closest: () => ({ dataset: { act } }) } });
-  await click("tab:6");
+  await click("tab:8");
   const submit = async (kind, values) => {
     const output = {}, result = {};
     const target = {
