@@ -64,7 +64,7 @@ Edit product prices, bundles, promotions and billing rules from the dashboard. C
 
 ## Trust & Guardrails
 
-When open-source [core-safety](https://github.com/blastoinc/core-safety) fronts Core, check the gateway logs for the decision ID, category and action. Shadow mode logs what would be blocked or reviewed and lets traffic through, except S1, which is always blocked. Enforce mode applies blocks. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
 [Connect Blasto Core](docs/SETUP.md#optional-blasto-core-connection) to review approvals and risk tiers, set daily and monthly hard limits, inspect usage alerts, and pause work by scope. Use the immutable Core log to search, export JSON or CSV, and undo eligible changes. Connector permissions, task leases, dry runs and circuit breakers are available when Core advertises them.
 
