@@ -64,4 +64,4 @@ The email must match the tenant in Admin. The newest license that covers every a
 - Admin stores only hashes of them. They never appear in the outbox, the audit history or logs. A failed email leaves a record without the code.
 - An approved sign-in appears in the audit history as "Installer connected".
 
-The routes, limits and errors are listed in the [service contract](../spec/service.json).
+The routes, limits and errors are listed in the [service contract](../spec/service.blastospec).

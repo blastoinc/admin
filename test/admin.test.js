@@ -467,7 +467,7 @@ test("discovery, timed grants, offline expiry, and explicit delivery opt-in", as
 test("v5 service contract matches discovery and protects every owner route", async () => {
   const { readFile } = await import("node:fs/promises");
   const spec = JSON.parse(
-    await readFile(new URL("../spec/service.json", import.meta.url), "utf8"),
+    await readFile(new URL("../spec/service.blastospec", import.meta.url), "utf8"),
   );
   const { api } = client();
   assert.equal(spec.version, 5);

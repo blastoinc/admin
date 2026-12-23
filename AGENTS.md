@@ -4,23 +4,25 @@ Keep strict TypeScript and zero runtime dependencies. Run `npm ci`, `npx tsc --n
 
 Keep all operator routes behind the owner session. Group redemption writes in a synchronous transaction after signing and inside the Durable Object concurrency gate. Keep email delivery outside transactions. Never log passwords, signing secrets, authenticator secrets, codes or keys. Update the contract and tests with route changes. Exercise dashboard changes with local Wrangler.
 
-Follow `spec/i18n.json` on every PR. Localize all UI and email copy in both `src/locales/en.json` and `es.json` with identical keys and placeholders. Use `src/datetime.ts` and the selected Intl locale for every displayed date and time. Never hardcode English dates or show raw ISO timestamps. Preserve API fields and pass the i18n checks in `npm test`.
+Follow `spec/i18n.blastospec` on every PR. Localize all UI and email copy in both `src/locales/en.json` and `es.json` with identical keys and placeholders. Use `src/datetime.ts` and the selected Intl locale for every displayed date and time. Never hardcode English dates or show raw ISO timestamps. Preserve API fields and pass the i18n checks in `npm test`.
 
 Keep the Node 22 server and Worker on the shared dispatch and API handlers. Isolate native imports from the Worker bundle. Keep PostgreSQL optional for source deployments. Preserve HMAC v1 verification and signed Ed25519 check-in behavior, including payment restoration without data loss. Maintain BlastoSpec v5, both test entrypoints and [self-hosting instructions](docs/self-hosting.md). Keep maps, credentials and TypeScript sources out of release images. Use an en dash for missing display values.
 
-For Trust & Guardrails, update the BlastoSpec v5 consumption and owner routes in `spec/service.json` first. Gate each operation on Core discovery and keep the Core origin, bearer and allowed principal selection under server control. Keep Core network calls outside the Durable Object concurrency gate. Never persist or log lease tokens. Test older Core, partial capabilities and localized errors with fixtures.
+For Trust & Guardrails, update the BlastoSpec v5 consumption and owner routes in `spec/service.blastospec` first. Gate each operation on Core discovery and keep the Core origin, bearer and allowed principal selection under server control. Keep Core network calls outside the Durable Object concurrency gate. Never persist or log lease tokens. Test older Core, partial capabilities and localized errors with fixtures.
 
 Core sign-in (src/core-sso.ts) replaces the owner session only when `CORE_SSO_URL` is set. Require operator permission from Core introspection at sign-in and on recheck. Keep calls to Core outside the gate and never throw inside work passed to `run`. Never accept local owner sessions while Core sign-in is on, and never log tokens, passwords or the client secret.
 
-Keep signup invites and their lookup indexes separate from license codes. Commit redemption, approval, pending email indexes and related audit changes under the AdminDO gate in synchronous transactions. Preserve signup state across license snapshot rollback. Keep docs/SIGNUP.md aligned with spec/service.json.
+Keep signup invites and their lookup indexes separate from license codes. Commit redemption, approval, pending email indexes and related audit changes under the AdminDO gate in synchronous transactions. Preserve signup state across license snapshot rollback. Keep docs/SIGNUP.md aligned with spec/service.blastospec.
 
-Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both aliases. Allowlist CORS only for waitlist and validation. Persist fixed-window limits in AdminDO and deduplicate alerts by normalized email until deletion. Keep the 6 to 64 character custom code rule, tests, docs/SIGNUP.md and spec/service.json aligned.
+Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both aliases. Allowlist CORS only for waitlist and validation. Persist fixed-window limits in AdminDO and deduplicate alerts by normalized email until deletion. Keep the 6 to 64 character custom code rule, tests, docs/SIGNUP.md and spec/service.blastospec aligned.
 
 Keep the database choice consistent across Blasto services: `BLASTO_DATABASE` is `hyperdrive` (MySQL, recommended) or `d1`, with bindings `HYPERDRIVE` and `DB`. Unset must keep Durable Object storage. Self-hosted MySQL uses `STORAGE_BACKEND=mysql`. Write state only through the storage passed to the handlers so src/adapters/mirror.ts can commit it, and register new SQL tables there. Import mysql2 only through src/hyperdrive.ts and the Node server.
 
-Installer sign-in (src/installer.ts, src/device-page.ts) is public and must not reveal whether an address has an account. Store only hashes of device codes, email codes and access tokens. Pass a `record` to `deliver` so that failed mail never puts a code in the outbox. Read release files outside the gate. Keep docs/INSTALLER.md, spec/service.json and docs/ACCOUNT_API.md in blastoinc/stack-installer aligned.
+Installer sign-in (src/installer.ts, src/device-page.ts) is public and must not reveal whether an address has an account. Store only hashes of device codes, email codes and access tokens. Pass a `record` to `deliver` so that failed mail never puts a code in the outbox. Read release files outside the gate. Keep docs/INSTALLER.md, spec/service.blastospec and docs/ACCOUNT_API.md in blastoinc/stack-installer aligned.
 
 Write install docs for people without technical knowledge. They know at most their domain and never paste keys. blastoinc/stack-installer automates the technical setup, so keep manual steps in the developer sections and keep `npm run setup` usable without prompts. Blasto Node installs compute and the AI worker only.
+
+Follow the `compiled-only-distribution` invariant in [spec/service.blastospec](spec/service.blastospec) for every customer release.
 
 ## Core safety
 
