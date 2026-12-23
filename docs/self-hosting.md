@@ -1,5 +1,7 @@
 # Self-hosting Blasto Admin
 
+This guide is for developers and server administrators. To install Admin without technical steps, see [Install](SETUP.md#install).
+
 Both entrypoints serve the same dashboard, owner sessions, v1 APIs and recovery handlers. Restrict ingress to the owner until setup finishes. Use a dedicated HTTPS origin in production, set ADMIN_PUBLIC_URL to that exact origin and terminate TLS at a trusted proxy. Keep request bodies, cookies, environment values and mail out of logs. Protect backups like production credentials.
 
 ## Node and VPS

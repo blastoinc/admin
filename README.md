@@ -1,10 +1,30 @@
 # Blasto Admin
 
-Single-owner management panel for Blasto Core, Blasto Vibe, Blasto Bots and Blasto Pulse. Deploy on Cloudflare Workers with AdminDO or use the [Node and Docker self-hosting guide](docs/self-hosting.md) for SQLite, MySQL, PostgreSQL, object storage, SMTP and signed check-ins. See the [commercial license](LICENSE).
+Single-owner management panel for Blasto Core, Blasto Vibe, Blasto Bots and Blasto Pulse. See the [commercial license](LICENSE).
 
-With Node 20.19+ or 22 and Wrangler 4 on PATH, run `npm ci`, `npm run typecheck`, `npm test` and `npm run dev`. Open the local URL to create the owner. For a deployment, run `npm run setup` to choose the database. **Restrict production access before first setup.** See [Setup](docs/SETUP.md) for deployment, 2FA, email and key handling.
+## Install
 
-## Database
+The [Blasto stack installer](https://github.com/blastoinc/stack-installer) is the intended way to install Admin with the rest of the Blasto stack, from a window or from the command line. You need at most your domain name. You do not need technical knowledge, and you should never have to copy or paste keys.
+
+1. Enter your domain if you have one.
+2. Choose a database, or accept the recommended one.
+   - **Hyperdrive with MySQL (recommended).** More reliable than D1.
+   - **D1.** Supported and fine for many cases.
+3. When installation finishes, open Admin and create your owner username and password.
+
+The installer is being built to handle the technical setup. **It is still in development and has no release yet.** Until then, a developer can follow [manual setup](docs/SETUP.md#manual-setup-for-developers).
+
+Blasto Node is a separate app. It adds computers to your stack as compute or as an AI worker. Admin does not need it.
+
+## Development and manual setup
+
+Admin runs on Cloudflare Workers with AdminDO. The [Node and Docker self-hosting guide](docs/self-hosting.md) covers SQLite, MySQL, PostgreSQL, object storage, SMTP and signed check-ins.
+
+With Node 20.19+ or 22 and Wrangler 4 on PATH, run `npm ci`, `npm run typecheck`, `npm test` and `npm run dev`. Open the local URL to create the owner. For a manual deployment, run `npm run setup` to choose the database. **Restrict production access before first setup.** See [Setup](docs/SETUP.md) for deployment, 2FA, email and key handling.
+
+### Database settings
+
+These are the values behind the choice above.
 
 | `BLASTO_DATABASE` | Database | Binding | Worker entry |
 | --- | --- | --- | --- |
@@ -12,7 +32,7 @@ With Node 20.19+ or 22 and Wrangler 4 on PATH, run `npm ci`, `npm run typecheck`
 | `d1` | Cloudflare D1. Supported and fine for many cases. | `DB` | `src/index.ts` |
 | Unset | Durable Object storage, as in earlier releases. | `ADMIN` | `src/index.ts` |
 
-Run `npm run setup` to pick one. Existing installations keep working without a choice. See [Database](docs/SETUP.md#database). Hyperdrive is a Cloudflare binding, so [self-hosted installations](docs/self-hosting.md#storage-and-mail) connect to MySQL directly with `STORAGE_BACKEND=mysql`.
+For a manual deployment, `npm run setup` writes them. Existing installations keep working without a choice. See [Database](docs/SETUP.md#database). Hyperdrive is a Cloudflare binding, so [self-hosted installations](docs/self-hosting.md#storage-and-mail) connect to MySQL directly with `STORAGE_BACKEND=mysql`.
 
 ## Operator workflow
 

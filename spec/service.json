@@ -47,6 +47,7 @@
       ],
       "database_choice": {
         "setup": "npm run setup",
+        "installer": {"repo": "blastoinc/stack-installer", "status": "in_development", "user_input": ["domain", "database"]},
         "recommended": "hyperdrive",
         "worker": {
           "variable": "BLASTO_DATABASE",
