@@ -19,6 +19,7 @@ if (env.BLASTO_DATABASE) throw Error("BLASTO_DATABASE applies to Workers. Use ST
 const origin = new URL(env.ADMIN_PUBLIC_URL || "http://localhost:8080").origin;
 const config = {
   ...env, ADMIN_PUBLIC_URL: origin,
+  CORE: undefined, // A Worker service binding. Node calls CORE_SSO_URL directly.
   EMAIL: env.SMTP_HOST ? smtp(env) : undefined,
   OBJECTS: objects === "s3" ? s3(env) : localObjects(env.OBJECT_DIR || "objects"),
 };
@@ -77,8 +78,10 @@ const server = createServer(async (req,res) => {
     const request = new Request(url.href, {method:req.method, headers, body:size ? body.slice(0,size) : undefined});
     const response = await dispatch(request, () => api(request));
     const data = new Uint8Array(await response.arrayBuffer());
-    const output: Record<string,string> = {};
-    response.headers.forEach((value,key) => { output[key] = value; });
+    const output: Record<string,string | string[]> = {};
+    response.headers.forEach((value,key) => {
+      output[key] = key === "set-cookie" && output[key] ? [output[key], value].flat() : value;
+    });
     res.writeHead(response.status, output);
     res.end(data);
   } catch {

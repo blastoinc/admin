@@ -34,6 +34,10 @@ The image copies only the minified application bundle into a fresh Node runtime.
 * OBJECT_STORAGE_BACKEND selects local or s3. Local keys are hashed into filenames. Configure an existing bucket, path-style regional endpoint origin, matching region and AWS credentials for S3 or MinIO. Include AWS_SESSION_TOKEN for temporary credentials. The application exposes these adapters internally. Existing records and recovery snapshots remain in the database. No public object routes are added.
 * For SMTP set EMAIL_FROM and SMTP_HOST. Default transport uses implicit TLS on port 465. Set both SMTP_USER and SMTP_PASS for AUTH PLAIN. Plaintext mode is for a trusted unauthenticated relay only. STARTTLS is unsupported. Without mail configuration or on delivery failure, inspect the owner outbox.
 
+## Sign-in with Blasto Core
+
+Set CORE_SSO_URL and CORE_SSO_CLIENT_SECRET in .env to replace the owner account with Core accounts that have operator permission. ADMIN_PUBLIC_URL must match the redirect address registered in Core. See [Core sign-in](SETUP.md#optional-sign-in-with-blasto-core).
+
 ## AWS and Kubernetes
 
 On EC2 use the VPS instructions with encrypted EBS. On ECS use a private image, an HTTPS load balancer, Secrets Manager injection and persistent storage, RDS MySQL or RDS PostgreSQL. For Kubernetes use a single replica, Recreate strategy, private registry pull secret, Secret environment variables, HTTPS ingress and a writable persistent volume at /data for UID 1000. Probe port 8080 at /healthz. Allow shutdown time for pending requests and mail. Rotate injected credentials before expiry.

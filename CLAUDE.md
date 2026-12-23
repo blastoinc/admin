@@ -8,6 +8,8 @@ Keep the Node 22 server and Worker on the shared dispatch and API handlers. Isol
 
 Consult the Trust & Guardrails consumer in [BlastoSpec v5](spec/service.json) and [setup](docs/SETUP.md) for the optional Core integration. Keep enforcement and immutable audit data in Core. Use the owner-only client, honor each v1 capability and keep previews free of dispatches and automatic retries.
 
+Core sign-in lives in src/core-sso.ts and runs only when `CORE_SSO_URL` is set. Keep local owner authentication unchanged without it. Admit only Core operators, refuse access when Core is unreachable and keep `architecture.auth.core_sso` in [BlastoSpec v5](spec/service.json) and [setup](docs/SETUP.md#optional-sign-in-with-blasto-core) aligned.
+
 Signup and waitlist logic lives in src/signup.ts. Read docs/SIGNUP.md before changing the integration. Keep owner notes and redemption history private. Schedule waitlist alerts outside the transaction and concurrency gate. Use formal Spanish and avoid long dashes in all copy.
 
 Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both aliases. Allowlist CORS only for waitlist and validation. Persist fixed-window limits in AdminDO and deduplicate alerts by normalized email until deletion. Keep the 6 to 64 character custom code rule, tests, docs/SIGNUP.md and spec/service.json aligned.

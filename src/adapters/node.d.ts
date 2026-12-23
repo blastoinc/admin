@@ -39,7 +39,7 @@ declare module "node:http" {
     headers: Record<string, string | string[] | undefined>;
   }
   interface Outgoing {
-    writeHead(status: number, headers?: Record<string, string>): void;
+    writeHead(status: number, headers?: Record<string, string | string[]>): void;
     end(body?: Uint8Array): void;
   }
   export function createServer(fn: (req: Incoming, res: Outgoing) => void): {

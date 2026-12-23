@@ -5,12 +5,13 @@ import { Recovery } from "./migrations.ts";
 import { handle } from "./app.ts";
 import type { Config } from "./email.ts";
 import type { CoreConfig } from "./trust.ts";
+import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
 import { Failure } from "./input.ts";
 import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
-export interface Env extends Config, CoreConfig {
+export interface Env extends Config, CoreConfig, SsoConfig {
   BUCKET?: R2Bucket;
   BLASTO_DATABASE?: string;
   DB?: D1Database;

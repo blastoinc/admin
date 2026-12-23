@@ -136,7 +136,10 @@ export function mirror(local: AdminStorage, connect: Connect, reloaded = () => {
     const known = current();
     // Leftover journal entries come from a push that failed or was never confirmed.
     if (known === remote && !query("SELECT 1 FROM mirror_journal LIMIT 1").length) return true;
-    if (local.kv.get("owner") && (!known || store(known) !== store(remote)))
+    // With Core sign-in there is no local owner, so tenants also mark a used installation.
+    const used = local.kv.get("owner") ||
+      Array.from(local.kv.list({ prefix: "tenant:", limit: 1 })).length;
+    if (used && (!known || store(known) !== store(remote)))
       throw new Failure("DATABASE_MISMATCH", 503);
     const rows = await session.load();
     if ((await session.revision()) !== remote) return false;

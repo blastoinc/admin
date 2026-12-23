@@ -5,3 +5,7 @@ EMAIL_FROM=admin@blasto.dev
 # CORE_URL=https://core.example
 # CORE_API_TOKEN=
 # BLASTO_CORE_USER_IDS=
+# Sign in with Blasto Core instead of the local owner account. See docs/SETUP.md.
+# CORE_SSO_URL=https://core.example
+# CORE_SSO_CLIENT_ID=admin
+# CORE_SSO_CLIENT_SECRET=
