@@ -12,6 +12,19 @@ import { translate, errorMessage } from "./i18n.ts";
 import { formatDateTime, timestampOptions } from "./datetime.ts";
 import { authenticate, token } from "./auth.ts";
 import {
+  authorize,
+  handleBackchannelLogout,
+  handleCallback,
+  logout,
+  passwordLogin,
+  ssoPath,
+  startLogin,
+  validateSession,
+  type CoreSession,
+  type Run,
+  type SsoConfig,
+} from "./core-sso.ts";
+import {
   products,
   day,
   describe,
@@ -50,7 +63,6 @@ import {
   str,
   type Body,
 } from "./input.ts";
-type Run = <T>(fn: () => Promise<T>) => Promise<T>;
 type Atomic = <T>(fn: () => T) => T;
 type Result = {
   data: object;
@@ -63,6 +75,8 @@ type Result = {
 };
 // Work that must wait until the gate is released.
 type Later = { later: () => Promise<Response> };
+// Ask Core about this session outside the gate, then run the route again.
+type Recheck = { recheck: CoreSession };
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
@@ -104,7 +118,7 @@ function localOrigin(origin: string) {
 export async function handle(
   request: Request,
   s: KeyValues,
-  env: Config & CoreConfig = {},
+  env: Config & CoreConfig & SsoConfig = {},
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
   recovery?: Recovery,
@@ -152,6 +166,16 @@ export async function handle(
     let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
     try {
       let b: Body = {};
+      const action = method + " " + path;
+      if (env.CORE_SSO_URL) {
+        if (action === "GET " + ssoPath + "login")
+          return finish(await startLogin(request, env, !local));
+        if (action === "GET " + ssoPath + "callback")
+          return finish(await handleCallback(request, s, env, !local, run));
+        // Core signs this form post, so it has no session and is not JSON.
+        if (action === "POST " + ssoPath + "backchannel-logout")
+          return finish(await handleBackchannelLogout(request, s, env, run));
+      }
       if (method !== "GET") {
         if (redeemInvite) {
           const secret = env.BLASTO_INVITE_SERVICE_SECRET;
@@ -188,7 +212,11 @@ export async function handle(
         }
       }
       locale = normalizeLanguage(b.locale) ?? locale;
-      const result = await run(async () => {
+      if (env.CORE_SSO_URL && action === "POST /api/auth/login")
+        return finish(await passwordLogin(b.username, b.password, s, env, !local, run));
+      if (env.CORE_SSO_URL && action === "POST /api/auth/logout")
+        return finish(await logout(request, s, env, !local, run, waitUntil));
+      const work = () => run(async () => {
         try {
           await recovery?.boot(
             method === "POST" &&
@@ -210,7 +238,13 @@ export async function handle(
           return failure(e, request, locale);
         }
       });
+      let result = await work();
+      if (!(result instanceof Response) && "recheck" in result) {
+        await validateSession(s, result.recheck, env, run);
+        result = await work();
+      }
       if (result instanceof Response) return finish(result);
+      check(!("recheck" in result), "SSO_UNAVAILABLE", 503);
       if ("later" in result) return finish(await result.later());
       // Delivery waits outside the gate. Its record goes back through it to be committed.
       const outbox = {
@@ -248,11 +282,11 @@ async function route(
   local: boolean,
   b: Body,
   s: KeyValues,
-  env: Config & CoreConfig,
+  env: Config & CoreConfig & SsoConfig,
   atomic: Atomic,
   locale: Language,
   recovery?: Recovery,
-): Promise<Result | Later> {
+): Promise<Result | Later | Recheck> {
   const path = url.pathname,
     method = req.method,
     action = method + " " + path;
@@ -387,11 +421,21 @@ async function route(
   const isSignup = signupRoute.test(path);
   const isInstaller = installerRoute.test(path);
   if (!redeem && !isSignup && !isInstaller) {
-    const auth = await authenticate(s, req, action, b, !local);
+    const auth = env.CORE_SSO_URL
+      ? await authorize(s, req, action)
+      : await authenticate(s, req, action, b, !local);
     if (auth) {
+      if ("recheck" in auth) return auth;
       if (method === "POST") audit();
       if (action === "GET /api/auth/session")
-        return { data: { ...auth.data, locale } };
+        return {
+          data: {
+            ...auth.data,
+            sso_enabled: !!env.CORE_SSO_URL,
+            sso_login_url: ssoPath + "login",
+            locale,
+          },
+        };
       return auth;
     }
   }

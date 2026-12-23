@@ -87,6 +87,29 @@ Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same se
 
 Only Blasto Inc needs this. It lets customers sign in from the [Blasto stack installer](https://github.com/blastoinc/stack-installer) and download their release. It stays off until it is configured. See [Installer sign-in](INSTALLER.md).
 
+## Optional sign-in with Blasto Core
+
+Admin can use the accounts of your Blasto Core instead of its own owner account. Everyone who opens Admin then signs in with Blasto Core, and signing out of Admin signs them out of the other Blasto apps too. Only operators get in: Core owners, and users whose Core account has the admin or operator role for Admin.
+
+This part is for developers. Register Admin in Core as an OpenID Connect client with these addresses.
+
+- Redirect: `https://ADMIN_HOST/api/auth/sso/callback`
+- Back-channel logout: `https://ADMIN_HOST/api/auth/sso/backchannel-logout`
+- After sign-out: `https://ADMIN_HOST/`
+
+| Setting | Value |
+| --- | --- |
+| `CORE_SSO_URL` | HTTPS address of Core, equal to its token issuer. Setting it turns Core sign-in on. |
+| `CORE_SSO_CLIENT_ID` | Client ID in Core. Default `admin`. |
+| `CORE_SSO_CLIENT_SECRET` | Client secret. Store it with `wrangler secret put CORE_SSO_CLIENT_SECRET`. |
+| `CORE` | Optional Worker service binding to Core for calls between the servers. Not available on Node. |
+
+These settings are separate from `CORE_URL` and `CORE_API_TOKEN`, which connect Trust & Guardrails.
+
+**While it is on.** Local owner sessions, owner setup and Admin 2FA are off. Manage passwords, 2FA and access in Core. Admin confirms each session with Core at most every 15 seconds, so removing the operator permission takes effect within that time. Sign-out in Core reaches Admin immediately. If Core cannot be reached, operator requests return 503 `SSO_UNAVAILABLE` and sessions resume when Core is back. License checks, redemption and signup keep working.
+
+**Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. An existing owner keeps its password and 2FA. If there was never an owner, the first visitor creates one, so restrict access first.
+
 ## Optional Blasto Core connection
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.

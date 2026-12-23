@@ -80,6 +80,15 @@ export function sessionCookie(id: string, secure: boolean) {
   );
 }
 import { check, str, type Body } from "./input.ts";
+/** Counts a password attempt. Returns its bucket to clear after success, or nothing over the limit. */
+export function attempt(store: KeyValues) {
+  const bucket = "attempt:" + (Math.floor(Date.now() / 60000) % 2);
+  const attempts = store.get<{ until: number; count: number }>(bucket);
+  const count = attempts && attempts.until > Date.now() ? attempts.count : 0;
+  if (count >= 10) return;
+  store.put(bucket, { until: Date.now() + 60000, count: count + 1 });
+  return bucket;
+}
 export async function authenticate(
   store: KeyValues,
   request: Request,
@@ -142,11 +151,8 @@ export async function authenticate(
   }
   if (path === "POST /api/auth/login") {
     check(owner, "Setup required", 409);
-    const bucket = "attempt:" + (Math.floor(Date.now() / 60000) % 2);
-    const attempts = store.get<{ until: number; count: number }>(bucket);
-    const count = attempts && attempts.until > Date.now() ? attempts.count : 0;
-    check(count < 10, "Retry next minute", 429);
-    store.put(bucket, { until: Date.now() + 60000, count: count + 1 });
+    const bucket = attempt(store);
+    check(bucket, "Retry next minute", 429);
     check(
       typeof b.password === "string" &&
         b.password.length <= 256 &&

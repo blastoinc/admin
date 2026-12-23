@@ -488,7 +488,14 @@ async function start() {
   await display();
 }
 async function display() {
-  if (!security.authenticated) {
+  if (!security.authenticated && security.sso_enabled) {
+    root.innerHTML =
+      '<section class="panel auth">' +
+      brand + switcher() +
+      "<h1>" + t("login") + "</h1><p>" + t("ssoHelp") + "</p><br>" +
+      btn(t("ssoLogin"), "sso", true) +
+      "</section>";
+  } else if (!security.authenticated) {
     const setup = security.setup_required;
     root.innerHTML =
       '<section class="panel auth">' +
@@ -736,8 +743,12 @@ async function render() {
         )
         .join("") || '<div class="empty">' + t("emptyOutbox") + '</div>';
     content =
-      '<div class="pad"><h2>' + t("twoFactor") + '</h2><p>' + t("factorHelp") + '</p><br>' +
-      btn(security.totp_enabled ? t("disable") : t("configure"), "totp", true) +
+      '<div class="pad">' +
+      (security.sso_enabled
+        ? '<h2>' + t("ssoAccount", { user: esc(security.user?.username || security.user?.email || "-") }) +
+          '</h2><p>' + t("ssoAccountHelp") + '</p>'
+        : '<h2>' + t("twoFactor") + '</h2><p>' + t("factorHelp") + '</p><br>' +
+          btn(security.totp_enabled ? t("disable") : t("configure"), "totp", true)) +
       '</div><h2 class="pad">' + t("outboxTitle") + '</h2>' +
       outbox;
   }
@@ -1054,6 +1065,7 @@ document.onclick = async (e) => {
   if (!a) return;
   const [act, id, item] = a.split(":");
   try {
+    if (act === "sso") return location.assign(security.sso_login_url);
     if (act === "trust") return await trustClick(id, item, e.target.closest("[data-act]"));
     if (act === "newInvite") {
       show(t("newInvite"), form(
@@ -1135,8 +1147,8 @@ document.onclick = async (e) => {
       return await render();
     }
     if (act === "logout") {
-      await api("auth/logout", {});
-      return location.reload();
+      const { logout_url } = await api("auth/logout", {});
+      return logout_url ? location.assign(logout_url) : location.reload();
     }
     if (["edit", "policy", "quote"].includes(act)) return billingDialog(act, id, item);
     if (act === "remove") {

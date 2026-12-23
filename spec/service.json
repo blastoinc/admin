@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 8,
+  "revision": 9,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -79,7 +79,20 @@
       ],
       "mfa_methods": [
         "totp"
-      ]
+      ],
+      "core_sso": {
+        "optional": true,
+        "enabled_by": "CORE_SSO_URL",
+        "unset": "The local owner account and TOTP stay in use.",
+        "config": {"CORE_SSO_URL": "Core issuer without a trailing slash", "CORE_SSO_CLIENT_ID": "admin by default", "CORE_SSO_CLIENT_SECRET": "secret", "CORE": "optional Worker service binding for server calls"},
+        "flow": "OpenID Connect authorization code with PKCE S256, state and nonce",
+        "state_cookie": {"name": "blasto_sso_state", "seconds": 300},
+        "access_any": {"core_role": ["owner"], "app_role": ["admin", "operator"], "permissions": ["admin:read", "admin:operate", "admin:admin"]},
+        "denied": {"status": 403, "error": "Operator permission required in Blasto Core"},
+        "session": {"seconds": 43200, "recheck_seconds": 15, "ended_or_demoted": 401, "core_unreachable": 503},
+        "replaces": ["/api/auth/setup", "/api/auth/totp/setup", "/api/auth/totp/enable", "/api/auth/totp/disable"],
+        "errors": {"400": ["SSO_EXPIRED", "SSO_FAILED"], "401": ["SSO_FAILED"], "409": ["SSO_MANAGED"], "503": ["SSO_UNAVAILABLE"]}
+      }
     }
   },
   "i18n": {
@@ -101,7 +114,7 @@
     },
     {
       "id": "owner-only",
-      "rule": "All admin endpoints require an authenticated owner.",
+      "rule": "All admin endpoints require an authenticated owner. With CORE_SSO_URL set, only Core users with Admin operator permission qualify and local owner sessions are refused.",
       "severity": "must"
     },
     {
@@ -310,8 +323,12 @@
         {
           "method": "GET",
           "path": "/api/auth/session",
-          "auth": "public"
+          "auth": "public",
+          "response": ["authenticated", "setup_required", "totp_enabled", "sso_enabled", "sso_login_url", "user", "locale"]
         },
+        {"method": "GET", "path": "/api/auth/sso/login", "auth": "public", "requires": "CORE_SSO_URL", "status": 302},
+        {"method": "GET", "path": "/api/auth/sso/callback", "auth": "state_cookie", "requires": "CORE_SSO_URL", "status": 302, "content_type": "text/html on errors"},
+        {"method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "logout_token", "requires": "CORE_SSO_URL", "content_type": "application/x-www-form-urlencoded or application/json", "required": ["logout_token"], "response": ["ok", "api_version"]},
         {
           "method": "POST",
           "path": "/api/auth/setup",
@@ -325,7 +342,8 @@
         {
           "method": "POST",
           "path": "/api/auth/logout",
-          "auth": "owner"
+          "auth": "owner",
+          "core_sso_response": ["ok", "api_version", "authenticated", "logout_url"]
         },
         {
           "method": "POST",
@@ -602,6 +620,26 @@
         { "method": "PUT", "path": "/api/trust/breakers", "requires": "circuit_breakers" },
         { "method": "POST", "path": "/api/trust/breakers/:id/reset", "requires": "circuit_breakers" },
         { "method": "POST", "path": "/api/trust/dry-run", "requires": "dry_run" }
+      ]
+    },
+    {
+      "id": "core.oidc.v1",
+      "repo": "blastoinc/core",
+      "optional": true,
+      "requires": "CORE_SSO_URL",
+      "auth": "client_id and client_secret in the form body",
+      "rules": [
+        "Accept only RS256 tokens signed by the Core key set for this issuer and client.",
+        "Use introspection as the source of operator permission. Confirm it at sign-in and at most 15 seconds before each operator request.",
+        "Refuse access while Core cannot be reached. Never log passwords, tokens or the client secret."
+      ],
+      "endpoints": [
+        { "method": "GET", "path": "/authorize", "caller": "browser" },
+        { "method": "GET", "path": "/logout", "caller": "browser", "query": ["post_logout_redirect_uri"] },
+        { "method": "GET", "path": "/.well-known/jwks.json" },
+        { "method": "POST", "path": "/token", "grant_types": ["authorization_code", "password"] },
+        { "method": "POST", "path": "/introspect", "fields": ["token", "app"], "response": ["active", "sub", "username", "email", "core_role", "app_role", "permissions"] },
+        { "method": "POST", "path": "/revoke", "fields": ["token"] }
       ]
     }
   ]
