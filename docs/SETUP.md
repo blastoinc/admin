@@ -30,7 +30,9 @@ In Settings, choose Set up 2FA, enter the displayed secret in an authenticator a
 
 ## Optional Blasto Core connection
 
-Set `BLASTO_CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler variables. Store a Core bearer with `fleet:manage` using `wrangler secret put BLASTO_CORE_TOKEN`. For local development use the corresponding entries in the ignored `.dev.vars` with a test installation. Keep the bearer out of tenant instance URLs and the browser. Core enforces MFA and role checks. Lease issuance requires the owner role. Only the installation owner can set or clear a global stop.
+Set `CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler variables. Store a Core bearer with `fleet:manage` using `wrangler secret put CORE_API_TOKEN`. For local development use the corresponding entries in the ignored `.dev.vars` with a test installation. Keep the bearer out of tenant instance URLs and the browser. Core enforces MFA and role checks. Lease issuance requires the owner role. Only the installation owner can set or clear a global stop.
+
+You can migrate each setting independently. If `CORE_URL` is unset or empty, Admin uses `BLASTO_CORE_URL`. If `CORE_API_TOKEN` is unset or empty, Admin uses `BLASTO_CORE_TOKEN`.
 
 By default the dashboard uses the bearer's own user and tenant. Only for a service or installation bearer, set `BLASTO_CORE_USER_IDS` to a comma-separated list of authorized Core user IDs to enable the user selector. Leave it unset for personal tokens. Core validates the selected user and isolates each tenant. Approval filters and audit searches operate within that user's visibility.
 

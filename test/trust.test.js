@@ -23,8 +23,8 @@ const discovery = (flags = features) => ({
 const success = fields => Response.json({ ok: true, api_version: "v1", ...fields });
 const origin = "https://core.example";
 const config = {
-  BLASTO_CORE_URL: origin,
-  BLASTO_CORE_TOKEN: "test-bearer",
+  CORE_URL: origin,
+  CORE_API_TOKEN: "test-bearer",
   BLASTO_CORE_USER_IDS: "u1, u2",
 };
 const adminUrl = "https://admin.example/api/admin/trust/";
@@ -81,12 +81,31 @@ test("v5 consumer maps only the documented owner routes, with no public proxy", 
   assert.equal(c.discoveryCalls.length + c.calls.length, 0);
 });
 
+test("Core URL and token independently prefer the new names and accept legacy settings", async t => {
+  const legacy = { BLASTO_CORE_URL: origin, BLASTO_CORE_TOKEN: config.CORE_API_TOKEN };
+  for (const overrides of [
+    {},
+    { CORE_URL: "", CORE_API_TOKEN: "" },
+    { CORE_URL: origin, BLASTO_CORE_URL: "https://old.example" },
+    { CORE_API_TOKEN: config.CORE_API_TOKEN, BLASTO_CORE_TOKEN: "old-bearer" },
+    { ...config, BLASTO_CORE_URL: "https://old.example", BLASTO_CORE_TOKEN: "old-bearer" },
+  ]) {
+    await t.test(Object.keys(overrides).join(", ") || "legacy only", async t => {
+      const c = client(t, { ...legacy, ...overrides });
+      assert.equal((await c.send("usage")).status, 200);
+      const [{ request }] = c.calls;
+      assert.equal(request.url, origin + "/api/trust/usage");
+      assert.equal(request.headers.get("authorization"), "Bearer " + config.CORE_API_TOKEN);
+    });
+  }
+});
+
 test("missing configuration, old Core, unknown versions and partial flags fail closed", async t => {
   const env = {};
   const c = client(t, env);
   const discover = async () => (await c.send("capabilities")).json();
   assert.equal((await discover()).trust_guardrails, null);
-  Object.assign(env, config, { BLASTO_CORE_URL: "http://core.example" });
+  Object.assign(env, config, { CORE_URL: "http://core.example" });
   assert.equal((await discover()).trust_guardrails, null);
   assert.equal(c.discoveryCalls.length, 0);
   Object.assign(env, config);
@@ -127,7 +146,7 @@ test("Core bearer, principal, opaque IDs and v1 fields stay within the selected 
   assert.equal(gated, false);
   assert.equal(request.url, origin + "/api/trust/approvals/" + id + "/approve");
   assert.equal(request.redirect, "error");
-  assert.equal(request.headers.get("authorization"), "Bearer " + config.BLASTO_CORE_TOKEN);
+  assert.equal(request.headers.get("authorization"), "Bearer " + config.CORE_API_TOKEN);
   assert.equal(request.headers.get("X-Blasto-User-Id"), "u2");
   assert.equal(request.headers.get("origin"), origin);
   assert.equal(request.headers.get("cookie"), null);

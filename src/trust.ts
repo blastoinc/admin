@@ -3,6 +3,8 @@ import { check, Failure, object, type Body } from "./input.ts";
 import type { Language } from "./languages.ts";
 
 export interface CoreConfig {
+  CORE_URL?: string;
+  CORE_API_TOKEN?: string;
   BLASTO_CORE_URL?: string;
   BLASTO_CORE_TOKEN?: string;
   BLASTO_CORE_USER_IDS?: string;
@@ -192,8 +194,9 @@ export async function trustRequest(
   if (user !== null && !userIds.includes(user)) return problem(locale, 403, "forbidden");
 
   try {
-    const core = env.BLASTO_CORE_URL && new URL(env.BLASTO_CORE_URL);
-    const token = env.BLASTO_CORE_TOKEN;
+    const coreUrl = env.CORE_URL || env.BLASTO_CORE_URL;
+    const core = coreUrl && new URL(coreUrl);
+    const token = env.CORE_API_TOKEN || env.BLASTO_CORE_TOKEN;
     const enabled = core && core.protocol === "https:" && !core.username && !core.password &&
       core.pathname === "/" && !core.search && !core.hash && token;
     const trust = enabled && core ? await discover(core.origin) : null;
