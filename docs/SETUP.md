@@ -89,6 +89,8 @@ Only Blasto Inc needs this. It lets customers sign in from the [Blasto stack ins
 
 ## Optional Blasto Core connection
 
+When open-source [core-safety](https://github.com/blastoinc/core-safety) fronts Core, check the gateway logs for the decision ID, category and action. Shadow mode logs what would be blocked or reviewed and lets traffic through, except S1, which is always blocked. Enforce mode applies blocks. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
+
 Set `CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler variables. Store a Core bearer with `fleet:manage` using `wrangler secret put CORE_API_TOKEN`. For local development use the corresponding entries in the ignored `.dev.vars` with a test installation. Keep the bearer out of tenant instance URLs and the browser. Core enforces MFA and role checks. Lease issuance requires the owner role. Only the installation owner can set or clear a global stop.
 
 You can migrate each setting independently. If `CORE_URL` is unset or empty, Admin uses `BLASTO_CORE_URL`. If `CORE_API_TOKEN` is unset or empty, Admin uses `BLASTO_CORE_TOKEN`.
