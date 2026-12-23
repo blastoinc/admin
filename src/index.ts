@@ -2,10 +2,11 @@ import { r2 } from "./adapters/r2.ts";
 import { Recovery } from "./migrations.ts";
 import { handle } from "./app.ts";
 import type { Config } from "./email.ts";
+import type { CoreConfig } from "./trust.ts";
 import { negotiatedLanguage, DEFAULT_LANGUAGE } from "./languages.ts";
 import { translate } from "./i18n.ts";
 import { renderHtml } from "./ui.ts";
-interface Env extends Config {
+interface Env extends Config, CoreConfig {
   BUCKET?: R2Bucket;
   ADMIN: DurableObjectNamespace;
 }
@@ -25,6 +26,7 @@ export class AdminDO {
       (fn) => this.state.blockConcurrencyWhile(fn),
       (fn) => this.state.storage.transactionSync(fn),
       this.recovery,
+      (task) => this.state.waitUntil?.(task),
     );
   }
 }

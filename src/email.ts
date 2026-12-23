@@ -6,7 +6,10 @@ export interface Config {
   LICENSE_ED25519_PUBLIC_KEY?: string;
   LICENSE_RENEW_URL?: string;
   LICENSE_OFFLINE_GRACE_HOURS?: string;
+  BLASTO_INVITE_SERVICE_SECRET?: string;
+  ALLOWED_ORIGINS?: string;
   EMAIL_FROM?: string;
+  WAITLIST_ALERT_EMAIL?: string;
   ADMIN_PUBLIC_URL?: string;
   BLASTO_LOCAL_MODE?: string;
   LICENSE_SIGNING_SECRET?: string;

@@ -22,10 +22,11 @@ test("English and Spanish catalogs have identical nonempty keys and placeholders
   for (const key of Object.keys(en)) {
     assert.ok(key.trim() && en[key].trim() && es[key].trim(), key);
     assert.deepEqual(params(en[key]), params(es[key]), key);
+    assert.doesNotMatch(en[key] + es[key], /\u2014/u, key);
   }
 });
 
-test("Spanish copy uses formal usted and avoids em dashes", () => {
+test("Spanish copy uses formal usted and excludes long dashes", () => {
   const informal =
     /(?<![\p{L}\p{N}_])(?:tú|tu|tus|ti|contigo|tuy[oa]s?|te|puedes|quieres|tienes|decides|necesitas|debes|sabes|haces|eliges|cambias|cambiáis|digas|puedas|quieras|tengas|hagas|necesites|suscribes|inténtalo|pruébalo)(?![\p{L}\p{N}_])/iu;
   const command =
@@ -40,7 +41,7 @@ test("Spanish copy uses formal usted and avoids em dashes", () => {
     const text = value.normalize().replace(/{{?\s*[\w.]+\s*}}?/g, " ");
     for (const pattern of [informal, command, ambiguousCommand])
       assert.doesNotMatch(text, pattern, key + " " + value);
-    assert.doesNotMatch(value, /\u2014/u, key);
+    assert.doesNotMatch(value, /[\u2013\u2014]/u, key);
   }
 });
 
@@ -111,7 +112,7 @@ test("localized dates and clocks preserve calendar and wall-clock inputs", () =>
   assert.match(formatTime("18:45", "en"), /6:45\s*PM/);
   assert.equal(formatTime("18:45", "es"), "18:45");
   assert.notEqual(formatDateTime(instant, "en"), formatDateTime(instant, "es"));
-  assert.equal(formatDate("invalid", "es"), "–");
+  assert.equal(formatDate("invalid", "es"), "-");
 });
 
 const page = async (headers) =>
@@ -134,6 +135,8 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
   const data = {
     "auth/session": { authenticated: true },
     "admin/overview": {},
+    "admin/invites": { data: { invites: [{ code: "TEST", expires_at, max_uses: 1, uses_count: 0 }] } },
+    "admin/waitlist": { data: { requests: [{ name: "<visitor>", status: "pending" }] } },
     "admin/audit": {
       audit: [{ action: "license.extend", created_at: expires_at, id: "a" }],
     },
@@ -187,6 +190,12 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
         elements["#root"].innerHTML.includes(formatDateTime(expires_at, lang)),
       );
     }
+    await openTab(6);
+    assert.ok(elements["#root"].innerHTML.includes(catalog.newInvite));
+    assert.ok(elements["#root"].innerHTML.includes(formatDateTime(expires_at, lang)));
+    await openTab(7);
+    assert.ok(elements["#root"].innerHTML.includes(catalog.approveInvite));
+    assert.match(elements["#root"].innerHTML, /&lt;visitor&gt;/);
     await openTab(0);
     if (lang === "es") {
       await document.onchange({ target: { id: "language", value: "en" } });
