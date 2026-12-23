@@ -13,36 +13,40 @@ export interface Config {
   BLASTO_LOCAL_MODE?: string;
   LICENSE_SIGNING_SECRET?: string;
 }
+/** Pass `record` when the outbox must not keep `value`, for example a sign-in code. */
 export async function deliver(
   env: Config,
   store: { put(key: string, value: unknown): unknown },
   to: string,
   subject: string,
   value: string,
+  record = value,
 ) {
-  const text =
-    subject +
-    "\n\n" +
-    value +
-    "\n\n" +
-    (env.ADMIN_PUBLIC_URL || "https://admin.blasto.dev");
-  const html =
-    '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">' +
-    text
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;") +
-    "</pre>";
-  const message = {
-    from: env.EMAIL_FROM || "admin@blasto.dev",
-    to,
-    subject,
-    text,
-    html,
+  const compose = (content: string) => {
+    const text =
+      subject +
+      "\n\n" +
+      content +
+      "\n\n" +
+      (env.ADMIN_PUBLIC_URL || "https://admin.blasto.dev");
+    const html =
+      '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">' +
+      text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;") +
+      "</pre>";
+    return {
+      from: env.EMAIL_FROM || "admin@blasto.dev",
+      to,
+      subject,
+      text,
+      html,
+    };
   };
   if (env.EMAIL && env.EMAIL_FROM) {
     try {
-      await env.EMAIL.send(message);
+      await env.EMAIL.send(compose(value));
       return "sent";
     } catch {
       /* Preserve failed delivery for operator review. */
@@ -52,7 +56,7 @@ export async function deliver(
     created_at = new Date().toISOString();
   const status = env.EMAIL ? "failed" : "outbox";
   await store.put("outbox:" + created_at + id, {
-    ...message,
+    ...compose(record),
     id,
     created_at,
     status,

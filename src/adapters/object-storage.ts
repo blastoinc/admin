@@ -2,6 +2,8 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 
 export interface Objects {
   get(key: string): Promise<Uint8Array | null>;
+  /** Streams large objects where the backend can, so they never have to fit in memory. */
+  open?(key: string): Promise<ReadableStream | null>;
   put(key: string, value: Uint8Array): Promise<void>;
   delete(key: string): Promise<void>;
 }

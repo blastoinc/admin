@@ -5,10 +5,11 @@ import { Recovery } from "./migrations.ts";
 import { handle } from "./app.ts";
 import type { Config } from "./email.ts";
 import type { CoreConfig } from "./trust.ts";
-import { negotiatedLanguage, DEFAULT_LANGUAGE } from "./languages.ts";
+import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
 import { Failure } from "./input.ts";
 import { renderHtml } from "./ui.ts";
+import { renderDevice } from "./device-page.ts";
 export interface Env extends Config, CoreConfig {
   BUCKET?: R2Bucket;
   BLASTO_DATABASE?: string;
@@ -61,20 +62,30 @@ export class AdminDO {
     );
   }
 }
+function html(body: string, language: Language, headers: Record<string, string> = {}) {
+  return new Response(body, {
+    headers: {
+      ...headers,
+      Vary: "Accept-Language, Cookie",
+      "Content-Language": language,
+      "Content-Type": "text/html;charset=utf-8",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    },
+  });
+}
 export function dispatch(request: Request, api: () => Promise<Response>) {
-  const path = new URL(request.url).pathname;
+  const { pathname: path, searchParams } = new URL(request.url);
   const negotiated = negotiatedLanguage(request);
   const language = negotiated ?? DEFAULT_LANGUAGE;
   if (path === "/" && request.method === "GET")
-    return new Response(renderHtml(language, !!negotiated), {
-      headers: {
-        Vary: "Accept-Language, Cookie",
-        "Content-Language": language,
-        "Content-Type": "text/html;charset=utf-8",
-        "Content-Security-Policy":
-          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-      },
-    });
+    return html(renderHtml(language, !!negotiated), language);
+  if (path === "/device" && request.method === "GET") {
+    // The link carries the language of the installer that opened it.
+    const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;
+    return html(renderDevice(chosen, searchParams.get("code") ?? ""), chosen,
+      { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  }
   if (!path.startsWith("/api/"))
     return new Response(translate(language, "Not found"), { status: 404 });
   return api();

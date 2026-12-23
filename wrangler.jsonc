@@ -11,6 +11,8 @@
  // ALLOWED_ORIGINS optionally adds comma-separated origins for waitlist and validation.
  // Optional Cloudflare Email Sending
  // ,"send_email":[{"name":"EMAIL"}]
+ // Optional R2 bucket. Required for installer sign-in, see docs/INSTALLER.md.
+ // ,"r2_buckets":[{"binding":"BUCKET","bucket_name":"blasto-admin"}]
  // Set LICENSE_SIGNING_SECRET via wrangler secret put, or keep the generated secret.
  // Optional entries for a single "vars" object, shared with BLASTO_DATABASE:
  // "WAITLIST_ALERT_EMAIL":"hello@blasto.dev","EMAIL_FROM":"admin@blasto.dev","ADMIN_PUBLIC_URL":"https://admin.blasto.dev"
