@@ -1,6 +1,6 @@
 ADMIN_PUBLIC_URL=http://localhost:8787
 EMAIL_FROM=admin@blasto.dev
 # LICENSE_SIGNING_SECRET=
-# BLASTO_CORE_URL=https://core.example
-# BLASTO_CORE_TOKEN=
+# CORE_URL=https://core.example
+# CORE_API_TOKEN=
 # BLASTO_CORE_USER_IDS=
