@@ -10,6 +10,8 @@ Keep the Node 22 server and Worker on the shared dispatch and API handlers. Isol
 
 For Trust & Guardrails, update the BlastoSpec v5 consumption and owner routes in `spec/service.blastospec` first. Gate each operation on Core discovery and keep the Core origin, bearer and allowed principal selection under server control. Keep Core network calls outside the Durable Object concurrency gate. Never persist or log lease tokens. Test older Core, partial capabilities and localized errors with fixtures.
 
+Core sign-in (src/core-sso.ts) replaces the owner session only when `CORE_SSO_URL` is set. Require operator permission from Core introspection at sign-in and on recheck. Keep calls to Core outside the gate and never throw inside work passed to `run`. Never accept local owner sessions while Core sign-in is on, and never log tokens, passwords or the client secret.
+
 Keep signup invites and their lookup indexes separate from license codes. Commit redemption, approval, pending email indexes and related audit changes under the AdminDO gate in synchronous transactions. Preserve signup state across license snapshot rollback. Keep docs/SIGNUP.md aligned with spec/service.blastospec.
 
 Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both aliases. Allowlist CORS only for waitlist and validation. Persist fixed-window limits in AdminDO and deduplicate alerts by normalized email until deletion. Keep the 6 to 64 character custom code rule, tests, docs/SIGNUP.md and spec/service.blastospec aligned.
@@ -21,3 +23,7 @@ Installer sign-in (src/installer.ts, src/device-page.ts) is public and must not 
 Write install docs for people without technical knowledge. They know at most their domain and never paste keys. blastoinc/stack-installer automates the technical setup, so keep manual steps in the developer sections and keep `npm run setup` usable without prompts. Blasto Node installs compute and the AI worker only.
 
 Follow the `compiled-only-distribution` invariant in [spec/service.blastospec](spec/service.blastospec) for every customer release.
+
+## Core safety
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.

@@ -42,7 +42,7 @@ For invites, set the redemption limit and optional code expiry separately from t
 
 ## API v1
 
-See [service contract](spec/service.blastospec). Use JSON for writes. Public discovery, verification and redemption are available under /api. Operator requests require a session cookie from /api/auth/setup or /api/auth/login.
+See [service contract](spec/service.blastospec). Use JSON for writes. Public discovery, verification and redemption are available under /api. Operator requests require a session cookie from /api/auth/setup or /api/auth/login, or from [Blasto Core sign-in](docs/SETUP.md#optional-sign-in-with-blasto-core) when it is on.
 
 Example POST body for /api/admin/licenses
 
@@ -63,6 +63,8 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 Edit product prices, bundles, promotions and billing rules from the dashboard. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
 
 ## Trust & Guardrails
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
 [Connect Blasto Core](docs/SETUP.md#optional-blasto-core-connection) to review approvals and risk tiers, set daily and monthly hard limits, inspect usage alerts, and pause work by scope. Use the immutable Core log to search, export JSON or CSV, and undo eligible changes. Connector permissions, task leases, dry runs and circuit breakers are available when Core advertises them.
 

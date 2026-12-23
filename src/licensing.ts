@@ -60,13 +60,13 @@ export type Invite = Pick<Payload, "plan" | "expires_at" | "entitlements"> & {
   notes: string;
   created_at: string;
 };
-function encode(data: Uint8Array) {
+export function encode(data: Uint8Array) {
   return btoa(String.fromCharCode(...data))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
 }
-function decode(s: string) {
+export function decode(s: string) {
   return Uint8Array.from(
     atob(s.replaceAll("-", "+").replaceAll("_", "/")),
     (c) => c.charCodeAt(0),

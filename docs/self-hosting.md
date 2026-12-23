@@ -34,6 +34,10 @@ The image copies only the minified application bundle into a fresh Node runtime.
 * OBJECT_STORAGE_BACKEND selects local or s3. Local keys are hashed into filenames. Configure an existing bucket, path-style regional endpoint origin, matching region and AWS credentials for S3 or MinIO. Include AWS_SESSION_TOKEN for temporary credentials. The application exposes these adapters internally. Existing records and recovery snapshots remain in the database. No public object routes are added.
 * For SMTP set EMAIL_FROM and SMTP_HOST. Default transport uses implicit TLS on port 465. Set both SMTP_USER and SMTP_PASS for AUTH PLAIN. Plaintext mode is for a trusted unauthenticated relay only. STARTTLS is unsupported. Without mail configuration or on delivery failure, inspect the owner outbox.
 
+## Sign-in with Blasto Core
+
+Set CORE_SSO_URL and CORE_SSO_CLIENT_SECRET in .env to replace the owner account with Core accounts that have operator permission. ADMIN_PUBLIC_URL must match the redirect address registered in Core. See [Core sign-in](SETUP.md#optional-sign-in-with-blasto-core).
+
 ## AWS and Kubernetes
 
 On EC2 use the VPS instructions with encrypted EBS. On ECS use a private image, an HTTPS load balancer, Secrets Manager injection and persistent storage, RDS MySQL or RDS PostgreSQL. For Kubernetes use a single replica, Recreate strategy, private registry pull secret, Secret environment variables, HTTPS ingress and a writable persistent volume at /data for UID 1000. Probe port 8080 at /healthz. Allow shutdown time for pending requests and mail. Rotate injected credentials before expiry.
@@ -43,6 +47,8 @@ On EC2 use the VPS instructions with encrypted EBS. On ECS use a private image, 
 Follow [Worker setup](SETUP.md). Run `npm run setup` to select Hyperdrive with MySQL (recommended) or D1. Without a choice, storage stays in ADMIN. Wrangler selects send_email through EMAIL. Bind an optional R2 bucket as BUCKET. STORAGE_BACKEND applies only to the Node entrypoint and BLASTO_DATABASE only to the Worker. Keep upload_source_maps disabled and use Wrangler secrets for signing material.
 
 ## Signed check-in and payment enforcement
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
 Preserve LICENSE_SIGNING_SECRET or the stored HMAC secret. Existing keys and /api/licenses/verify keep their v1 meaning. Generate a separate Ed25519 pair in a protected environment. These commands write base64 DER to private files.
 
