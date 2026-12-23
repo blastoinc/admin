@@ -16,4 +16,6 @@ Require BLASTO_INVITE_SERVICE_SECRET for server-only invite redemption on both a
 
 Keep the database choice consistent across Blasto services: `BLASTO_DATABASE` is `hyperdrive` (MySQL, recommended) or `d1`, with bindings `HYPERDRIVE` and `DB`. Unset must keep Durable Object storage. Self-hosted MySQL uses `STORAGE_BACKEND=mysql`. Write state only through the storage passed to the handlers so src/adapters/mirror.ts can commit it, and register new SQL tables there. Import mysql2 only through src/hyperdrive.ts and the Node server.
 
+Installer sign-in (src/installer.ts, src/device-page.ts) is public and must not reveal whether an address has an account. Store only hashes of device codes, email codes and access tokens. Pass a `record` to `deliver` so that failed mail never puts a code in the outbox. Read release files outside the gate. Keep docs/INSTALLER.md, spec/service.json and docs/ACCOUNT_API.md in blastoinc/stack-installer aligned.
+
 Write install docs for people without technical knowledge. They know at most their domain and never paste keys. blastoinc/stack-installer automates the technical setup, so keep manual steps in the developer sections and keep `npm run setup` usable without prompts. Blasto Node installs compute and the AI worker only.

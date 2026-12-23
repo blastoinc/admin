@@ -83,6 +83,10 @@ For local development `npm run dev` provides D1. For Hyperdrive, set `CLOUDFLARE
 
 Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).
 
+### Installer sign-in
+
+Only Blasto Inc needs this. It lets customers sign in from the [Blasto stack installer](https://github.com/blastoinc/stack-installer) and download their release. It stays off until it is configured. See [Installer sign-in](INSTALLER.md).
+
 ## Optional Blasto Core connection
 
 Set `CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler variables. Store a Core bearer with `fleet:manage` using `wrangler secret put CORE_API_TOKEN`. For local development use the corresponding entries in the ignored `.dev.vars` with a test installation. Keep the bearer out of tenant instance URLs and the browser. Core enforces MFA and role checks. Lease issuance requires the owner role. Only the installation owner can set or clear a global stop.
