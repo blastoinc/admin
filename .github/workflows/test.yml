@@ -6,6 +6,18 @@ jobs:
       matrix:
         node: [20, 22]
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: admin
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-only"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,6 +28,8 @@ jobs:
       - run: npx tsc --noEmit
       - name: Run service, i18n and date/time tests
         run: npm test
+        env:
+          MYSQL_TEST_URL: mysql://root:ci-only@127.0.0.1:3306/admin
       - name: Smoke test native container
         if: matrix.node == 22
         run: |
@@ -42,3 +56,30 @@ jobs:
             const second = await health()
             if (!first.last_known_good_snapshot || first.safe_mode || second.safe_mode ||
                 first.last_known_good_snapshot !== second.last_known_good_snapshot) process.exit(1)'
+
+      - name: Smoke test MySQL persistence across container restarts
+        if: matrix.node == 22
+        run: |
+          trap 'docker rm -f admin-mysql' EXIT
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -pci-only -e 'CREATE DATABASE native'
+          start() {
+            docker run -d --name admin-mysql --network host -e HOST=127.0.0.1 -e STORAGE_BACKEND=mysql \
+              -e DATABASE_URL=mysql://root:ci-only@127.0.0.1:3306/native admin-ci
+            curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8080/api/health
+          }
+          owner='{"username":"owner","password":"test password"}'
+          start
+          curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:8080/api/auth/setup
+          docker rm -f admin-mysql
+          start
+          curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:8080/api/auth/login
+      - name: Smoke test each Worker database choice
+        if: matrix.node == 22
+        env:
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: mysql://root:ci-only@127.0.0.1:3306/worker
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npm install --no-save --no-audit --no-fund wrangler@4.176.0
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -pci-only -e 'CREATE DATABASE worker'
+          node scripts/smoke-database.mjs hyperdrive 00000000000000000000000000000000
+          node scripts/smoke-database.mjs d1 00000000-0000-0000-0000-000000000000
