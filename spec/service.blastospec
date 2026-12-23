@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 8,
+  "revision": 9,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -83,7 +83,7 @@
     }
   },
   "i18n": {
-    "spec": "i18n.json",
+    "spec": "i18n.blastospec",
     "supported_languages": ["en", "es"],
     "default_language": "en",
     "intl_locales": { "en": "en-US", "es": "es-ES" }
@@ -117,6 +117,11 @@
     {
       "id": "verification",
       "rule": "Check signature and current license state online.",
+      "severity": "must"
+    },
+    {
+      "id": "compiled-only-distribution",
+      "rule": "Ship customers only compiled or production output: no raw source, source maps, tests, specs or repository checkouts. The Docker image contains only the minified server.mjs bundle. The Worker deploys minified with source map uploads disabled. A release must not ship if its artifact includes source files or source maps. Keep installation easy.",
       "severity": "must"
     }
   ],

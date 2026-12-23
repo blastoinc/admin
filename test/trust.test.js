@@ -9,7 +9,7 @@ const { handle } = await import("../src/app.ts");
 const { renderHtml } = await import("../src/ui.ts");
 const { catalogs } = await import("../src/i18n.ts");
 const { formatDateTime } = await import("../src/datetime.ts");
-const spec = JSON.parse(readFileSync(new URL("../spec/service.json", import.meta.url)));
+const spec = JSON.parse(readFileSync(new URL("../spec/service.blastospec", import.meta.url)));
 const [core] = spec.consumes;
 const features = {
   api_version: "v1",
