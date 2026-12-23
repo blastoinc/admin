@@ -1,5 +1,6 @@
 import type { KeyValues } from "./adapters/storage.ts";
 import { signupRoute, signup } from "./signup.ts";
+import { installer, installerRoute } from "./installer.ts";
 import { version, type Recovery } from "./migrations.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -57,7 +58,11 @@ type Result = {
   cookie?: string;
   alert?: [string, string];
   mail?: [string, string, string];
+  // Sent in the background. The answer must not reveal whether there was a message.
+  notice?: [to: string, subject: string, text: string, record: string];
 };
+// Work that must wait until the gate is released.
+type Later = { later: () => Promise<Response> };
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
@@ -206,16 +211,17 @@ export async function handle(
         }
       });
       if (result instanceof Response) return finish(result);
-      if ("trust" in result) return finish(await result.trust());
+      if ("later" in result) return finish(await result.later());
       // Delivery waits outside the gate. Its record goes back through it to be committed.
       const outbox = {
         put: (key: string, value: unknown) => run(async () => s.put(key, value)),
       };
-      if (result.alert) {
-        const task = deliver(env, outbox, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert)
-          .then(() => {}, () => {});
+      const background = (...message: [string, string, string, string?]) => {
+        const task = deliver(env, outbox, ...message).then(() => {}, () => {});
         waitUntil?.(task);
-      }
+      };
+      if (result.alert) background(env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert);
+      if (result.notice) background(...result.notice);
       const delivery = result.mail
         ? await deliver(env, outbox, ...result.mail)
         : undefined;
@@ -246,7 +252,7 @@ async function route(
   atomic: Atomic,
   locale: Language,
   recovery?: Recovery,
-): Promise<Result | { trust: () => Promise<Response> }> {
+): Promise<Result | Later> {
   const path = url.pathname,
     method = req.method,
     action = method + " " + path;
@@ -318,6 +324,7 @@ async function route(
           "invite_codes",
           "waitlist",
           "invite_only_signup",
+          "installer.sign_in",
         ],
         plans,
         products,
@@ -378,7 +385,8 @@ async function route(
   }
   const redeem = action === "POST /api/licenses/redeem";
   const isSignup = signupRoute.test(path);
-  if (!redeem && !isSignup) {
+  const isInstaller = installerRoute.test(path);
+  if (!redeem && !isSignup && !isInstaller) {
     const auth = await authenticate(s, req, action, b, !local);
     if (auth) {
       if (method === "POST") audit();
@@ -396,10 +404,21 @@ async function route(
   );
   // Authorize inside the gate, then release it before waiting on Core.
   if (path.startsWith("/api/admin/trust/"))
-    return { trust: () => trustRequest(req, b, env, locale) };
+    return { later: () => trustRequest(req, b, env, locale) };
+  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+  if (isInstaller)
+    return installer({
+      request: req, url, b, s, env, locale, ip, atomic, audit, secret,
+      account(address) {
+        const owner = tenants().find((t) => t.email === address);
+        return owner && {
+          tenant: owner,
+          licenses: licenses().filter((l) => l.tenant_id === owner.id && summary(l).valid),
+        };
+      },
+    });
   if (isSignup || /^\/api\/(?:v1\/)?admin\/(invites|waitlist)(?:\/|$)/.test(path))
-    return signup(s, new URL(req.url), method, b, locale, audit, atomic,
-      req.headers.get("CF-Connecting-IP") || "unknown");
+    return signup(s, new URL(req.url), method, b, locale, audit, atomic, ip);
   if (action === "GET /api/admin/overview") {
     const rows = licenses()
       .map(summary)

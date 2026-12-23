@@ -3,8 +3,8 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 7,
-  "purpose": "Blasto Admin manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
+  "revision": 8,
+  "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
   ],
@@ -137,7 +137,8 @@
         "trust_guardrails.client",
         "invite_codes",
         "waitlist",
-        "invite_only_signup"
+        "invite_only_signup",
+        "installer.sign_in"
       ],
       "invite_codes": true,
       "waitlist": true,
@@ -189,7 +190,39 @@
         "generated_code": "BLASTO-XXXX-XXXX",
         "waitlist_alert": "Update pending requests. Alert once per trimmed lowercase email until entry deletion."
       },
+      "installer": {
+        "client": "blastoinc/stack-installer",
+        "contract": "docs/INSTALLER.md",
+        "flow": "RFC 8628 with an email code",
+        "page": "/device",
+        "requires": ["EMAIL", "EMAIL_FROM", "LICENSE_ED25519_PRIVATE_KEY", "LICENSE_ED25519_PUBLIC_KEY", "OBJECTS"],
+        "lifetimes_seconds": {"device_code": 900, "email_code": 600, "access_token": 7200, "package_link": 3600},
+        "poll_interval_seconds": 5,
+        "email_code_attempts": 5,
+        "fixed_windows": {
+          "device": {"seconds": 600, "per_ip": 20},
+          "device/code": {"seconds": 600, "per_ip": 10, "per_normalized_email": {"seconds": 3600, "limit": 5}},
+          "device/approve and device/decline": {"seconds": 600, "per_ip": 30}
+        },
+        "errors": {
+          "400": ["authorization_pending", "slow_down", "access_denied", "expired_token", "INSTALLER_CODE_INVALID"],
+          "401": ["Sign in required"],
+          "403": ["access_pending", "no_license", "plan_incomplete", "INSTALLER_LINK_INVALID"],
+          "404": ["INSTALLER_UNAVAILABLE"],
+          "410": ["INSTALLER_LINK_INVALID"],
+          "429": ["RATE_LIMITED"],
+          "503": ["INSTALLER_RELEASE_UNAVAILABLE"]
+        },
+        "storage": "Only SHA-256 hashes of device codes, email codes and access tokens. Never in the outbox, audit history or logs."
+      },
       "endpoints": [
+        {"method": "POST", "path": "/api/v1/installer/device", "auth": "public", "required": ["client"], "optional": ["language"], "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/device/token", "auth": "device_code", "required": ["device_code"], "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/device/code", "auth": "user_code", "required": ["user_code", "email"], "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/device/approve", "auth": "user_code", "required": ["user_code", "code"], "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/device/decline", "auth": "user_code", "required": ["user_code"], "response": ["ok", "api_version", "data"]},
+        {"method": "GET", "path": "/api/v1/installer/grant", "auth": "installer_bearer", "query": {"target": ["cloudflare", "on-premise"]}, "response": ["ok", "api_version", "data"]},
+        {"method": "GET", "path": "/api/v1/installer/packages/:file", "auth": "signed_link", "content_type": "application/gzip"},
         {"method": "POST", "path": "/api/invites/validate", "auth": "public", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/invites/redeem", "auth": "service", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/waitlist", "auth": "public", "response": ["ok", "api_version", "data"]},

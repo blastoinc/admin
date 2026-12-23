@@ -1,3 +1,4 @@
+import type { KeyValues } from "./adapters/storage.ts";
 import { check, choice, date, email, Failure, num, str, type Body } from "./input.ts";
 import { normalizeLanguage, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
@@ -50,7 +51,7 @@ function expiry(b: Body, previous: string | null = null) {
 }
 
 // Expiry sorts first so each request can reclaim stale counters in bounded work.
-function charge(s: SyncKvStorage, bucket: string, limit: number, minutes: number) {
+function charge(s: KeyValues, bucket: string, limit: number, minutes: number) {
   const now = Date.now();
   const size = minutes * 60000;
   const end = (Math.floor(now / size) + 1) * size;
@@ -59,6 +60,22 @@ function charge(s: SyncKvStorage, bucket: string, limit: number, minutes: number
   if (count >= limit) return Math.ceil((end - now) / 1000);
   s.put(key, count + 1);
   return 0;
+}
+// Throw outside the transaction so that the count is kept.
+export function throttle(s: KeyValues, atomic: <T>(fn: () => T) => T, bucket: string, limit: number, minutes: number) {
+  const retry = atomic(() => {
+    for (const [key] of s.list({ prefix: "signup-rate:", limit: 8 })) {
+      if (Number(key.split(":")[1]) > Date.now()) break;
+      s.delete(key);
+    }
+    return charge(s, bucket, limit, minutes);
+  });
+  if (retry) throw new Failure("RATE_LIMITED", 429, retry);
+}
+/** Waitlist entries of this address that are pending or were invited. */
+export function waitlisted(s: KeyValues, address: string) {
+  return Array.from(s.list<Entry>({ prefix: "waitlist:" }), ([, entry]) => entry)
+    .filter((entry) => entry.email === address && ["pending", "approved"].includes(entry.status));
 }
 
 export function signup(
@@ -72,23 +89,11 @@ export function signup(
   ip: string,
 ): { data: { data: object }; alert?: [string, string] } {
   if (method === "POST" && signupRoute.test(url.pathname)) {
-    const waitlist = url.pathname.endsWith("/waitlist");
-    const retry = atomic(() => {
-      for (const [key] of s.list({ prefix: "signup-rate:", limit: 8 })) {
-        if (Number(key.split(":")[1]) > Date.now()) break;
-        s.delete(key);
-      }
-      if (waitlist) return charge(s, "wait:" + ip, 10, 60);
-      return url.pathname.endsWith("/redeem")
-        ? charge(s, "redeem:" + ip, 60, 10)
-        : charge(s, "validate:" + ip, 30, 10);
-    });
-    if (retry) throw new Failure("RATE_LIMITED", 429, retry);
-    if (waitlist) {
-      const address = email(b.email);
-      const delay = atomic(() => charge(s, "email:" + address, 5, 60));
-      if (delay) throw new Failure("RATE_LIMITED", 429, delay);
-    }
+    if (url.pathname.endsWith("/waitlist")) {
+      throttle(s, atomic, "wait:" + ip, 10, 60);
+      throttle(s, atomic, "email:" + email(b.email), 5, 60);
+    } else if (url.pathname.endsWith("/redeem")) throttle(s, atomic, "redeem:" + ip, 60, 10);
+    else throttle(s, atomic, "validate:" + ip, 30, 10);
   }
   return atomic(() => applySignup(s, url, method, b, locale, audit));
 }
