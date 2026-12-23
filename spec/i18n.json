@@ -6,7 +6,7 @@
   "intl_locales": { "en": "en-US", "es": "es-ES" },
   "rules": [
     "Localize all user-facing copy. No hardcoded UI strings. Maintain 100% nonempty key and placeholder parity across en and es.",
-    "Use plain, neutral Latin American Spanish with formal usted throughout the UI, emails and localized helpers. Avoid informal second-person forms. Use localized missing-value labels and no em dashes in either language.",
+    "Use plain, neutral Latin American Spanish with formal usted throughout the UI, emails and localized helpers. Avoid informal second-person forms and long dashes. Use a hyphen for missing values. Localize waitlist alerts in the request language.",
     "Normalize BCP-47 primary subtags. Prefer optional JSON locale, then the blasto_locale preference cookie, then Accept-Language by descending positive quality and original order or device languages, then en.",
     "Sync html lang and ltr direction on load and language changes.",
     "Use Intl.DateTimeFormat with the selected English or Spanish locale for trials, expirations, audit events and other timestamps. No English-only formatting or raw ISO display. Use UTC for email expirations, date-only values and wall clocks.",

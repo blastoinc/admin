@@ -24,6 +24,7 @@ export class AdminDO {
       (fn) => this.state.blockConcurrencyWhile(fn),
       (fn) => this.state.storage.transactionSync(fn),
       this.recovery,
+      (task) => this.state.waitUntil?.(task),
     );
   }
 }

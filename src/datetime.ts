@@ -21,7 +21,7 @@ function format(value: Value, lang: Language, options: Options) {
   const date = new Date(
     day ? value + "T12:00:00Z" : clock ? "2000-01-01T" + value + ":00Z" : value,
   );
-  if (!Number.isFinite(date.getTime())) return translate(lang, "unknown");
+  if (!Number.isFinite(date.getTime())) return "-";
   return new Intl.DateTimeFormat(
     localeFor(lang),
     day || clock ? { ...options, timeZone: "UTC" } : options,
@@ -57,7 +57,7 @@ export function formatDateTime(
 
 export function formatRelativeTime(value: Value, lang: Language) {
   const seconds = (new Date(value).getTime() - Date.now()) / 1000;
-  if (!Number.isFinite(seconds)) return translate(lang, "unknown");
+  if (!Number.isFinite(seconds)) return "-";
   const formatter = new Intl.RelativeTimeFormat(localeFor(lang), {
     numeric: "auto",
   });

@@ -1,6 +1,9 @@
 export interface Config {
+  BLASTO_INVITE_SERVICE_SECRET?: string;
+  ALLOWED_ORIGINS?: string;
   EMAIL?: SendEmail;
   EMAIL_FROM?: string;
+  WAITLIST_ALERT_EMAIL?: string;
   ADMIN_PUBLIC_URL?: string;
   LICENSE_SIGNING_SECRET?: string;
 }

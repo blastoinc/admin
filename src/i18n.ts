@@ -12,6 +12,8 @@ export function translate(
 }
 
 export function errorMessage(lang: Language, error: string) {
+  if (error === "Use 12\u2013256 password characters")
+    return translate(lang, "passwordLengthError");
   if (Object.hasOwn(en, error))
     return translate(lang, error as keyof typeof en);
   const range = error.match(/^Expected integer between (\d+) and (\d+)$/);

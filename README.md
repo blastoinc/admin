@@ -47,3 +47,9 @@ Create a snapshot after important changes. This makes it the last known good res
 Three owner-reported crashes for one component within five minutes trigger safe mode and automatic rollback. When the live data differs, the engine saves an unverified copy before replacing it. The dashboard shows unknown health for external components without reports. It does not deploy releases. If recovery fails, inspect the snapshot list and restore a verified snapshot. Resolve the cause before choosing **Validate & Resume**. This rechecks migration checksums, applies pending steps and resets the watchdog.
 
 The recovery API uses version `2026-12-22` and Unix millisecond timestamps. Public `GET /api/health` reports recovery state. The other new routes require the owner session. A `POST /api/migrations/run` with `{"dry_run":true}` validates pending SQL in a transaction that rolls back. Omitting `dry_run` applies the plan and resumes writes on success.
+
+## Invite-only signup
+
+Use Invite Codes to create and revoke signup access. In Waitlist, approve a request and copy its generated code to share with the requester. Approval does not send the code automatically. Configure EMAIL and EMAIL_FROM for live alerts. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed alerts.
+
+Core and product services must use the server-side BLASTO_INVITE_SERVICE_SECRET and require successful redemption before granting signup. See the [signup API contract](docs/SIGNUP.md) for caller configuration, CORS and error handling. Rate limit public submissions and invite attempts at the edge.
