@@ -648,6 +648,7 @@ test("HTTP keeps Secure by default and on public hosts", async () => {
     }));
     assert.match(res.headers.get("set-cookie"), /; Secure/);
   }
+});
 
 test("signup invite lifecycle, metadata privacy and redemption limits", async () => {
   const { api, setup, restart } = client();
