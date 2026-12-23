@@ -567,7 +567,7 @@
     {
       "id": "core.trust_guardrails.v1",
       "repo": "blastoinc/core",
-      "contract": "spec/trust-guardrails.blasto.json",
+      "contract": "spec/trust-guardrails.blasto.blastospec",
       "optional": true,
       "discovery_endpoint": "/api/capabilities",
       "discovery_version": "2026-12-22",
