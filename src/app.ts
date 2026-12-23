@@ -207,13 +207,17 @@ export async function handle(
       });
       if (result instanceof Response) return finish(result);
       if ("trust" in result) return finish(await result.trust());
+      // Delivery waits outside the gate. Its record goes back through it to be committed.
+      const outbox = {
+        put: (key: string, value: unknown) => run(async () => s.put(key, value)),
+      };
       if (result.alert) {
-        const task = deliver(env, s, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert)
+        const task = deliver(env, outbox, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert)
           .then(() => {}, () => {});
         waitUntil?.(task);
       }
       const delivery = result.mail
-        ? await deliver(env, s, ...result.mail)
+        ? await deliver(env, outbox, ...result.mail)
         : undefined;
       const headers = new Headers({ "Cache-Control": "no-store" });
       if (result.blocked)

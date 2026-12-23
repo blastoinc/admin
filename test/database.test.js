@@ -1,0 +1,237 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { register } from "node:module";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+register("../scripts/loader.mjs", import.meta.url);
+const { AdminDO } = await import("../src/index.ts");
+const { AdminDO: HyperdriveDO } = await import("../src/hyperdrive.ts");
+const { catalogs } = await import("../src/i18n.ts");
+const { DatabaseSync } = await import("node:sqlite").catch(() => ({}));
+const user = { username: "owner", password: "test password" };
+const mysqlUrl = process.env.MYSQL_TEST_URL;
+
+function fakeD1() {
+  const db = new DatabaseSync(":memory:");
+  const statement = (sql, args = []) => ({
+    bind: (...values) => statement(sql, values),
+    exec: () => db.prepare(sql).all(...args),
+    first: async (column) => db.prepare(sql).all(...args)[0]?.[column] ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+  });
+  return {
+    db,
+    prepare: (sql) => statement(sql),
+    async batch(statements) {
+      db.exec("BEGIN");
+      try {
+        const results = statements.map((item) => ({ results: item.exec() }));
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw Error("D1_ERROR: " + error.message);
+      }
+    },
+  };
+}
+async function mysqlBinding() {
+  const { createConnection } = await import("mysql2/promise");
+  const url = new URL(mysqlUrl);
+  const binding = {
+    host: url.hostname, port: Number(url.port || 3306), user: url.username,
+    password: decodeURIComponent(url.password), database: url.pathname.slice(1),
+  };
+  const client = await createConnection(binding);
+  await client.query("DROP TABLE IF EXISTS blasto_admin_records");
+  await client.query("DROP TABLE IF EXISTS blasto_admin_meta");
+  await client.end();
+  return binding;
+}
+const engines = [
+  { name: "d1", Class: AdminDO, skip: !DatabaseSync,
+    env: async () => ({ BLASTO_DATABASE: "d1", DB: fakeD1() }) },
+  { name: "hyperdrive", Class: HyperdriveDO,
+    skip: !DatabaseSync || (!mysqlUrl && "Set MYSQL_TEST_URL to a disposable database"),
+    env: async () => ({ BLASTO_DATABASE: "hyperdrive", HYPERDRIVE: await mysqlBinding() }) },
+];
+const { sqlite } = DatabaseSync ? await import("../src/adapters/storage.ts") : {};
+const newStorage = () => sqlite(":memory:").storage;
+
+function open(env, storage = newStorage(), Class = AdminDO, language = "en") {
+  let pending = Promise.resolve(), cookie = "";
+  const app = new Class({
+    storage,
+    waitUntil() {},
+    blockConcurrencyWhile(fn) {
+      const result = pending.then(fn);
+      pending = result.catch(() => {});
+      return result;
+    },
+  }, env);
+  async function api(path, body, status = 200) {
+    const response = await app.fetch(new Request("https://admin.example/api/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { cookie, "Accept-Language": language, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    const data = await response.json();
+    assert.equal(response.status, status, path + " " + data.error);
+    const header = response.headers.get("set-cookie");
+    if (header) cookie = header.split(";")[0];
+    return data;
+  }
+  return { api, storage };
+}
+const tenant = (name) => ({ name, email: name + "@example.org" });
+const names = async (app) => (await app.api("admin/tenants")).tenants.map((t) => t.name).sort();
+
+for (const { name, Class, skip, env: start } of engines) {
+  test(name + " takes over Durable Object data and keeps it when the object is lost", { skip }, async () => {
+    const before = open({});
+    await before.api("auth/setup", user);
+    await before.api("admin/tenants", tenant("first"));
+    await before.api("recovery/snapshots", { label: "Manual ' \\ 🎉" });
+
+    const env = await start();
+    const moved = open(env, before.storage, Class);
+    await moved.api("auth/login", user);
+    assert.deepEqual(await names(moved), ["first"]);
+    const license = { email: "first@example.org", plan: "trial", send_email: true, name: "Zoë ' \\ 🎉" };
+    assert.equal((await moved.api("admin/licenses", license)).delivery, "outbox");
+    await moved.api("recovery/crash-report", { component: "bots" });
+    const views = ["admin/tenants", "admin/licenses", "admin/outbox", "admin/audit",
+      "recovery/snapshots", "migrations/status"];
+    const read = async (app) => {
+      const result = {};
+      for (const view of views) result[view] = await app.api(view);
+      return result;
+    };
+    const expected = await read(moved);
+    assert.equal(expected["admin/outbox"].outbox.length, 1);
+    assert.ok(expected["recovery/snapshots"].snapshots.length >= 2);
+
+    const restored = open(env, undefined, Class);
+    assert.equal((await restored.api("auth/session")).setup_required, false);
+    await restored.api("auth/login", { ...user, password: "wrong password" }, 401);
+    await restored.api("auth/login", user);
+    const actual = await read(restored);
+    // Signing in on the restored object adds its own audit entry.
+    const audit = (view) => view["admin/audit"].audit.filter((entry) => entry.action !== "POST /api/auth/login");
+    assert.deepEqual(audit(actual), audit(expected));
+    delete actual["admin/audit"];
+    delete expected["admin/audit"];
+    assert.deepEqual(actual, expected);
+    await restored.api("recovery/rollback", {});
+    assert.equal((await restored.api("admin/licenses")).licenses.length, 0);
+  });
+
+  test(name + " keeps every write from two active installations", { skip }, async () => {
+    const env = await start();
+    const a = open(env, undefined, Class), b = open(env, undefined, Class);
+    await a.api("auth/setup", user);
+    await b.api("auth/login", user);
+    await Promise.all([a, b].flatMap((app, side) =>
+      [0, 1, 2].map((i) => app.api("admin/tenants", tenant("t" + side + i)))));
+    const expected = ["t00", "t01", "t02", "t10", "t11", "t12"];
+    assert.deepEqual(await names(a), expected);
+    assert.deepEqual(await names(b), expected);
+  });
+}
+
+test("a failed commit reports an error and leaves no trace", { skip: !DatabaseSync }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  const DB = fakeD1(), env = { BLASTO_DATABASE: "d1", DB };
+  const app = open(env, undefined, AdminDO, "es");
+  await app.api("auth/setup", user);
+  const { batch } = DB;
+  DB.batch = async () => { throw Error("D1_ERROR: Network connection lost"); };
+  const failed = await app.api("admin/tenants", tenant("lost"), 503);
+  assert.equal(failed.error, "DATABASE_UNAVAILABLE");
+  assert.equal(failed.message, catalogs.es.DATABASE_UNAVAILABLE);
+  DB.batch = batch;
+  assert.deepEqual(await names(app), []);
+  await app.api("admin/tenants", tenant("kept"));
+  assert.deepEqual(await names(app), ["kept"]);
+});
+
+test("a database from another installation is never overwritten", { skip: !DatabaseSync }, async () => {
+  const env = { BLASTO_DATABASE: "d1", DB: fakeD1() };
+  await open(env).api("auth/setup", user);
+  const dump = () => env.DB.db.prepare("SELECT * FROM blasto_admin_records ORDER BY kind,id").all();
+  const before = dump();
+  const other = open({});
+  await other.api("auth/setup", user);
+  assert.equal((await open(env, other.storage).api("auth/session", undefined, 503)).error, "DATABASE_MISMATCH");
+  assert.deepEqual(dump(), before);
+});
+
+test("returning to the Durable Object keeps its data and forgets the old database", { skip: !DatabaseSync }, async () => {
+  const env = { BLASTO_DATABASE: "d1", DB: fakeD1() };
+  const app = open(env);
+  await app.api("auth/setup", user);
+  const local = open({}, app.storage);
+  await local.api("auth/login", user);
+  await local.api("admin/tenants", tenant("local"));
+  assert.equal((await open(env, app.storage).api("auth/session", undefined, 503)).error, "DATABASE_MISMATCH");
+  const moved = open({ ...env, DB: fakeD1() }, app.storage);
+  await moved.api("auth/login", user);
+  assert.deepEqual(await names(moved), ["local"]);
+});
+
+test("an incomplete database choice fails instead of using the Durable Object", { skip: !DatabaseSync }, async () => {
+  for (const [env, Class] of [
+    [{ BLASTO_DATABASE: "d1" }],
+    [{ BLASTO_DATABASE: "hyperdrive" }, HyperdriveDO],
+    [{ BLASTO_DATABASE: "hyperdrive", HYPERDRIVE: {} }],
+    [{ BLASTO_DATABASE: "mysql" }],
+  ]) {
+    const { error, message } = await open(env, undefined, Class).api("auth/session", undefined, 503);
+    assert.equal(error, "DATABASE_NOT_CONFIGURED");
+    assert.equal(message, catalogs.en.DATABASE_NOT_CONFIGURED);
+  }
+});
+
+const hyperdriveId = "0123456789abcdef0123456789abcdef";
+const d1Id = "01234567-89ab-cdef-0123-456789abcdef";
+test("setup recommends Hyperdrive with MySQL and writes either choice", (t) => {
+  const root = mkdtempSync(tmpdir() + "/setup-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = root + "/wrangler.jsonc";
+  copyFileSync(new URL("../wrangler.jsonc", import.meta.url), path);
+  const run = (args, input = "", locale = "en") => spawnSync(process.execPath, [
+    fileURLToPath(new URL("../scripts/setup.mjs", import.meta.url)), "--config", path, "--locale", locale, ...args,
+  ], { input, encoding: "utf8" });
+  const load = () => {
+    const { config, error } = ts.parseConfigFileTextToJson(path, readFileSync(path, "utf8"));
+    assert.equal(error, undefined);
+    return config;
+  };
+  const original = load();
+
+  const prompted = run([], "\n" + hyperdriveId + "\n");
+  assert.equal(prompted.status, 0, prompted.stderr);
+  assert.match(prompted.stdout, /1\. hyperdrive: Hyperdrive with MySQL \(recommended\).*\n\s*2\. d1: Cloudflare D1/);
+  assert.match(prompted.stdout, /--caching-disabled/);
+  assert.deepEqual(load(), {
+    ...original, main: "src/hyperdrive.ts", vars: { BLASTO_DATABASE: "hyperdrive" },
+    hyperdrive: [{ binding: "HYPERDRIVE", id: hyperdriveId }], compatibility_flags: ["nodejs_compat"],
+  });
+
+  const flags = run(["--database", "d1", "--id", d1Id], "", "es");
+  assert.equal(flags.status, 0, flags.stderr);
+  assert.ok(flags.stdout.includes(catalogs.es["database.copied"]));
+  assert.deepEqual(load(), {
+    ...original, vars: { BLASTO_DATABASE: "d1" }, compatibility_flags: ["nodejs_compat"],
+    d1_databases: [{ binding: "DB", database_name: "blasto-admin", database_id: d1Id }],
+  });
+  assert.match(readFileSync(path, "utf8"), /\/\/ ,"send_email"/);
+
+  const saved = readFileSync(path, "utf8");
+  for (const args of [["--database", "postgres", "--id", d1Id], ["--database", "d1", "--id", hyperdriveId], []])
+    assert.equal(run(args).status, 1);
+  assert.equal(readFileSync(path, "utf8"), saved);
+});
