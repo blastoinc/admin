@@ -235,7 +235,7 @@ function queryPath(path, params) {
 async function refreshTrust(poll = false) {
   if (trustTimer) clearTimeout(trustTimer);
   const generation = trustGeneration, read = ++trustRead;
-  const active = () => generation === trustGeneration && read === trustRead && current === 6;
+  const active = () => generation === trustGeneration && read === trustRead && current === 8;
   async function update(selector, request, view) {
     const el = $(selector);
     let html;
@@ -324,7 +324,7 @@ document.onsubmit = async event => {
   const f = event.target, kind = f.dataset.trust;
   if (!kind) return;
   event.preventDefault();
-  if (!trustFlags || current !== 6) return;
+  if (!trustFlags || current !== 8) return;
   const output = f.querySelector("output"), submitter = event.submitter || f.querySelector("button");
   output.textContent = "";
   if (submitter.disabled) return;
@@ -345,7 +345,7 @@ document.onsubmit = async event => {
       output.textContent = t("trust.drained", {
         jobs: amount(drained.jobs), approvals: amount(drained.approvals), leases: amount(drained.leases),
       });
-      if (current === 6 && f.isConnected) await refreshTrust();
+      if (current === 8 && f.isConnected) await refreshTrust();
     } else if (kind === "dry") {
       const result = f.querySelector("#decision");
       result.innerHTML = "";
@@ -430,7 +430,7 @@ function leaseDialog(verify) {
       if (verify) toast(tr("verified"));
       else show(tr("leaseToken"), "<p>" + tr("once") + "</p><pre>" + esc(result.lease_token) + "</pre>");
     }
-    if (current === 6) await refreshTrust();
+    if (current === 8) await refreshTrust();
   });
 }
 modal.onclose = () => { if (!modal.open) modal.replaceChildren(); };
@@ -439,7 +439,7 @@ async function trustClick(action, item, button) {
   const id = item === undefined ? undefined : decodeURIComponent(item);
   if (action === "reload") return render();
   if (action === "default") return choosePrincipal("");
-  if (!trustFlags || current !== 6) return;
+  if (!trustFlags || current !== 8) return;
   if (action === "section") {
     section = id;
     return render();
