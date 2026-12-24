@@ -36,7 +36,7 @@
   "signupMailFailed": "La invitación se guardó, pero no se pudo enviar el correo.",
   "noRequests": "Todavía no hay solicitudes.",
   "useCase": "Caso de uso",
-  "approveInvite": "Aprobar y generar invitación",
+  "approveInvite": "Aprobar y enviar correo electrónico",
   "decline": "Rechazar",
   "pending": "Pendiente",
   "approved": "Aprobada",
