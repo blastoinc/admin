@@ -1,3 +1,4 @@
+import { appIcons } from "./app-icons.ts";
 import { r2 } from "./adapters/r2.ts";
 import { d1 } from "./adapters/d1.ts";
 import { detach, mirror, type Connect, type Session } from "./adapters/mirror.ts";
@@ -73,7 +74,7 @@ function html(body: string, language: Language, headers: Record<string, string> 
       "Content-Language": language,
       "Content-Type": "text/html;charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" + turnstile +
+        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" + turnstile +
         "; connect-src 'self'" + turnstile +
         (siteKey ? "; frame-src https://challenges.cloudflare.com" : "") +
         "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -82,6 +83,14 @@ function html(body: string, language: Language, headers: Record<string, string> 
 }
 export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig = {}) {
   const { pathname: path, searchParams } = new URL(request.url);
+  if (request.method === "GET" && path.startsWith("/app-icons/")) {
+    const icon = appIcons.get(/^\/app-icons\/([a-z-]+)\.svg$/.exec(path)?.[1] ?? "");
+    if (icon) return new Response(icon, { headers: {
+      "Content-Type": "image/svg+xml",
+      "Cache-Control": "public, max-age=86400",
+      "X-Content-Type-Options": "nosniff",
+    } });
+  }
   const negotiated = negotiatedLanguage(request);
   const language = negotiated ?? DEFAULT_LANGUAGE;
   const siteKey = turnstileSiteKey(env);

@@ -1,4 +1,5 @@
 import "../test/admin.test.js";
+import "../test/app-switcher.test.js";
 import "../test/database.test.js";
 import "../test/migrations.test.js";
 import "../test/i18n.test.js";

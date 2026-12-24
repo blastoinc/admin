@@ -18,5 +18,7 @@
  // ,"services":[{"binding":"CORE","service":"YOUR_CORE_WORKER"}]
  // Set LICENSE_SIGNING_SECRET via wrangler secret put, or keep the generated secret.
  // Optional entries for a single "vars" object, shared with BLASTO_DATABASE:
+ // Optional HTTPS app switcher fallbacks for missing tenant origins
+ // COMMAND_CENTER_URL, CORE_URL (or BLASTO_CORE_URL), VIBE_URL, PULSE_URL, BOTS_URL
  // "WAITLIST_ALERT_EMAIL":"hello@blasto.dev","EMAIL_FROM":"admin@blasto.dev","ADMIN_PUBLIC_URL":"https://admin.blasto.dev"
 }
