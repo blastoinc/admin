@@ -193,6 +193,9 @@ test("only Core operators get in, by browser or password", async () => {
     assert.equal(page.status, 403);
     const html = await page.text();
     assert.ok(html.includes(denied));
+    assert.match(html, /class="auth-error" role="alert" aria-live="assertive"/);
+    assert.match(html, /background: #b91c1c/);
+    assert.ok(html.includes(en.loginFailed));
     assert.ok(html.includes(issuer + "/logout?post_logout_redirect_uri=" + encodeURIComponent(origin + "/")));
     const response = await c.send("auth/login", password);
     assert.equal(response.status, 403);
@@ -373,6 +376,9 @@ test("dashboard offers Core sign-in and follows the global sign-out address", as
   for (const [lang, catalog] of [["es", es], ["en", en]]) {
     await open(lang);
     assert.ok(elements["#root"].innerHTML.includes(catalog.ssoLogin));
+    assert.ok(elements["#root"].innerHTML.includes('id="login-error"'));
+    assert.ok(elements["#root"].innerHTML.includes('role="alert"'));
+    assert.ok(elements["#root"].innerHTML.includes('aria-live="assertive"'));
     assert.ok(!elements["#root"].innerHTML.includes('type="password"'));
   }
   await click("sso");

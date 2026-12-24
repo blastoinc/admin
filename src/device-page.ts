@@ -16,9 +16,9 @@ export function renderDevice(language: Language, requested: string, siteKey = ""
   return `<!doctype html>
 <html lang="${language}" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${t("installer.title")}</title>
 <style>
-:root { color-scheme: light dark; --bg: #f7f6f2; --card: #fffefa; --accent: #ad4828; --on-accent: #fffefa; --ink: #272420; --muted: #706b61; --line: #e3dfd6; --bad: #a42c22; }
+:root { color-scheme: light dark; --bg: #f7f6f2; --card: #fffefa; --accent: #ad4828; --on-accent: #fffefa; --ink: #272420; --muted: #706b61; --line: #e3dfd6; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1f1e1d; --card: #282725; --accent: #f29a75; --on-accent: #1f1e1d; --ink: #f7f6f2; --muted: #bdb6aa; --line: #44413d; --bad: #ffb0a6; }
+  :root { --bg: #1f1e1d; --card: #282725; --accent: #f29a75; --on-accent: #1f1e1d; --ink: #f7f6f2; --muted: #bdb6aa; --line: #44413d; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -38,8 +38,12 @@ button { width: 100%; font: inherit; font-weight: 650; cursor: pointer; border: 
 button:disabled { opacity: .6; cursor: default; }
 a { color: var(--accent); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-#error { color: var(--bad); font-weight: 600; }
-#error:empty { display: none; }
+.auth-error { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 14px; padding: 16px 18px; border: 3px solid #7f1d1d; border-radius: 12px; background: #b91c1c; color: #fff; font-size: 18px; font-weight: 700; line-height: 1.35; box-shadow: 0 0 0 3px #fecaca; }
+.auth-error[hidden] { display: none !important; }
+.auth-error svg { width: 28px; height: 28px; flex: 0 0 28px; }
+.auth-error strong, .auth-error span { color: #fff; }
+.auth-error strong { display: block; font-size: 18px; font-weight: 800; }
+.auth-error span { display: block; margin-top: 6px; font-size: 16px; font-weight: 700; }
 .cf-turnstile { margin: 0 0 14px; }
 #address { color: var(--ink); overflow-wrap: anywhere; }
 footer { display: flex; justify-content: center; gap: 16px; margin-top: 16px; font-size: 14px; }
@@ -60,7 +64,7 @@ ${siteKey ? `<div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-ac
 ${siteKey ? `<div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-action="device_approve"></div>` : ""}
 <button class="primary" id="connect">${t("installer.connect")}</button>
 <button class="link" type="button" id="again">${t("installer.again")}</button></form>
-<p id="error" role="alert"></p>
+<div id="error" class="auth-error" role="alert" aria-live="assertive" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${t("loginFailed")}</strong><span id="error-text"></span></div></div>
 <button type="button" id="decline">${t("installer.decline")}</button>
 <p id="signup">${t("installer.noAccount")} <a href="https://blasto.dev/signup/?lang=${language}" target="_blank" rel="noopener">${t("installer.signup")}</a></p>
 </section>
@@ -79,8 +83,18 @@ function resetTurnstile(form) {
   const widget = form?.querySelector?.(".cf-turnstile");
   if (widget && globalThis.turnstile) globalThis.turnstile.reset(widget);
 }
+function showError(message) {
+  $("error").hidden = false;
+  $("error-text").textContent = message;
+  $("error").scrollIntoView?.({ block: "center", inline: "nearest" });
+  $("error").focus?.();
+}
+function clearError() {
+  $("error").hidden = true;
+  $("error-text").textContent = "";
+}
 async function send(action, body, form) {
-  $("error").textContent = "";
+  clearError();
   for (const button of buttons) button.disabled = true;
   try {
     const token = turnstileToken(form);
@@ -92,9 +106,9 @@ async function send(action, body, form) {
     const result = await response.json();
     if (response.ok) return true;
     if (result.error === "INSTALLER_LINK_INVALID") finish("expired");
-    else $("error").textContent = result.message || failed;
+    else showError(result.message || failed);
   } catch {
-    $("error").textContent = failed;
+    showError(failed);
   } finally {
     resetTurnstile(form);
     for (const button of buttons) button.disabled = false;
@@ -107,7 +121,7 @@ function finish(view) {
   $(view + "-title").focus();
 }
 function step(entering) {
-  $("error").textContent = "";
+  clearError();
   $("email-form").hidden = entering;
   $("code-form").hidden = !entering;
   $("code").value = "";
