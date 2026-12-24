@@ -111,6 +111,8 @@ export function authCommand(op: string, a: string[]): Answer {
     if (op === "auth.sessionId") { return answer(sessionId(a[0])); }
     // Seconds an owner session and its cookie stay valid. Both end together.
     if (op === "auth.sessionLifetime") { return answer("43200"); }
+    // Seconds the SSO state cookie stays valid while the browser signs in at Core.
+    if (op === "auth.ssoStateLifetime") { return answer("300"); }
     if (op === "auth.setCookie") { return answer(setCookie(a[0], a[1], int(a, 2), flag(a, 3))); }
     if (op === "auth.bearer") { return answer(bearer(a[0])); }
     if (op === "auth.valid") { return answer(sessionValid(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3)).toString()); }

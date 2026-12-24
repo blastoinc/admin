@@ -239,6 +239,8 @@ test(command("limit.attempt", ["100", "10", "100"]) === "1");
 // Sign-in
 test(command("auth.cookie", ["a=1; blasto_locale=es", "blasto_locale"]) === "es");
 test(command("auth.sessionId", ["blasto_session=abc; x=1"]) === "");
+test(command("auth.sessionLifetime", [""]) === "43200");
+test(command("auth.ssoStateLifetime", [""]) === "300");
 test(command("auth.sessionId", ["x=1; blasto_session=" + "a1".repeat(32)]) === "a1".repeat(32));
 test(command("auth.setCookie", ["blasto_session", "", "43200", "true"]) === "blasto_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0; Secure");
 test(command("auth.bearer", ["bearer  abc"]) === "abc");

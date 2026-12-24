@@ -45,7 +45,8 @@ export const ssoPath = "/api/auth/sso/";
 const stateName = "blasto_sso_state";
 const logoutEvent = "http://schemas.openid.net/event/backchannel-logout";
 const operatorRequired = command("sso.operatorRequired");
-const lifetime = 43200000; // Matches the session cookie.
+// Milliseconds. Matches the session cookie, whose lifetime comes from Blasto in seconds.
+const lifetime = () => Number(command("auth.sessionLifetime")) * 1000;
 const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const direct: Run = (fn) => fn();
 
@@ -55,7 +56,7 @@ const clientId = (env: SsoConfig) => env.CORE_SSO_CLIENT_ID || "admin";
 const cookie = (request: Request, name: string) =>
   command("auth.cookie", request.headers.get("cookie") ?? "", name);
 const stateCookie = (value: string, secure: boolean) =>
-  command("auth.setCookie", stateName, value, 300, secure);
+  command("auth.setCookie", stateName, value, Number(command("auth.ssoStateLifetime")), secure);
 const themeOf = (value: unknown) =>
   (typeof value === "string" && command("sso.theme", value) as Theme) || undefined;
 const publicUser = ({ sub, username, email, role, permissions, theme_preference }: User): User =>
@@ -195,7 +196,7 @@ async function signIn(tokens: Body, store: KeyValues, env: SsoConfig, run: Run, 
     const now = Date.now();
     for (const [old, { until }] of store.list<{ until: number }>({ prefix: "session:" }))
       if (until <= now) store.delete(old);
-    const session: Session = { core_sid: sid, ...user, until: now + lifetime, checked_at: now };
+    const session: Session = { core_sid: sid, ...user, until: now + lifetime(), checked_at: now };
     store.put(key, session);
     audit(store, "POST /api/auth/login", user.username ?? sub);
     return true;
@@ -408,7 +409,7 @@ export async function handleBackchannelLogout(
     for (const [key, { until }] of store.list<{ until: number }>({ prefix: "revoked_sid:" }))
       if (until <= now) store.delete(key);
     // Every local session of this Core session has expired by then.
-    store.put(revokedKey(sid), { until: now + lifetime });
+    store.put(revokedKey(sid), { until: now + lifetime() });
     for (const [key, session] of store.list<Session>({ prefix: "session:" }))
       if (session.core_sid === sid) store.delete(key);
   });
