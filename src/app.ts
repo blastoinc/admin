@@ -1,8 +1,9 @@
 import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
-import { signupRoute, signup } from "./signup.ts";
-import { installer, installerRoute } from "./installer.ts";
+import { signup, type SignupRoute } from "./signup.ts";
+import { installer } from "./installer.ts";
+import { call, flag, read, recall, rule } from "./rules.ts";
 import { version, type Recovery } from "./migrations.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -12,7 +13,7 @@ import {
 } from "./languages.ts";
 import { translate, errorMessage } from "./i18n.ts";
 import { formatDateTime, timestampOptions } from "./datetime.ts";
-import { authenticate, token } from "./auth.ts";
+import { authenticate, equal, token } from "./auth.ts";
 import {
   authorize,
   currentSession,
@@ -34,6 +35,7 @@ import {
   describe,
   licensePolicy,
   issue,
+  licenseStates,
   limits,
   plans,
   tenant,
@@ -46,6 +48,7 @@ import {
   type Invite,
 } from "./licensing.ts";
 import {
+  availability,
   available,
   catalog,
   change,
@@ -56,7 +59,7 @@ import {
   type Billing,
 } from "./billing.ts";
 import { deliver, type Config } from "./email.ts";
-import { verifyTurnstile } from "./turnstile.ts";
+import { turnstileAction, verifyTurnstile } from "./turnstile.ts";
 import { trustRequest, type CoreConfig } from "./trust.ts";
 import {
   Failure,
@@ -64,6 +67,7 @@ import {
   check,
   choice,
   date,
+  declaredSize,
   email,
   num,
   object,
@@ -89,9 +93,7 @@ const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
 function failure(e: unknown, request: Request, locale: Language) {
-  const envelope = /^\/api\/(health$|migrations\/|updates\/|recovery\/)/.test(
-    new URL(request.url).pathname,
-  )
+  const envelope = flag("route.versioned", new URL(request.url).pathname)
     ? version
     : { api_version: "1" };
   const error = e instanceof Failure ? e.message : "Internal error";
@@ -112,12 +114,12 @@ function failure(e: unknown, request: Request, locale: Language) {
   );
 }
 // Native requests use ADMIN_PUBLIC_URL, so also check the incoming Host.
-const loopback = /^(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+const loopback = (host: string) => flag("request.loopback", host);
 function localOrigin(origin: string) {
   try {
     const url = new URL(origin);
     return (url.protocol === "http:" || url.protocol === "https:") &&
-      url.origin === origin && loopback.test(url.host);
+      url.origin === origin && loopback(url.host);
   } catch {
     return false;
   }
@@ -135,11 +137,11 @@ export async function handle(
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
-  const signupPath = signupRoute.test(path);
-  const redeemInvite = signupPath && path.endsWith("/redeem");
+  const signupPath = call("route.signup", path);
+  const redeemInvite = signupPath === "redeem";
   const origin = request.headers.get("Origin");
   const local = env.BLASTO_LOCAL_MODE === "true" && localOrigin(url.origin) &&
-    loopback.test(request.headers.get("host") ?? url.host);
+    loopback(request.headers.get("host") ?? url.host);
   const cors = local && origin !== null && localOrigin(origin);
   function finish(response: Response) {
     if (local) response.headers.append("Vary", "Origin");
@@ -160,9 +162,7 @@ export async function handle(
     : await dispatch();
   if (signupPath && !redeemInvite) {
     response.headers.append("Vary", "Origin");
-    const allowed = ["https://blasto.dev", "https://www.blasto.dev",
-      ...(env.ALLOWED_ORIGINS ?? "").split(",").map(value => value.trim())];
-    if (origin && origin !== "*" && allowed.includes(origin)) {
+    if (origin && flag("request.signupOrigin", origin, env.ALLOWED_ORIGINS ?? "")) {
       response.headers.set("Access-Control-Allow-Origin", origin);
       response.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
       response.headers.set("Access-Control-Allow-Headers", "Content-Type");
@@ -186,32 +186,21 @@ export async function handle(
       }
       if (method !== "GET") {
         if (redeemInvite) {
-          const secret = env.BLASTO_INVITE_SERVICE_SECRET;
-          check(secret && secret.trim(), "INVITE_SERVICE_UNAVAILABLE", 503);
+          const secret = env.BLASTO_INVITE_SERVICE_SECRET ?? "";
+          rule("auth.serviceReady", !!secret.trim());
           const supplied = request.headers.get("X-Blasto-Service-Secret") ||
-            request.headers.get("Authorization")?.match(/^Bearer +(.+)$/i)?.[1] || "";
+            call("auth.bearer", request.headers.get("Authorization") ?? "");
           const digest = async (value: string) => new Uint8Array(
             await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
           );
           const [actual, expected] = await Promise.all([digest(supplied), digest(secret)]);
-          let difference = 0;
-          for (let i = 0; i < expected.length; i++) difference |= actual[i] ^ expected[i];
-          check(!difference && origin === null && !request.headers.has("Sec-Fetch-Mode"),
-            "INVITE_SERVICE_UNAUTHORIZED", 401);
+          rule("auth.service", equal(actual, expected),
+            origin !== null || request.headers.has("Sec-Fetch-Mode"));
         }
-        check(signupPath || !origin || origin === url.origin || cors, "Cross-origin request", 403);
-        check(
-          Number(request.headers.get("content-length") || 0) <= 65536,
-          "Payload too large",
-          413,
-        );
+        rule("request.write", !!signupPath || !origin || origin === url.origin || cors, declaredSize(request));
         const raw = await request.text();
         if (raw) {
-          check(
-            request.headers.get("content-type")?.split(";")[0] ===
-              "application/json" && raw.length <= 65536,
-            "Expected JSON",
-          );
+          rule("request.body", request.headers.get("content-type") ?? "", raw.length);
           try {
             b = object(JSON.parse(raw));
           } catch {
@@ -220,18 +209,13 @@ export async function handle(
         }
       }
       locale = normalizeLanguage(b.locale) ?? locale;
-      const turnstileAction = ({
-        "POST /api/auth/login": "login",
-        "POST /api/auth/setup": "setup",
-        "POST /api/v1/installer/device/code": "device_code",
-        "POST /api/v1/installer/device/approve": "device_approve",
-      } as Record<string, string>)[action];
-      if (turnstileAction)
+      const challenge = turnstileAction(action);
+      if (challenge)
         await verifyTurnstile(
           b["cf-turnstile-response"],
           env,
           request.headers.get("CF-Connecting-IP") || "unknown",
-          turnstileAction,
+          challenge,
           url.hostname,
         );
       if (env.CORE_SSO_URL && action === "POST /api/auth/login")
@@ -322,6 +306,8 @@ async function route(
   const path = url.pathname,
     method = req.method,
     action = method + " " + path;
+  const to = read<SignupRoute & { open: boolean }>("route.resolve", method, path);
+  const { operation, group, id } = to;
   const all = <T>(prefix: string, limit?: number) =>
     Array.from(
       s.list<T>({ prefix: prefix + ":", reverse: true, limit }),
@@ -348,33 +334,30 @@ async function route(
     s.put("secret", generated);
     return generated;
   }
-  function tenantStatus(l: License) {
-    return s.get<Tenant>("tenant:" + l.tenant_id)?.status ?? "missing";
-  }
-  function summary(l: License) {
-    const info = describe(l, l.status, Date.now(), tenantStatus(l));
-    return {
-      ...info,
-      grace_until:
-        info.expires_at &&
-        ["solo", "team", "enterprise", "pro"].includes(l.plan) &&
-        ["active", "expired"].includes(info.status)
-          ? after(
-              billing.policy.payment_offline_grace_days,
-              Date.parse(info.expires_at),
-            )
+  function summaries(rows: License[]) {
+    const status = new Map<string, string>();
+    for (const { tenant_id } of rows)
+      if (!status.has(tenant_id)) status.set(tenant_id, s.get<Tenant>("tenant:" + tenant_id)?.status ?? "");
+    return licenseStates(rows.map((l) => [l, status.get(l.tenant_id)!])).map((state, i) => {
+      const l = rows[i];
+      return {
+        ...describe(l, state),
+        grace_until: state.grace
+          ? after(billing.policy.payment_offline_grace_days, Date.parse(l.expires_at!))
           : null,
-    };
+      };
+    });
   }
-  if (action === "GET /api/health" && recovery)
+  const summary = (l: License) => summaries([l])[0];
+  if (operation === "health" && recovery)
     return { data: recovery.health() };
-  if (action === "GET /api/capabilities")
+  if (operation === "capabilities")
     return { data: JSON.parse(invoke("capabilities", JSON.stringify({
       plans, products, migrations: version.capabilities,
     }))) };
-  if (action === "GET /api/billing/catalog") return { data: catalog(billing) };
-  const checkin = action === "POST /api/v1/licenses/checkin";
-  if (checkin || action === "POST /api/licenses/verify") {
+  if (operation === "catalog") return { data: catalog(billing) };
+  const checkin = operation === "checkin";
+  if (checkin || operation === "verify") {
     if (checkin) check(b.license_key, "Invalid input");
     check(b.license_key || b.tenant_id, "Supply license_key or tenant_id");
     let l: License | undefined;
@@ -385,21 +368,21 @@ async function route(
       if (l?.license_key !== b.license_key) l = undefined;
     } else {
       const matches = licenses().filter((x) => x.tenant_id === b.tenant_id);
-      l = matches.find((x) => summary(x).valid) ?? matches[0];
+      l = matches[Math.max(0, summaries(matches).findIndex((x) => x.valid))];
     }
     if (checkin) {
       check(l && (b.tenant_id === undefined || b.tenant_id === l.tenant_id), "Invalid input", 403);
       const { LICENSE_ED25519_PRIVATE_KEY: priv, LICENSE_ED25519_PUBLIC_KEY: pub } = env;
       check(priv && pub, "Internal error", 503);
-      const info = licensePolicy(l, l.status, Date.now(), tenantStatus(l));
+      const [info] = licenseStates([[l, s.get<Tenant>("tenant:" + l.tenant_id)?.status ?? ""]]);
       const hours = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72);
-      check(Number.isSafeInteger(hours) && hours >= 0 && hours <= 8760, "Internal error", 503);
+      rule("license.offline", Number.isSafeInteger(hours), hours);
       const manifest: Manifest = {
         license_id: l.id,
         tenant_id: l.tenant_id,
         plan: l.plan,
         entitlements: l.entitlements,
-        ...info.manifest,
+        ...licensePolicy(info),
         issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
         offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
       };
@@ -425,10 +408,9 @@ async function route(
       },
     };
   }
-  const redeem = action === "POST /api/licenses/redeem";
-  const isSignup = signupRoute.test(path);
-  const isInstaller = installerRoute.test(path);
-  if (!redeem && !isSignup && !isInstaller) {
+  const redeem = operation === "redeem";
+  // Health needs a session where this server cannot report recovery status.
+  if (!to.open || operation === "health") {
     const auth = env.CORE_SSO_URL
       ? await authorize(s, req, action)
       : await authenticate(s, req, action, b, !local);
@@ -447,48 +429,42 @@ async function route(
       return auth;
     }
   }
-  if (action === "GET /api/app-switcher") {
+  if (operation === "switcher") {
     const data = appSwitcher(tenants(), licenses(), env, url, Date.now());
     return Response.json(data, { headers: { "Cache-Control": "no-store" } });
   }
   // Each operator sets their own theme, which is not Admin data. It works in safe mode too.
-  if (action === "GET /api/profile/theme" || action === "PUT /api/profile/theme") {
+  if (operation === "theme") {
     const session = env.CORE_SSO_URL ? await currentSession(s, req) : undefined;
     const value = method === "PUT" ? b.theme_preference ?? null : undefined;
     return { later: (run) => profileTheme(s, session, env, value, run) };
   }
-  const operation = await recovery?.route(action, b);
-  if (operation) return { data: operation };
-  check(
-    !recovery?.safe || method === "GET",
-    "Blasto Admin is in safe mode",
-    503,
-  );
+  const recovered = await recovery?.route(action, b);
+  if (recovered) return { data: recovered };
+  rule("request.safe", !!recovery?.safe, method);
   // Authorize inside the gate, then release it before waiting on Core.
-  if (path.startsWith("/api/admin/trust/"))
+  if (operation === "trust")
     return { later: () => trustRequest(req, b, env, locale) };
   const ip = req.headers.get("CF-Connecting-IP") || "unknown";
-  if (isInstaller)
+  if (operation === "installer")
     return installer({
       request: req, url, b, s, env, locale, ip, atomic, audit, secret,
       account(address) {
         const owner = tenants().find((t) => t.email === address);
-        return owner && {
-          tenant: owner,
-          licenses: licenses().filter((l) => l.tenant_id === owner.id && summary(l).valid),
-        };
+        if (!owner) return;
+        const owned = licenses().filter((l) => l.tenant_id === owner.id);
+        const states = summaries(owned);
+        return { tenant: owner, licenses: owned.filter((_, i) => states[i].valid) };
       },
     });
-  if (isSignup || /^\/api\/(?:v1\/)?admin\/(invites|waitlist)(?:\/|$)/.test(path))
-    return signup(s, new URL(req.url), method, b, locale, audit, atomic, ip);
-  if (action === "GET /api/admin/overview") {
-    const rows = licenses()
-      .map(summary)
-      .filter((x) => x.valid);
+  if (operation === "signup" || group === "invites" || group === "waitlist")
+    return signup(s, url, method, to, b, locale, audit, atomic, ip);
+  if (operation === "overview") {
+    const rows = summaries(licenses()).filter((x) => x.valid);
     return {
       data: {
         active_tenants: tenants().filter(
-          (t) => !["suspended", "suspended_unpaid", "revoked"].includes(t.status),
+          (t) => recall("license.tenantActive", t.status) === "true",
         ).length,
         active_trials: rows.filter((x) => x.is_trial).length,
         comped_licenses: rows.filter((x) => x.is_comped).length,
@@ -497,72 +473,43 @@ async function route(
             x.expires_at && Date.parse(x.expires_at) <= Date.now() + 7 * day,
         ).length,
         total_licenses: licenses().length,
-        active_codes: all<Invite>("code").filter(available).length,
-        active_deals: billing.deals.filter(available).length,
+        active_codes: availability(all<Invite>("code")).filter(Boolean).length,
+        active_deals: availability(billing.deals).filter(Boolean).length,
       },
     };
   }
-  if (action === "GET /api/admin/audit")
+  if (operation === "audit")
     return { data: { audit: all("audit", 500) } };
-  if (action === "GET /api/admin/outbox")
+  if (operation === "outbox")
     return { data: { outbox: all("outbox", 500) } };
-  if (action === "GET /api/admin/billing")
+  if (operation === "billing")
     return { data: catalog(billing, true) };
-  if (action === "POST /api/admin/billing/quote")
+  if (operation === "billing.quote")
     return { data: quote(billing, b) };
-  const match = path.match(
-    /^\/api\/admin\/billing\/(products|bundles|deals)(?:\/([\w-]+))?$/,
-  );
-  if (
-    action === "PUT /api/admin/billing/policy" ||
-    action === "PUT /api/admin/billing/tiers" ||
-    (match && ["POST", "PATCH", "DELETE"].includes(method))
-  ) {
-    let key = "policy";
-    if (match) key = change(billing, match[1], match[2], method, b);
-    else if (path.endsWith("/tiers")) {
-      key = "tiers";
-      billing.tiers = updateTiers(billing.tiers, b);
-    } else billing.policy = updatePolicy(billing.policy, b);
+  if (["billing.policy", "billing.tiers", "billing.change"].includes(operation)) {
+    let key = operation.slice("billing.".length);
+    if (key === "change") key = change(billing, group, id || undefined, method, b);
+    else if (key === "tiers") billing.tiers = updateTiers(billing.tiers, b);
+    else billing.policy = updatePolicy(billing.policy, b);
     atomic(() => {
       s.put("billing", billing);
       audit(key);
     });
     return { data: { ...catalog(billing, true), id: key } };
   }
-  const [, group, id, op] =
-    path.match(
-      /^\/api\/admin\/(tenants|licenses|codes)(?:\/([\w-]+)(?:\/(extend|status))?)?$/,
-    ) ?? [];
-  if (!id && method === "GET") {
-    if (group === "tenants") return { data: { tenants: tenants() } };
-    if (group === "licenses")
-      return {
-        data: {
-          licenses: licenses().map((l) => ({
-            ...l,
-            ...summary(l),
-            license_status: l.status,
-          })),
-        },
-      };
-    if (group === "codes")
-      return {
-        data: {
-          codes: all<Invite>("code").map((x) => ({
-            ...x,
-            available: available(x),
-          })),
-        },
-      };
+  if (operation === "tenants.list") return { data: { tenants: tenants() } };
+  if (operation === "licenses.list") {
+    const rows = licenses(), states = summaries(rows);
+    return { data: { licenses: rows.map((l, i) => ({ ...l, ...states[i], license_status: l.status })) } };
   }
-  if (
-    action === "POST /api/admin/tenants" ||
-    (group === "tenants" && id && !op && ["PATCH", "DELETE"].includes(method))
-  ) {
+  if (operation === "codes.list") {
+    const rows = all<Invite>("code"), open = availability(rows);
+    return { data: { codes: rows.map((x, i) => ({ ...x, available: open[i] })) } };
+  }
+  if (["tenants.create", "tenants.update", "tenants.delete"].includes(operation)) {
     const old = id ? s.get<Tenant>("tenant:" + id) : undefined;
     check(!id || old, "Unknown tenant", 404);
-    if (method === "DELETE") {
+    if (operation === "tenants.delete") {
       atomic(() => {
         for (const l of licenses())
           if (l.tenant_id === id) s.delete("license:" + l.id);
@@ -583,20 +530,16 @@ async function route(
     });
     return { data: { tenant: t } };
   }
-  if (group === "codes" && id && !op && method === "DELETE") {
+  if (operation === "codes.delete") {
     check(s.delete("code:" + id), "Unknown code", 404);
     audit(id);
     return { data: {} };
   }
-  if (action === "POST /api/admin/codes") {
+  if (operation === "codes.create") {
     const plan = choice(b.plan, plans),
       to = b.email ? email(b.email) : null;
     check(!b.send_email || to, "Recipient email required");
-    const code =
-      "BLASTO-" +
-      (plan === "free_comp" ? "FREE" : plan.toUpperCase()) +
-      "-" +
-      token().slice(0, 24).toUpperCase();
+    const code = call("license.code", plan, token());
     const invite: Invite = {
       id: crypto.randomUUID(),
       code,
@@ -627,7 +570,7 @@ async function route(
           : undefined,
     };
   }
-  if (redeem || action === "POST /api/admin/licenses") {
+  if (redeem || operation === "licenses.create") {
     const code = redeem ? str(b.code, 1).toUpperCase() : "";
     const invite = redeem
       ? all<Invite>("code").find((x) => x.code === code)
@@ -641,15 +584,9 @@ async function route(
     const old = address
       ? tenants().find((t) => t.email === address)
       : s.get<Tenant>("tenant:" + str(b.tenant_id));
-    check(old?.status !== "suspended_unpaid", "LICENSE_SUSPENDED", 402);
     check(old || address, "Unknown tenant", 404);
-    check(
-      !old || !["revoked", "suspended"].includes(old.status),
-      "Tenant blocked",
-      403,
-    );
-    const status =
-      plan === "trial" ? "trial" : plan === "free_comp" ? "comped" : "active";
+    rule("license.tenant", old?.status ?? "");
+    const status = call("license.tenantStatus", old?.status ?? "", plan);
     const t = tenant(
       old
         ? {
@@ -664,7 +601,7 @@ async function route(
               ...object(b.instance_urls ?? {}),
               ...(redeem ? old.instance_urls : {}),
             },
-            status: old.status === "active" ? "active" : status,
+            status,
           }
         : {
             email: address,
@@ -723,30 +660,24 @@ async function route(
           : undefined,
     };
   }
-  if (group === "licenses" && op && method === "POST") {
+  if (operation === "licenses.status" || operation === "licenses.extend") {
     const l = s.get<License>("license:" + id);
     check(l, "Unknown license", 404);
     const t = s.get<Tenant>("tenant:" + l.tenant_id);
     check(t, "Unknown tenant", 404);
     let mail: Result["mail"];
-    if (op === "status") {
+    if (operation === "licenses.status") {
       l.status =
         b.status === "restore"
           ? "active"
           : choice(b.status, ["active", "suspended", "suspended_unpaid", "revoked"] as const);
       const expiry = typeof b.expires_at === "string" ? Date.parse(b.expires_at.trim()) : NaN;
-      const action = invoke("renewal", JSON.stringify({
-        status: l.status, supplied: b.expires_at !== undefined, now: Date.now(),
-        validDate: Number.isFinite(expiry), expiry: expiry || 0,
-      }));
+      const action = call("license.renewal", l.status, b.expires_at !== undefined,
+        Number.isFinite(expiry), expiry, Date.now());
       check(action !== "invalid", "Invalid date");
       if (action === "update_expiry_only") l.expires_at = date(b.expires_at);
     } else {
-      check(summary(l).status !== "suspended_unpaid", "LICENSE_SUSPENDED", 402);
-      check(
-        l.plan === "trial" && l.status === "active",
-        "Expected an active or expired trial",
-      );
+      rule("license.extend", summary(l).status, l.plan, l.status);
       l.expires_at = after(
         num(b.days ?? 14, 1, 3650),
         Math.max(Date.now(), Date.parse(l.expires_at!)),
@@ -766,7 +697,7 @@ async function route(
     }
     atomic(() => {
       s.put("license:" + id, l);
-      audit(id, op === "status" ? "license." + l.status : "license.extend");
+      audit(id, operation === "licenses.status" ? "license." + l.status : "license.extend");
     });
     return { data: { license: { ...l, ...summary(l) } }, mail };
   }

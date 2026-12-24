@@ -1,3 +1,5 @@
+import { only, wordChars, unhandled, answer, Answer } from "./command.blasto";
+
 export function route(action: string): string {
     if (action === "GET /healthz") { return "health"; }
     if (action === "GET /") { return "dashboard"; }
@@ -31,4 +33,146 @@ export function capabilities(d: Discovery): string {
     const plans = JSON.stringify(d.plans);
     const products = JSON.stringify(d.products);
     return `{"invite_codes":true,"waitlist":true,"invite_only_signup":true,"capabilities":${features},"plans":${plans},"products":${products}}`;
+}
+
+/// What a request asks for. Public operations run before sign-in.
+export interface Route {
+    operation: string;
+    open: boolean;
+    group: string;
+    id: string;
+    action: string;
+}
+
+export function routed(operation: string, open: boolean): Route {
+    return { operation: operation, open: open, group: "", id: "", action: "" };
+}
+
+/// Split group/id/action. An empty group means that the path has another shape.
+export function record(rest: string, groups: string, actions: string): Route {
+    const none = routed("missing", false);
+    if (const parts: string[] = rest.split("/")) {
+        const group = parts[0] ?? "";
+        const id = parts[1] ?? "";
+        const action = parts[2] ?? "";
+        const names: string[] = groups.split(" ");
+        const verbs: string[] = actions.split(" ");
+        if (parts.length > 3 || !names.includes(group)) { return none; }
+        if (parts.length > 1 && !only(id, wordChars())) { return none; }
+        if (parts.length > 2 && !verbs.includes(action)) { return none; }
+        return { operation: "missing", open: false, group: group, id: id, action: action };
+    } else {
+        return none;
+    }
+}
+
+export function named(part: Route, operation: string): Route {
+    return { operation: operation, open: false, group: part.group, id: part.id, action: part.action };
+}
+
+export function signupPath(path: string): string {
+    const rest = path.startsWith("/api/v1/") ? path.stripPrefix("/api/v1/") : path.stripPrefix("/api/");
+    if (rest === "waitlist") { return "waitlist"; }
+    if (rest === "invites/validate") { return "validate"; }
+    return rest === "invites/redeem" ? "redeem" : "";
+}
+
+/// Changes to invites and waitlist requests. Lists have no ID.
+export function signupOperation(method: string, part: Route): string {
+    if (part.group === "") { return "missing"; }
+    if (part.id === "") {
+        if (method === "GET") { return part.group + ".list"; }
+        return method === "POST" && part.group === "invites" ? "invites.create" : "missing";
+    }
+    if (part.group === "invites") {
+        if (method === "POST" && part.action === "revoke") { return "invites.revoke"; }
+        if (method === "DELETE" && part.action === "") { return "invites.revoke"; }
+    } else {
+        if (method === "POST" && part.action === "approve") { return "waitlist.approve"; }
+        if (method === "DELETE" && part.action === "") { return "waitlist.delete"; }
+    }
+    return method === "PATCH" && part.action === "" ? part.group + ".update" : "missing";
+}
+
+export function tenantOperation(method: string, part: Route): string {
+    if (part.group === "") { return "missing"; }
+    if (part.id === "") {
+        if (method === "GET") { return part.group + ".list"; }
+        return method === "POST" ? part.group + ".create" : "missing";
+    }
+    if (part.group === "licenses") {
+        return method === "POST" && part.action !== "" ? "licenses." + part.action : "missing";
+    }
+    if (part.action !== "") { return "missing"; }
+    if (method === "DELETE") { return part.group + ".delete"; }
+    return method === "PATCH" && part.group === "tenants" ? "tenants.update" : "missing";
+}
+
+export function fixedOperation(action: string): string {
+    if (action === "GET /api/app-switcher") { return "switcher"; }
+    if (action === "GET /api/profile/theme" || action === "PUT /api/profile/theme") { return "theme"; }
+    if (action === "GET /api/admin/overview") { return "overview"; }
+    if (action === "GET /api/admin/audit") { return "audit"; }
+    if (action === "GET /api/admin/outbox") { return "outbox"; }
+    if (action === "GET /api/admin/billing") { return "billing"; }
+    if (action === "POST /api/admin/billing/quote") { return "billing.quote"; }
+    if (action === "PUT /api/admin/billing/policy") { return "billing.policy"; }
+    return action === "PUT /api/admin/billing/tiers" ? "billing.tiers" : "";
+}
+
+export function openOperation(action: string): string {
+    if (action === "GET /api/health") { return "health"; }
+    if (action === "GET /api/capabilities") { return "capabilities"; }
+    if (action === "GET /api/billing/catalog") { return "catalog"; }
+    if (action === "POST /api/v1/licenses/checkin") { return "checkin"; }
+    if (action === "POST /api/licenses/verify") { return "verify"; }
+    return action === "POST /api/licenses/redeem" ? "redeem" : "";
+}
+
+/// Name the operation of an API request.
+export function resolve(method: string, path: string): Route {
+    const action = method + " " + path;
+    const open = openOperation(action);
+    if (open !== "") { return routed(open, true); }
+    const fixed = fixedOperation(action);
+    if (fixed !== "") { return routed(fixed, false); }
+    const signup = signupPath(path);
+    if (signup !== "") { return { operation: "signup", open: true, group: "", id: "", action: signup }; }
+    if (path.startsWith("/api/v1/installer/")) { return routed("installer", true); }
+    if (path.startsWith("/api/admin/trust/")) { return routed("trust", false); }
+    const rest = path.startsWith("/api/v1/admin/") ? path.stripPrefix("/api/v1/admin/") : path.stripPrefix("/api/admin/");
+    if (rest === path) { return routed("missing", false); }
+    const people = record(rest, "invites waitlist", "approve revoke");
+    if (people.group !== "") { return named(people, signupOperation(method, people)); }
+    if (rest === "invites" || rest.startsWith("invites/") || rest === "waitlist" || rest.startsWith("waitlist/") ||
+        path.startsWith("/api/v1/")) {
+        return routed("missing", false);
+    }
+    if (rest.startsWith("billing/")) {
+        const row = record(rest.stripPrefix("billing/"), "products bundles deals", "none");
+        const writes = method === "POST" || method === "PATCH" || method === "DELETE";
+        return named(row, row.group !== "" && row.action === "" && writes ? "billing.change" : "missing");
+    }
+    const part = record(rest, "tenants licenses codes", "extend status");
+    return named(part, tenantOperation(method, part));
+}
+
+/// Errors of these routes report the migration API version.
+export function versioned(path: string): boolean {
+    return path === "/api/health" || path.startsWith("/api/migrations/") || path.startsWith("/api/updates/") ||
+        path.startsWith("/api/recovery/");
+}
+
+/// The app of an icon address, or empty.
+export function iconApp(path: string): string {
+    const name = path.stripPrefix("/app-icons/").stripSuffix(".svg");
+    return `/app-icons/${name}.svg` === path && only(name, "abcdefghijklmnopqrstuvwxyz-") ? name : "";
+}
+
+export function routeCommand(op: string, a: string[]): Answer {
+    if (op === "route.resolve") { return answer(JSON.stringify(resolve(a[0], a[1]))); }
+    if (op === "route.signup") { return answer(signupPath(a[0])); }
+    if (op === "route.versioned") { return answer(versioned(a[0]).toString()); }
+    if (op === "route.icon") { return answer(iconApp(a[0])); }
+    return unhandled();
 }

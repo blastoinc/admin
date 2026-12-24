@@ -1,4 +1,5 @@
 import { invoke } from "./blasto-runtime.ts";
+import { call, flag, millis, read, recall, rule } from "./rules.ts";
 import {
   type Body,
   bool,
@@ -10,25 +11,14 @@ import {
   str,
   object,
 } from "./input.ts";
-export const initialPolicy = {
-  default_trial_days: 14,
-  annual_discount_pct: 20,
-  auto_proration: true,
-  payment_offline_grace_days: 7,
-  allow_promo_stacking_on_bundle_annual: false,
-  grandfathering_months: 12,
-  overage_policy: {
-    soft_warning: true,
-    per_seat_cents: 1500,
-    per_worker_cents: 500,
-    hard_lock: false,
-  },
-  refund_cancellation_policy: {
-    cancel_at_period_end: true,
-    new_annual_refund_days: 14,
-  },
-};
-export function updatePolicy(old: typeof initialPolicy, b: Body) {
+// The default prices, tiers and policy live in blasto/catalog.blasto.
+export const initialBilling = () => read<Billing>("billing.defaults");
+function editable(group: string, name: string, value: unknown) {
+  const whole = Number.isSafeInteger(value);
+  rule("billing.field", group, name, whole, whole ? value as number : 0);
+  return value as number;
+}
+export function updatePolicy(old: Billing["policy"], b: Body): Billing["policy"] {
   const p = { ...old, ...b },
     o = { ...old.overage_policy, ...object(b.overage_policy ?? {}) },
     r = {
@@ -36,21 +26,21 @@ export function updatePolicy(old: typeof initialPolicy, b: Body) {
       ...object(b.refund_cancellation_policy ?? {}),
     };
   return {
-    default_trial_days: num(p.default_trial_days, 1, 3650),
-    annual_discount_pct: num(p.annual_discount_pct, 0, 100),
+    default_trial_days: editable("policy", "default_trial_days", p.default_trial_days),
+    annual_discount_pct: editable("policy", "annual_discount_pct", p.annual_discount_pct),
     auto_proration: bool(p.auto_proration),
-    payment_offline_grace_days: num(p.payment_offline_grace_days, 0, 365),
+    payment_offline_grace_days: editable("policy", "payment_offline_grace_days", p.payment_offline_grace_days),
     allow_promo_stacking_on_bundle_annual: bool(p.allow_promo_stacking_on_bundle_annual),
-    grandfathering_months: num(p.grandfathering_months, 0, 120),
+    grandfathering_months: editable("policy", "grandfathering_months", p.grandfathering_months),
     overage_policy: {
       soft_warning: true,
       hard_lock: false,
-      per_seat_cents: num(o.per_seat_cents),
-      per_worker_cents: num(o.per_worker_cents),
+      per_seat_cents: editable("overage", "per_seat_cents", o.per_seat_cents),
+      per_worker_cents: editable("overage", "per_worker_cents", o.per_worker_cents),
     },
     refund_cancellation_policy: {
       cancel_at_period_end: bool(r.cancel_at_period_end),
-      new_annual_refund_days: num(r.new_annual_refund_days, 0, 365),
+      new_annual_refund_days: editable("refund", "new_annual_refund_days", r.new_annual_refund_days),
     },
   };
 }
@@ -84,166 +74,105 @@ type Bundle = {
   team_monthly_cents: number | null;
   bundle_discount_pct: number;
 };
-type Priced = { id: string; monthly_cents: number; annual_cents: number };
-// Annual prices are derived in catalog() from the policy's annual discount.
-const initialTiers = {
-  solo: { max_users: 1, included_workers: 2 },
-  team: {
-    min_seats: 2,
-    max_seats: 100,
-    platform_fee_monthly_cents: 4900,
-    platform_included_workers: 2,
-    included_workers_per_seat: 2,
-    worker_pack_size: 5,
-    worker_pack_monthly_cents: 2500,
-  },
-  enterprise: {
-    billing_interval: "annual",
-    included_bundle: "complete",
-    monthly_equivalent_cents: 5900,
-    annual_seat_cents: 70800,
-    min_seats: 25,
-    min_annual_cents: 1770000,
-    included_workers_per_seat: 2,
-    worker_pack_size: 5,
-    volume_discount_threshold_seats: 100,
-    volume_tiers: [
-      { min_seats: 101, max_seats: 250, discount_pct: 10 },
-      { min_seats: 251, max_seats: 500, discount_pct: 15 },
-      { min_seats: 501, max_seats: null, discount_pct: 20 },
-    ] as { min_seats: number; max_seats: number | null; discount_pct: number }[],
-    setup_fees: {
-      standard: {
-        cents: 750000,
-        description:
-          "Cloudflare stack install, AI & VCS setup, Core SSO, user import, 2 trainings, 30 days launch support",
-      },
-      custom: {
-        min_cents: 1500000,
-        max_cents: 2500000,
-        description:
-          "Custom domain/network, Docker/Node hardened deploy, migration, custom guardrails, security review support",
-      },
-    },
-  },
+type Product = {
+  id: string;
+  name: string;
+  monthly_cents: number;
+  team_monthly_cents: number | null;
+  annual_discount_pct: number | null;
+  description: string;
 };
-type Tiers = typeof initialTiers;
-// Applies the supplied integer fields and rejects any field that is not editable.
-function integers<T extends object>(
-  old: T,
-  input: Body,
-  ranges: Partial<Record<keyof T, [min: number, max?: number]>>,
-): T {
-  const next = { ...old };
-  for (const [name, value] of Object.entries(input)) {
-    const key = name as keyof T,
-      range = Object.hasOwn(ranges, name) ? ranges[key] : undefined;
-    check(range);
-    next[key] = num(value, ...range) as T[keyof T];
-  }
-  return next;
+type Tiers = {
+  solo: { max_users: number; included_workers: number };
+  team: {
+    min_seats: number;
+    max_seats: number;
+    platform_fee_monthly_cents: number;
+    platform_included_workers: number;
+    included_workers_per_seat: number;
+    worker_pack_size: number;
+    worker_pack_monthly_cents: number;
+  };
+  enterprise: {
+    billing_interval: string;
+    included_bundle: string;
+    monthly_equivalent_cents: number;
+    annual_seat_cents: number;
+    min_seats: number;
+    min_annual_cents: number;
+    included_workers_per_seat: number;
+    worker_pack_size: number;
+    volume_discount_threshold_seats: number;
+    volume_tiers: { min_seats: number; max_seats: number | null; discount_pct: number }[];
+    setup_fees: {
+      standard: { cents: number; description: string };
+      custom: { min_cents: number; max_cents: number; description: string };
+    };
+  };
+};
+export type Billing = {
+  pricing_version: number;
+  policy: {
+    default_trial_days: number;
+    annual_discount_pct: number;
+    auto_proration: boolean;
+    payment_offline_grace_days: number;
+    allow_promo_stacking_on_bundle_annual: boolean;
+    grandfathering_months: number;
+    overage_policy: {
+      soft_warning: boolean;
+      per_seat_cents: number;
+      per_worker_cents: number;
+      hard_lock: boolean;
+    };
+    refund_cancellation_policy: { cancel_at_period_end: boolean; new_annual_refund_days: number };
+  };
+  tiers: Tiers;
+  products: Product[];
+  bundles: Bundle[];
+  deals: Deal[];
+};
+// Applies the supplied integer fields. Blasto rejects any field that is not editable.
+function integers<T extends object>(group: string, old: T, input: Body): T {
+  const next = { ...old } as Body;
+  for (const [name, value] of Object.entries(input)) next[name] = editable(group, name, value);
+  return next as T;
 }
-const ordered = (min: number, max: number) => check(min <= max, "The minimum cannot exceed the maximum");
 export function updateTiers(old: Tiers, b: Body): Tiers {
   check(b.team !== undefined || b.enterprise !== undefined);
-  const team = integers(old.team, object(b.team ?? {}), {
-    min_seats: [1, 100000],
-    max_seats: [1, 100000],
-    platform_fee_monthly_cents: [0],
-    platform_included_workers: [0, 1000],
-    included_workers_per_seat: [0, 1000],
-    worker_pack_size: [1, 1000],
-    worker_pack_monthly_cents: [0],
-  });
-  ordered(team.min_seats, team.max_seats);
+  const team = integers("team", old.team, object(b.team ?? {}));
+  rule("billing.ordered", team.min_seats, team.max_seats);
   const { setup_fees, monthly_equivalent_cents, ...fields } = object(b.enterprise ?? {});
   // Both names describe one price. The annual amount is what customers pay.
   if (monthly_equivalent_cents !== undefined) {
-    const annual = num(monthly_equivalent_cents) * 12;
-    fields.annual_seat_cents ??= annual;
-    check(
-      Math.round(num(fields.annual_seat_cents, 0, 120000000) / 12) === monthly_equivalent_cents,
-      "The monthly and annual seat prices do not match",
-    );
+    const monthly = editable("enterprise", "monthly_equivalent_cents", monthly_equivalent_cents);
+    fields.annual_seat_cents ??= Number(call("billing.annualSeat", monthly));
+    rule("billing.seatPrices", editable("enterprise", "annual_seat_cents", fields.annual_seat_cents), monthly);
   }
-  const enterprise = integers(old.enterprise, fields, {
-    annual_seat_cents: [0, 120000000],
-    min_seats: [1, 100000],
-    min_annual_cents: [0, 1000000000],
-    included_workers_per_seat: [0, 1000],
-    worker_pack_size: [1, 1000],
-  });
+  const enterprise = integers("enterprise", old.enterprise, fields);
   if (fields.annual_seat_cents !== undefined)
-    enterprise.monthly_equivalent_cents = Math.round(enterprise.annual_seat_cents / 12);
+    enterprise.monthly_equivalent_cents = Number(call("billing.monthlySeat", enterprise.annual_seat_cents));
   const { standard, custom, ...unknown } = object(setup_fees ?? {}),
     fees = old.enterprise.setup_fees;
   check(!Object.keys(unknown).length);
   enterprise.setup_fees = {
-    standard: integers(fees.standard, object(standard ?? {}), { cents: [0, 1000000000] }),
-    custom: integers(fees.custom, object(custom ?? {}), {
-      min_cents: [0, 1000000000],
-      max_cents: [0, 1000000000],
-    }),
+    standard: integers("standard", fees.standard, object(standard ?? {})),
+    custom: integers("custom", fees.custom, object(custom ?? {})),
   };
-  ordered(enterprise.setup_fees.custom.min_cents, enterprise.setup_fees.custom.max_cents);
+  rule("billing.ordered", enterprise.setup_fees.custom.min_cents, enterprise.setup_fees.custom.max_cents);
   return { ...old, team, enterprise };
 }
-export function available(
-  d: Pick<
-    Deal,
-    "active" | "expires_at" | "max_redemptions" | "redemptions_count"
-  >,
-) {
-  return (
-    d.active &&
-    (!d.expires_at || Date.parse(d.expires_at) > Date.now()) &&
-    (d.max_redemptions === null || d.redemptions_count < d.max_redemptions)
-  );
+type Limited = Pick<Deal, "active" | "expires_at" | "max_redemptions" | "redemptions_count">;
+/** Which deals or codes can be used now. */
+export function availability(rows: Limited[]) {
+  const open: boolean[] = [];
+  for (let i = 0; i < rows.length; i += 200)
+    open.push(...read<boolean[]>("billing.available", Date.now(), ...rows.slice(i, i + 200).flatMap((row) => [
+      !!row.active, row.expires_at ? millis(row.expires_at) : -1, row.max_redemptions ?? -1, row.redemptions_count,
+    ])));
+  return open;
 }
-export function initialBilling() {
-  return {
-    pricing_version: 2,
-    policy: structuredClone(initialPolicy),
-    tiers: structuredClone(initialTiers),
-    products: ["vibe", "bots", "pulse"].map((id, i) => ({
-      id,
-      name: "Blasto " + id[0].toUpperCase() + id.slice(1),
-      monthly_cents: [2900, 3900, 1900][i],
-      team_monthly_cents: [2500, 2900, 1500][i] as number | null,
-      annual_discount_pct: null as number | null,
-      description: i === 2 ? "Real-world problem research tool" : "",
-    })),
-    bundles: [
-      {
-        id: "builder",
-        name: "Builder Bundle",
-        products: ["pulse", "vibe"],
-        monthly_cents: 3900,
-        team_monthly_cents: 3500,
-        bundle_discount_pct: 19,
-      },
-      {
-        id: "operations",
-        name: "Operations Bundle",
-        products: ["vibe", "bots"],
-        monthly_cents: 5500,
-        team_monthly_cents: 4500,
-        bundle_discount_pct: 19,
-      },
-      {
-        id: "complete",
-        name: "Complete Bundle",
-        products: ["pulse", "vibe", "bots", "core"],
-        monthly_cents: 6900,
-        team_monthly_cents: 4900,
-        bundle_discount_pct: 21,
-      },
-    ] as Bundle[],
-    deals: [] as Deal[],
-  };
-}
-export type Billing = ReturnType<typeof initialBilling>;
-const legacyDiscounts: Record<string, number> = { builder: 10, operations: 15, complete: 25 };
+export const available = (row: Limited) => availability([row])[0];
 // Upgrades stored v1 data, including data restored from an older snapshot.
 export function normalizeBilling(raw: unknown): Billing {
   const base = initialBilling();
@@ -251,8 +180,8 @@ export function normalizeBilling(raw: unknown): Billing {
   const old = raw as Partial<Billing>;
   if ((old.pricing_version ?? 0) >= 2) return old as Billing;
   const overage = { ...base.policy.overage_policy, ...old.policy?.overage_policy };
-  if (overage.per_seat_cents === 500) overage.per_seat_cents = 1500;
-  if (overage.per_worker_cents === 200) overage.per_worker_cents = 500;
+  for (const name of ["per_seat_cents", "per_worker_cents"] as const)
+    overage[name] = Number(call("billing.overage", name, overage[name]));
   const products = (old.products ?? base.products).map((p) => ({
     ...p,
     team_monthly_cents:
@@ -274,7 +203,7 @@ export function normalizeBilling(raw: unknown): Billing {
     };
     return known &&
       row.monthly_cents === null &&
-      b.bundle_discount_pct === legacyDiscounts[b.id] &&
+      flag("billing.legacy", b.id, b.bundle_discount_pct ?? -1) &&
       b.products.every(listPrice)
       ? { ...row, monthly_cents: known.monthly_cents, bundle_discount_pct: known.bundle_discount_pct }
       : row;
@@ -314,24 +243,11 @@ export function change(
   );
   check(!key.includes("\0") && invoke("slug", key) === "true", "Invalid ID");
   const index = rows.findIndex((x) => x.id === key);
-  check(
-    create ? index < 0 : index >= 0,
-    create ? "Duplicate ID" : "Unknown ID",
-    create ? 409 : 404,
-  );
+  rule("billing.change", method, index >= 0);
   if (method === "DELETE") {
-    if (group === "products")
-      check(
-        !c.bundles.some((x) => x.products.includes(key)),
-        "Remove dependent bundles first",
-      );
-    if (group !== "deals")
-      check(
-        !c.deals.some((x) =>
-          [...x.applicable_skus, ...x.applicable_bundles].includes(key),
-        ),
-        "Remove dependent deals first",
-      );
+    rule("billing.remove", group,
+      c.bundles.some((x) => x.products.includes(key)),
+      c.deals.some((x) => [...x.applicable_skus, ...x.applicable_bundles].includes(key)));
     rows.splice(index, 1);
     return key;
   }
@@ -352,10 +268,7 @@ export function change(
     };
   if (group === "bundles") {
     const products = list(b.products).map((v) => choice(v, [...skus, "core"]));
-    check(
-      products.filter((x) => x !== "core").length >= 2,
-      "Choose two commercial products",
-    );
+    rule("billing.contents", products.filter((x) => x !== "core").length);
     // A changed percentage without a price returns the bundle to computed pricing.
     const existing = create ? undefined : c.bundles[index];
     const pctChanged =
@@ -376,7 +289,8 @@ export function change(
   }
   if (group === "deals") {
     const type = choice(b.type, types),
-      code = str(b.code, 1, 80).toUpperCase();
+      code = str(b.code, 1, 80).toUpperCase(),
+      most = Number(call("billing.dealLimit", type));
     check(
       !c.deals.some((x) => x.id !== key && x.code === code),
       "Duplicate code",
@@ -385,10 +299,7 @@ export function change(
       id: key,
       code,
       type,
-      value:
-        type === "lifetime_free_comp"
-          ? 0
-          : num(b.value, 1, type === "percent_off" ? 100 : 10000000),
+      value: most && num(b.value, 1, most),
       active: bool(b.active ?? true),
       public: bool(b.public ?? true),
       allow_stacking: bool(b.allow_stacking ?? false),
@@ -409,81 +320,82 @@ export function change(
   }
   return key;
 }
-// Whole percent saved by the Team bundle seat price versus the included Team seat prices.
-const teamBundleDiscount = (b: Bundle, monthly_cents: number, rows: Priced[]) => {
-  const list = rows.filter((x) => b.products.includes(x.id)).reduce((n, x) => n + x.monthly_cents, 0);
-  return list > 0 ? Math.round(((list - monthly_cents) / list) * 100) : b.bundle_discount_pct;
-};
-const discounted = (n: number, p: number) => Math.round((n * (100 - p)) / 100);
-export function catalog(c: Billing, admin = false) {
-  const annual = (monthly: number, pct = c.policy.annual_discount_pct) => discounted(monthly * 12, pct);
-  const price = (b: Bundle, fixed: number | null, rows: Priced[]) => {
-    if (fixed !== null) return { monthly_cents: fixed, annual_cents: annual(fixed) };
-    const sum = (k: "monthly_cents" | "annual_cents") =>
-      discounted(
-        rows.filter((x) => b.products.includes(x.id)).reduce((n, x) => n + x[k], 0),
-        b.bundle_discount_pct,
-      );
-    return { monthly_cents: sum("monthly_cents"), annual_cents: sum("annual_cents") };
-  };
-  const products = c.products.map((p) => {
-    const pct = p.annual_discount_pct ?? c.policy.annual_discount_pct;
-    return {
-      ...p,
-      sku: p.id,
-      effective_annual_discount_pct: pct,
-      annual_cents: annual(p.monthly_cents, pct),
-    };
+type Rated = { id: string; monthly_cents: number; effective_annual_discount_pct: number };
+type Priced = { monthly_cents: number; annual_cents: number; bundle_discount_pct: number };
+// Products per Blasto call. Each call returns or reads at most this many list items,
+// far below the 1,024 items a list holds, and stays within the input and output byte limits.
+const priceBatch = 500;
+const lines = (rows: string[][]) => rows.map((row) => row.join("\t")).join("\n");
+/** Computes annual product prices and all bundle prices in batches of products. */
+function priced(c: Billing, rows: Rated[], fixed: "monthly_cents" | "team_monthly_cents") {
+  const team = fixed === "team_monthly_cents";
+  const annual: number[] = [];
+  for (let i = 0; i < rows.length; i += priceBatch) {
+    const batch = rows.slice(i, i + priceBatch);
+    annual.push(...read<number[]>("billing.annuals",
+      lines(batch.map((p) => [String(p.monthly_cents), String(p.effective_annual_discount_pct)]))));
+  }
+  const bundles: Priced[] = c.bundles.map((b) => {
+    // Sum the bundle members batch by batch, then price the bundle from the sums.
+    let sums = [0, 0];
+    // Only the bundle members are summed, so the work follows the bundle, not the whole catalog.
+    const members = rows.flatMap((p, j) => b.products.includes(p.id) ? [[p, annual[j]] as const] : []);
+    for (let i = 0; i < members.length; i += priceBatch) {
+      const batch = members.slice(i, i + priceBatch).map(([p, yearly]) => [
+        "1", String(p.monthly_cents), String(yearly),
+      ]);
+      sums = read<number[]>("billing.bundleSums", lines(batch), sums[0], sums[1]);
+    }
+    const [monthly_cents, annual_cents, bundle_discount_pct] = read<number[]>("billing.bundlePrice",
+      sums[0], sums[1], b[fixed] != null, b[fixed] ?? 0, b.bundle_discount_pct,
+      c.policy.annual_discount_pct, team);
+    return { bundle_discount_pct, monthly_cents, annual_cents };
   });
+  return { annual, bundles };
+}
+export function catalog(c: Billing, admin = false) {
+  const annual = (monthly: number) =>
+    Number(call("billing.annual", monthly, c.policy.annual_discount_pct));
+  const rated = c.products.map((p) => ({
+    ...p,
+    sku: p.id,
+    effective_annual_discount_pct: p.annual_discount_pct ?? c.policy.annual_discount_pct,
+  }));
+  const solo = priced(c, rated, "monthly_cents");
+  const products = rated.map((p, i) => ({ ...p, annual_cents: solo.annual[i] }));
   // monthly_cents is the resolved price. fixed_monthly_cents is the stored one, null when computed.
-  // Stored records that still hold the old default name show the capitalized one.
-  const bundleName = (name: string) => (name === "Complete bundle" ? "Complete Bundle" : name);
-  const bundles = c.bundles.map((b) => ({
+  const bundles = c.bundles.map((b, i) => ({
     ...b,
-    name: bundleName(b.name),
+    name: recall("billing.name", b.name),
     fixed_monthly_cents: b.monthly_cents,
-    ...price(b, b.monthly_cents, products),
+    ...solo.bundles[i],
   }));
   // Products without a Team price use their Solo price per seat.
-  const teamProducts = products.map((p) => {
-    const monthly_cents = p.team_monthly_cents ?? p.monthly_cents;
-    return {
-      id: p.id,
-      sku: p.id,
-      name: p.name,
-      monthly_cents,
-      annual_cents: annual(monthly_cents, p.effective_annual_discount_pct),
-    };
-  });
-  const { solo, team, enterprise } = c.tiers,
-    worker_pack_annual_cents = annual(team.worker_pack_monthly_cents);
+  const seats = rated.map((p) => ({ ...p, monthly_cents: p.team_monthly_cents ?? p.monthly_cents }));
+  const team = priced(c, seats, "team_monthly_cents");
+  const teamProducts = seats.map(({ id, sku, name, monthly_cents }, i) =>
+    ({ id, sku, name, monthly_cents, annual_cents: team.annual[i] }));
+  const { tiers } = c,
+    worker_pack_annual_cents = annual(tiers.team.worker_pack_monthly_cents);
+  const open = availability(c.deals);
   return {
     currency: "USD",
     pricing_version: c.pricing_version,
     tiers: {
-      solo,
+      solo: tiers.solo,
       team: {
-        ...team,
-        platform_fee_annual_cents: annual(team.platform_fee_monthly_cents),
+        ...tiers.team,
+        platform_fee_annual_cents: annual(tiers.team.platform_fee_monthly_cents),
         worker_pack_annual_cents,
         products: teamProducts,
-        bundles: c.bundles.map((b) => {
-          const priced = price(b, b.team_monthly_cents, teamProducts);
-          return {
-            id: b.id,
-            name: bundleName(b.name),
-            products: b.products,
-            // Team bundles report their own discount against the Team seat list price.
-            bundle_discount_pct: teamBundleDiscount(b, priced.monthly_cents, teamProducts),
-            ...priced,
-          };
-        }),
+        // Team bundles report their own discount against the Team seat list price.
+        bundles: bundles.map(({ id, name, products }, i) => ({ id, name, products, ...team.bundles[i] })),
       },
-      enterprise: { ...enterprise, worker_pack_annual_cents },
+      enterprise: { ...tiers.enterprise, worker_pack_annual_cents },
     },
     products,
     bundles,
-    deals: c.deals.filter((d) => admin || (d.public && available(d))),
+    deals: c.deals.filter((d, i) => admin || (d.public && open[i])),
     policy: c.policy,
   };
 }
@@ -505,19 +417,13 @@ export function quote(c: Billing, b: Body) {
   const tier = choice(b.tier ?? "solo", ["solo", "team", "enterprise"]),
     enterprise = tier === "enterprise",
     included = tiers.enterprise.included_bundle;
-  check(
-    !enterprise || b.interval === undefined || b.interval === "annual",
-    "Enterprise tier is billed annually only",
-  );
+  rule("billing.interval", tier, b.interval !== undefined, typeof b.interval === "string" ? b.interval : "");
   const interval = enterprise ? "annual" : choice(b.interval ?? "monthly", ["monthly", "annual"]);
   const team = tier === "team";
   const bundle = bundles.find((x) => x.id === b.bundle_id);
-  if (enterprise) {
-    check([undefined, null, "", included].includes(b.bundle_id as string) && !b.products && !b.sku,
-      "Choose one bundle or products");
-  } else if (b.bundle_id) {
-    check(bundle && !b.products && !b.sku, "Choose one bundle or products");
-  }
+  rule("billing.selection", enterprise,
+    enterprise ? ![undefined, null, ""].includes(b.bundle_id as string) : !!b.bundle_id,
+    enterprise ? b.bundle_id === included : !!bundle, !!(b.products || b.sku));
   const bundleId = enterprise ? included : bundle?.id;
   const items = enterprise ? [] : bundle
     ? products.filter((p) => bundle.products.includes(p.id))
@@ -569,43 +475,17 @@ export function quote(c: Billing, b: Body) {
         "Deal does not apply",
       );
     const override = bool(b.override_stacking ?? false);
-    check(
-      interval !== "annual" ||
-        !bundleId ||
-        override ||
-        d.allow_stacking ||
-        policy.allow_promo_stacking_on_bundle_annual,
-      "Promo codes cannot stack on bundle and annual discounts without an override",
-    );
-    switch (d.type) {
-      case "percent_off":
-        price = discounted(price, d.value);
-        break;
-      case "fixed_amount_off":
-        price = Math.max(0, price - d.value);
-        break;
-      case "free_months":
-        price = discounted(
-          price,
-          Math.min(100, (d.value * 100) / (interval === "annual" ? 12 : 1)),
-        );
-        break;
-      case "trial_extension":
-        trial_days += d.value;
-        break;
-      case "lifetime_free_comp":
-        price = 0;
-    }
+    rule("billing.stacking", interval === "annual", !!bundleId, override,
+      !!d.allow_stacking, !!policy.allow_promo_stacking_on_bundle_annual);
+    price = Number(call("billing.deal", d.type, d.value, price, interval === "annual"));
+    trial_days = Number(call("billing.trial", d.type, d.value, trial_days));
   }
   let proration_cents = null;
   if (b.proration && policy.auto_proration) {
     const p = object(b.proration),
       days = num(p.period_days, 1, 366);
-    proration_cents = Math.round(
-      ((price - num(p.current_cents, 0, 12000000000)) *
-        num(p.remaining_days, 0, days)) /
-        days,
-    );
+    proration_cents = Number(call("billing.proration", price,
+      num(p.current_cents, 0, 12000000000), num(p.remaining_days, 0, days), days));
   }
   return {
     ...((team || enterprise) && {

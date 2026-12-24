@@ -1,4 +1,6 @@
 import type { KeyValues } from "./adapters/storage.ts";
+import { check, password, str, type Body } from "./input.ts";
+import { call, flag, read, rule } from "./rules.ts";
 export const bytes = (s: string) => new TextEncoder().encode(s);
 export function random(n = 32) {
   return crypto.getRandomValues(new Uint8Array(n));
@@ -33,15 +35,11 @@ export function equal(a: Uint8Array, b: Uint8Array) {
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
   return diff === 0;
 }
-const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export function newSecret() {
-  return Array.from(random(), (b) => alphabet[b & 31]).join("");
+  return call("auth.code", "totp", ...random());
 }
 export async function totp(secret: string, time = Date.now()) {
-  const bits = Array.from(secret, (c) =>
-    alphabet.indexOf(c).toString(2).padStart(5, "0"),
-  ).join("");
-  const raw = Uint8Array.from(bits.match(/.{8}/g)!, (b) => parseInt(b, 2));
+  const raw = Uint8Array.from(read<number[]>("auth.secretBytes", secret));
   const key = await crypto.subtle.importKey(
     "raw",
     raw,
@@ -52,9 +50,7 @@ export async function totp(secret: string, time = Date.now()) {
   const counter = new DataView(new ArrayBuffer(8));
   counter.setBigUint64(0, BigInt(Math.floor(time / 30000)));
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, counter));
-  return String(
-    (new DataView(mac.buffer).getUint32(mac[19] & 15) & 0x7fffffff) % 1000000,
-  ).padStart(6, "0");
+  return call("auth.totp", ...mac);
 }
 export async function verifyTotp(secret: string, code: string) {
   for (const offset of [0, -30000, 30000])
@@ -70,23 +66,19 @@ export interface Owner {
   pending?: string;
   generation: string;
 }
+// Seconds. The session record and its cookie end together.
+const lifetime = () => Number(call("auth.sessionLifetime"));
 export function sessionCookie(id: string, secure: boolean) {
-  return (
-    "blasto_session=" +
-    id +
-    "; HttpOnly; Path=/; SameSite=Lax; Max-Age=" +
-    (id ? 43200 : 0) +
-    (secure ? "; Secure" : "")
-  );
+  return call("auth.setCookie", "blasto_session", id, lifetime(), secure);
 }
-import { check, str, type Body } from "./input.ts";
 /** Counts a password attempt. Returns its bucket to clear after success, or nothing over the limit. */
 export function attempt(store: KeyValues) {
-  const bucket = "attempt:" + (Math.floor(Date.now() / 60000) % 2);
-  const attempts = store.get<{ until: number; count: number }>(bucket);
-  const count = attempts && attempts.until > Date.now() ? attempts.count : 0;
-  if (count >= 10) return;
-  store.put(bucket, { until: Date.now() + 60000, count: count + 1 });
+  const now = Date.now();
+  const bucket = call("limit.bucket", now);
+  const last = store.get<{ until: number; count: number }>(bucket);
+  const count = Number(call("limit.attempt", last?.until ?? 0, last?.count ?? 0, now));
+  if (!count) return;
+  store.put(bucket, { until: now + Number(call("limit.attemptLifetime")), count });
   return bucket;
 }
 export async function authenticate(
@@ -97,31 +89,26 @@ export async function authenticate(
   secure = true,
 ) {
   const owner = store.get<Owner>("owner");
-  const id = request.headers
-    .get("cookie")
-    ?.match(/(?:^|;\s*)blasto_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const id = call("auth.sessionId", request.headers.get("cookie") ?? "");
   const session = id
     ? store.get<{ generation: string; until: number }>("session:" + id)
     : undefined;
-  const authenticated = !!(
-    session &&
-    owner &&
-    session.generation === owner.generation &&
-    session.until > Date.now()
-  );
+  const authenticated = flag("auth.valid", !!session && !!owner,
+    session?.generation === owner?.generation, session?.until ?? 0, Date.now());
   function login(user: Owner) {
     const sid = token();
     for (const [k, s] of store.list<{ until: number }>({ prefix: "session:" }))
       if (s.until <= Date.now() || k === "session:" + id) store.delete(k);
     store.put("session:" + sid, {
       generation: user.generation,
-      until: Date.now() + 43200000,
+      until: Date.now() + lifetime() * 1000,
     });
     return {
       cookie: sessionCookie(sid, secure),
       data: { authenticated: true, totp_enabled: !!user.secret },
     };
   }
+  rule("auth.gate", path, !!owner, authenticated, !!owner?.secret);
   if (path === "GET /api/auth/session")
     return {
       data: {
@@ -131,26 +118,19 @@ export async function authenticate(
       },
     };
   if (path === "POST /api/auth/setup") {
-    check(!owner, "Already configured", 409);
     const username = str(b.username, 1, 80),
       salt = token();
-    check(
-      typeof b.password === "string" &&
-        b.password.length >= 12 &&
-        b.password.length <= 256,
-      "Use 12\u2013256 password characters",
-    );
     const user = {
       username,
       salt,
-      hash: await passwordHash(b.password, salt),
+      hash: await passwordHash(password(b.password), salt),
       generation: token(),
     };
     store.put("owner", user);
     return login(user);
   }
+  if (!owner) return; // The gate refused every route below without one.
   if (path === "POST /api/auth/login") {
-    check(owner, "Setup required", 409);
     const bucket = attempt(store);
     check(bucket, "Retry next minute", 429);
     check(
@@ -170,7 +150,6 @@ export async function authenticate(
     store.delete(bucket);
     return login(owner);
   }
-  check(authenticated && owner, "Sign in required", 401);
   if (path === "POST /api/auth/logout") {
     store.delete("session:" + id);
     return {
@@ -179,7 +158,6 @@ export async function authenticate(
     };
   }
   if (path === "POST /api/auth/totp/setup") {
-    check(!owner.secret, "Already enabled");
     owner.pending = newSecret();
     store.put("owner", owner);
     return {

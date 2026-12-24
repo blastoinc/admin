@@ -42,11 +42,11 @@ function client(t, env = config) {
     discovery: discovery(),
     respond: () => success({}),
     calls, discoveryCalls, storage,
-    async send(path, body, method = body ? "POST" : "GET", headers = {}) {
+    async send(path, body, method = body ? "POST" : "GET", headers = {}, raw = false) {
       const request = new Request(adminUrl + path, {
         method,
         headers: { cookie: "blasto_session=" + sid, "Content-Type": "application/json", ...headers },
-        body: JSON.stringify(body),
+        body: raw ? body : JSON.stringify(body),
       });
       return handle(request, storage, env, async fn => {
         gated = true;
@@ -192,6 +192,16 @@ test("policy, context, scopes, pause and breaker boundaries match Core", async t
   ]) {
     const r = await c.send(path, body, method);
     assert.equal(r.status, 400, path);
+    assert.equal((await r.json()).code, "invalid_request");
+  }
+  // JSON.stringify turns Infinity into null, so send the raw number that JSON.parse overflows.
+  for (const [path, method, body] of [
+    ["caps", "PUT", '{"scope":"user","daily":{"spend_usd":1e309}}'],
+    ["caps", "PUT", '{"scope":"user","monthly":{"spend_usd":-1e309}}'],
+    ["dry-run", "POST", '{"action":"email.send","usage":{"spend_usd":1e309}}'],
+  ]) {
+    const r = await c.send(path, body, method, {}, true);
+    assert.equal(r.status, 400, body);
     assert.equal((await r.json()).code, "invalid_request");
   }
   assert.equal(c.calls.length, 0);

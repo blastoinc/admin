@@ -1,0 +1,86 @@
+import { need, refuse, flag, int, only, unhandled, answer, Answer } from "./command.blasto";
+
+/// True for localhost, its subdomains, 127.0.0.1 and [::1], with an optional port.
+export function loopbackHost(raw: string): boolean {
+    const host = raw.toLowerCase();
+    if (host.startsWith("[::1]")) {
+        const rest = host.stripPrefix("[::1]");
+        return rest === "" || (rest.startsWith(":") && portText(rest.stripPrefix(":")));
+    }
+    const parts: string[] = host.split(":");
+    if (parts.length > 2) { return false; }
+    if (parts.length === 2 && !portText(parts[1])) { return false; }
+    const name = parts[0];
+    if (name === "localhost" || name === "127.0.0.1") { return true; }
+    if (!name.endsWith(".localhost")) { return false; }
+    const labels: string[] = name.stripSuffix(".localhost").split(".");
+    return labels.every(label => only(label, "abcdefghijklmnopqrstuvwxyz0123456789-"));
+}
+
+export function portText(port: string): boolean { return port.length <= 5 && only(port, "0123456789"); }
+
+/// The site and Admin's own configured origins may call the public signup routes.
+export function signupOrigin(origin: string, configured: string): boolean {
+    if (origin === "" || origin === "*") { return false; }
+    if (origin === "https://blasto.dev" || origin === "https://www.blasto.dev") { return true; }
+    const extra: string[] = configured.split(",");
+    return extra.some(value => value.trim() === origin);
+}
+
+export function writeVerdict(sameOrigin: boolean, declared: i64): string {
+    if (!sameOrigin) { return refuse("Cross-origin request", 403); }
+    return need(declared <= 65536, "Payload too large", 413);
+}
+
+export function bodyVerdict(contentType: string, length: i64): string {
+    const type: string[] = contentType.split(";");
+    return need(type[0] === "application/json" && length <= 65536, "Expected JSON", 400);
+}
+
+/// The policy of every HTML page. The Turnstile origin is added only when a site key is set.
+export function pagePolicy(challenge: boolean): string {
+    const extra = challenge ? " https://challenges.cloudflare.com" : "";
+    const frame = challenge ? "; frame-src https://challenges.cloudflare.com" : "";
+    return `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'${extra}; connect-src 'self'${extra}${frame}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+}
+
+/// d1, hyperdrive, invalid, or empty to keep state in the Durable Object.
+export function workerDatabase(choice: string, d1: boolean, hyperdrive: boolean): string {
+    if (choice === "") { return ""; }
+    if (choice === "d1" && d1) { return "d1"; }
+    return choice === "hyperdrive" && hyperdrive ? "hyperdrive" : "invalid";
+}
+
+export function nativeDatabase(choice: string, url: string): string {
+    if (choice !== "") { return choice; }
+    if (url === "") { return "sqlite"; }
+    return url.startsWith("mysql:") ? "mysql" : "postgres";
+}
+
+export function nativeStorage(database: string, url: string, objects: string, worker: string): string {
+    if (!["local", "s3"].includes(objects) || !["sqlite", "postgres", "mysql"].includes(database) ||
+        (database !== "sqlite" && url === "")) {
+        return refuse("Invalid native storage configuration", 500);
+    }
+    return need(worker === "", "BLASTO_DATABASE applies to Workers. Use STORAGE_BACKEND=mysql here.", 500);
+}
+
+/// Credentials need TLS and must come in pairs.
+export function smtpValid(host: boolean, user: boolean, pass: boolean, secure: boolean, port: i64): boolean {
+    return host && port >= 1 && port <= 65535 && user === pass && (!user || secure);
+}
+
+export function requestCommand(op: string, a: string[]): Answer {
+    if (op === "request.loopback") { return answer(loopbackHost(a[0]).toString()); }
+    if (op === "request.signupOrigin") { return answer(signupOrigin(a[0], a[1]).toString()); }
+    if (op === "request.write") { return answer(writeVerdict(flag(a, 0), int(a, 1))); }
+    if (op === "request.body") { return answer(bodyVerdict(a[0], int(a, 1))); }
+    if (op === "request.size") { return answer(need(int(a, 0) <= 65536, "Payload too large", 413)); }
+    if (op === "request.safe") { return answer(need(!flag(a, 0) || a[1] === "GET", "Blasto Admin is in safe mode", 503)); }
+    if (op === "request.pagePolicy") { return answer(pagePolicy(flag(a, 0))); }
+    if (op === "request.workerDatabase") { return answer(workerDatabase(a[0], flag(a, 1), flag(a, 2))); }
+    if (op === "request.nativeDatabase") { return answer(nativeDatabase(a[0], a[1])); }
+    if (op === "request.nativeStorage") { return answer(nativeStorage(a[0], a[1], a[2], a[3])); }
+    if (op === "request.smtp") { return answer(smtpValid(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), int(a, 4)).toString()); }
+    return unhandled();
+}

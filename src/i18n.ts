@@ -1,6 +1,7 @@
 import en from "./locales/en.json";
 import es from "./locales/es.json";
 import type { Language } from "./languages.ts";
+import { read } from "./rules.ts";
 
 export const catalogs = { en, es };
 export function translate(
@@ -12,17 +13,7 @@ export function translate(
 }
 
 export function errorMessage(lang: Language, error: string) {
-  if (error === "Use 12\u2013256 password characters")
-    return translate(lang, "passwordLengthError");
-  if (Object.hasOwn(en, error))
-    return translate(lang, error as keyof typeof en);
-  const range = error.match(/^Expected integer between (\d+) and (\d+)$/);
-  if (range)
-    return translate(lang, "Expected integer between {{min}} and {{max}}", {
-      min: range[1],
-      max: range[2],
-    });
-  if (error.startsWith("Expected "))
-    return translate(lang, "Expected {{options}}", { options: error.slice(9) });
-  return translate(lang, "requestFailed");
+  const { key, first, second } = read<{ key: keyof typeof en; first: string; second: string }>(
+    "language.error", error, Object.hasOwn(en, error));
+  return translate(lang, key, { min: first, max: second, options: first });
 }

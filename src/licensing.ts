@@ -1,5 +1,6 @@
-import { invoke } from "./blasto-runtime.ts";
 import { bytes } from "./auth.ts";
+import { call, encoded, millis, read } from "./rules.ts";
+import { invoke } from "./blasto-runtime.ts";
 export const day = 86400000;
 export const products = ["core", "vibe", "bots", "pulse", "command-center"] as const;
 export type Product = (typeof products)[number];
@@ -23,22 +24,17 @@ export const plans = [
   "enterprise",
 ] as const;
 export type Plan = (typeof plans)[number];
-export function defaults(plan: Plan) {
-  const scale = { free_comp: 1, trial: 5, solo: 1, pro: 5, team: 20, enterprise: 100 }[
-    plan
-  ];
-  return {
-    products: [...products],
-    max_users: scale,
-    max_workers: 2 * scale,
-    max_bots: scale,
-    max_projects: 5 * scale,
-    storage_gb: 10 * scale,
-    shared_spaces: scale > 1,
-    ai_features: scale > 1 || plan === "solo",
-  };
-}
-export type Entitlements = ReturnType<typeof defaults>;
+export type Entitlements = {
+  products: Product[];
+  max_users: number;
+  max_workers: number;
+  max_bots: number;
+  max_projects: number;
+  storage_gb: number;
+  shared_spaces: boolean;
+  ai_features: boolean;
+};
+export const defaults = (plan: Plan) => read<Entitlements>("license.entitlements", plan, ...products);
 export interface Payload {
   license_id: string;
   tenant_id: string;
@@ -103,38 +99,35 @@ type TrialMetadata = {
   trial_days_remaining: number | null;
 };
 
-export function licensePolicy(
-  p: Payload,
-  status: License["status"],
-  now: number,
-  tenantStatus?: Tenant["status"] | "missing",
-): {
-  valid: boolean;
-  status: License["status"] | "expired";
-  manifest: TrialMetadata & Pick<Manifest, "access" | "state">;
-} {
-  return JSON.parse(invoke("licensePolicy", JSON.stringify({
-    plan: p.plan ?? "", status, tenantStatus: tenantStatus ?? "", now,
-    hasExpiry: p.expires_at !== null,
-    expiry: Date.parse(p.expires_at ?? "") || 0,
-  })));
-}
-
-export function describe(
-  p: Payload,
-  status: License["status"] = "active",
+type LicenseState = Pick<TrialMetadata, "is_trial" | "is_comped"> & { status: License["status"] | "expired"; valid: boolean; trial_days: number; grace: boolean };
+/** Evaluates licenses with the status of their tenant, which is empty when the tenant is gone. */
+export function licenseStates(
+  rows: (readonly [license: Pick<License, "plan" | "status" | "expires_at">, tenant: string])[],
   now = Date.now(),
-  tenantStatus?: Tenant["status"] | "missing",
 ) {
-  const { valid, status: effective, manifest } = licensePolicy(p, status, now, tenantStatus);
-  const { access, state, ...metadata } = manifest;
+  const states: LicenseState[] = [];
+  for (let i = 0; i < rows.length; i += 500)
+    states.push(...JSON.parse(invoke("license.states", encoded(rows.slice(i, i + 500).map(([l, tenant]) => ({
+      plan: l.plan ?? "", status: l.status ?? "", tenant_status: tenant,
+      expiring: !!l.expires_at, expires: millis(l.expires_at), now,
+    }))))));
+  return states;
+}
+export function licensePolicy(state: LicenseState) {
+  return read<TrialMetadata & Pick<Manifest, "access" | "state">>(
+    "license.manifest", state.status, state.is_trial, state.is_comped, state.trial_days,
+  );
+}
+export function describe(p: Payload, state: LicenseState) {
   return {
     ok: true,
     api_version: "1",
-    valid,
-    status: effective,
+    valid: state.valid,
+    status: state.status,
     plan: p.plan,
-    ...metadata,
+    is_comped: state.is_comped,
+    is_trial: state.is_trial,
+    trial_days_remaining: state.trial_days < 0 ? null : state.trial_days,
     expires_at: p.expires_at,
     entitlements: p.entitlements,
     grace_until: null,
@@ -162,11 +155,8 @@ export async function verifyOffline(
       ))
     )
       return null;
-    return describe(
-      JSON.parse(new TextDecoder().decode(decode(body))),
-      "active",
-      now,
-    );
+    const payload: Payload = JSON.parse(new TextDecoder().decode(decode(body)));
+    return describe(payload, licenseStates([[{ ...payload, status: "active" }, "active"]], now)[0]);
   } catch {
     return null;
   }
@@ -285,15 +275,9 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
 
 // Only evaluate a verified manifest bound to the expected tenant and license.
 export function accessState(m: Manifest, now = Date.now()) {
-  const issued = Date.parse(m.issuedAt);
-  const due = Date.parse(m.nextCheckInAt);
-  const expiry = m.expires_at === null ? 0 : Date.parse(m.expires_at);
-  const graceHours = m.offlineGraceHours;
-  // WASI integer arguments cannot represent invalid dates (NaN).
-  const validTimes = [issued, due, expiry, graceHours, now].every(Number.isSafeInteger);
-  return invoke("accessState", JSON.stringify({
-    access: m.access, state: m.state, hasExpiry: m.expires_at !== null, validTimes,
-    issued: issued || 0, due: due || 0, expiry: expiry || 0,
-    graceHours: validTimes ? graceHours : 0, now: validTimes ? now : 0,
-  })) as "active" | "grace" | "suspended_unpaid";
+  const due = Date.parse(m.nextCheckInAt), issued = Date.parse(m.issuedAt);
+  const expires = m.expires_at === null ? 0 : Date.parse(m.expires_at);
+  const validTimes = [due, issued, expires, m.offlineGraceHours, now].every(Number.isSafeInteger);
+  return call("license.access", m.access, m.state, issued, m.expires_at !== null, expires, due,
+    m.offlineGraceHours, now, validTimes) as "active" | "grace" | "suspended_unpaid";
 }

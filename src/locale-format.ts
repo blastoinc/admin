@@ -1,5 +1,8 @@
-import type { Language } from "./languages.ts";
+import { SUPPORTED_LANGUAGES, type Language } from "./languages.ts";
+import { call, recall } from "./rules.ts";
 
-export const INTL_LOCALES = { en: "en-US", es: "es-ES" } as const;
+export const INTL_LOCALES = Object.fromEntries(
+  SUPPORTED_LANGUAGES.map((lang) => [lang, call("language.intl", lang)]),
+) as Record<Language, string>;
 export const localeFor = (lang: Language) => INTL_LOCALES[lang];
-export const atTimeWord = (lang: Language) => (lang === "es" ? "a las" : "at");
+export const atTimeWord = (lang: Language) => recall("language.timeWord", lang);

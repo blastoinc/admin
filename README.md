@@ -38,7 +38,19 @@ For a manual deployment, `npm run setup` writes them. Existing installations kee
 
 The Worker and Node server run the same checked-in `generated/blasto/program.wasm`. Ordinary installs, tests and Docker builds need no Blasto or Rust toolchain. Wrangler imports the module directly. Node reads the binary once at startup. Each invocation gets fresh WASI memory and arguments.
 
-For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, `blasto/validation.blasto` for input rules, `blasto/pagination.blasto` for invite list pages, `blasto/invite.blasto` for invite email copy and delivery status, or `blasto/switcher.blasto` for the six-app catalog, origin policy, sibling hosts and switcher row decisions. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, promotions and proration.
+Business rules live in `blasto/`. TypeScript handles HTTP, storage, crypto, email, `Intl` formatting and page templates, and asks Blasto for each decision through `src/rules.ts`. For development, edit the module of the domain:
+
+| Module | Rules |
+| --- | --- |
+| `routes.blasto`, `request.blasto` | API operations, discovery, origins, sizes, page policy, storage selection |
+| `validation.blasto`, `language.blasto` | Input fields, languages, error messages, dates and relative times |
+| `auth.blasto`, `sso.blasto`, `turnstile.blasto`, `limits.blasto` | Owner sign-in, Core sign-in, bot checks and rate limits |
+| `licensing.blasto`, `recovery.blasto` | Plans, license status, check-ins, tenant access, component health and snapshots |
+| `billing.blasto`, `catalog.blasto` | Quotes, default catalog, bundle prices, editable ranges, deals and proration |
+| `signup.blasto`, `invite.blasto`, `pagination.blasto`, `mail.blasto` | Signup codes, waitlist, invite email, list pages and message layout |
+| `installer.blasto`, `trust.blasto`, `switcher.blasto` | Installer sign-in and releases, Trust & Guardrails requests, app switcher |
+
+Add assertions to `blasto/main.blasto`, which also dispatches commands by prefix. A program can hold 32 interfaces, so pass plain facts instead of adding one for each command.
 
 Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
 

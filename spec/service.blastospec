@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 16,
+  "revision": 17,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -39,13 +39,19 @@
       "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
     ],
     "blasto_wasi": {
-      "entry": "blasto/main.blasto dispatches commands through main.",
-      "routing": "blasto/routes.blasto supplies route for GET /, GET /device, GET /healthz and API requests. health returns liveness and capabilities builds GET /api/capabilities from Discovery.",
-      "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation.",
-      "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line.",
-      "licensing": "blasto/licensing.blasto computes license status and signed check-in metadata, evaluates offline access with five minutes of issue-time tolerance and strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key.",
+      "entry": "blasto/main.blasto dispatches commands through main. Names with a dot, such as auth.gate, go to the command table of the module with that prefix and take a JSON list of strings.",
+      "rule": "Business rules, limits and defaults live only in blasto/*.blasto. TypeScript gathers facts, calls src/rules.ts and carries out the answer. It keeps HTTP, storage and transactions, crypto, email, Intl formatting, templates and browser scripts. A refusal is a Verdict with error and status, and any malformed answer is refused.",
+      "routing": "blasto/routes.blasto supplies route for GET /, GET /device, GET /healthz and API requests. health returns liveness and capabilities builds GET /api/capabilities from Discovery. route.resolve names the operation, group, ID and action of every API request and whether it is public. blasto/request.blasto decides origins, body limits, safe mode, page policy and storage selection.",
+      "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation, and the field.* checks for text, integers, choices, lists, passwords and dates.",
+      "language": "blasto/language.blasto negotiates Accept-Language, maps errors to catalog keys, and chooses Intl locales, calendar instants and relative time units.",
+      "access": "blasto/auth.blasto, blasto/sso.blasto, blasto/turnstile.blasto and blasto/limits.blasto decide owner sign-in, codes and cookies, Core operator access, bot checks and fixed-window rate limits.",
+      "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. It computes signed check-in metadata, allows five minutes of issue-time skew with strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key. blasto/recovery.blasto decides component health, rollout status and rollback.",
+      "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
+      "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
+      "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",
+      "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line. blasto/catalog.blasto holds the default catalog and decides bundle prices, editable ranges, deals, stacking and proration.",
       "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
-      "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch."
+      "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch, and fails when a rule called from TypeScript is missing or a Blasto rule is no longer called."
     },
     "storage": {
       "binding": "ADMIN",

@@ -1,10 +1,23 @@
-import { AccessFacts, LicenseFacts, RenewalFacts, accessState, licensePolicy, renewal } from "./licensing.blasto";
+import { AccessFacts, RenewalFacts, accessState, renewal, LicenseRow, licenseStates, licenseCommand } from "./licensing.blasto";
 import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blasto";
-import { route, health, Discovery, capabilities } from "./routes.blasto";
-import { locale, slug, invite, email } from "./validation.blasto";
+import { route, health, Discovery, capabilities, routeCommand } from "./routes.blasto";
+import { locale, slug, invite, email, fieldCommand } from "./validation.blasto";
 import { page, PageQuery } from "./pagination.blasto";
 import { inviteMail, mailStatus, InviteMailIn, MailStatusIn } from "./invite.blasto";
 import { switcherCatalog, switcherOrigin, siblingOrigin, switcherApps, switcherEntitled, switcherResolved, switcherMenuRows, SwitcherResolveIn, SwitcherEntitledIn, SwitcherOriginIn, SwitcherSiblingIn, SwitcherMenuApp } from "./switcher.blasto";
+import { unhandled, Answer } from "./command.blasto";
+import { languageCommand } from "./language.blasto";
+import { limitCommand } from "./limits.blasto";
+import { authCommand } from "./auth.blasto";
+import { ssoCommand } from "./sso.blasto";
+import { turnstileCommand } from "./turnstile.blasto";
+import { requestCommand } from "./request.blasto";
+import { signupCommand } from "./signup.blasto";
+import { installerCommand } from "./installer.blasto";
+import { recoveryCommand } from "./recovery.blasto";
+import { mailCommand } from "./mail.blasto";
+import { trustCommand } from "./trust.blasto";
+import { billingCommand } from "./catalog.blasto";
 
 function accessExample(issued: i64, expiry: i64, due: i64): string {
     const facts: AccessFacts = {
@@ -174,19 +187,366 @@ test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core
 test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("href=\"https://core.team.test\"") === true);
 test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("aria-current=\"page\"") === true);
 
+/// Hand a command to the module named by its prefix.
+function dispatch(op: string, a: string[]): Answer {
+    if (op.startsWith("field.")) { return fieldCommand(op, a); }
+    if (op.startsWith("language.")) { return languageCommand(op, a); }
+    if (op.startsWith("limit.")) { return limitCommand(op, a); }
+    if (op.startsWith("auth.")) { return authCommand(op, a); }
+    if (op.startsWith("sso.")) { return ssoCommand(op, a); }
+    if (op.startsWith("turnstile.")) { return turnstileCommand(op, a); }
+    if (op.startsWith("request.")) { return requestCommand(op, a); }
+    if (op.startsWith("route.")) { return routeCommand(op, a); }
+    if (op.startsWith("license.")) { return licenseCommand(op, a); }
+    if (op.startsWith("signup.")) { return signupCommand(op, a); }
+    if (op.startsWith("installer.")) { return installerCommand(op, a); }
+    if (op.startsWith("recovery.")) { return recoveryCommand(op, a); }
+    if (op.startsWith("mail.")) { return mailCommand(op, a); }
+    if (op.startsWith("trust.")) { return trustCommand(op, a); }
+    if (op.startsWith("billing.")) { return billingCommand(op, a); }
+    return unhandled();
+}
+/// The text of a command, for the assertions below.
+function command(op: string, a: string[]): string { return dispatch(op, a).text; }
+
+// A verdict the way the host reads it.
+function no(error: string, status: i64): string { return `{"error":${JSON.stringify(error)},"status":${status}}`; }
+function yes(): string { return no("", 200); }
+
+// Fields
+test(command("field.text", ["true", "0", "5", "1", "9"]) === no("Invalid text or missing required field", 400));
+test(command("field.text", ["true", "5", "5", "1", "5"]) === yes());
+test(command("field.integer", ["true", "0", "1", "9"]) === no("Expected integer between 1 and 9", 400));
+test(command("field.integer", ["false", "5", "1", "9"]) === no("Expected integer between 1 and 9", 400));
+test(command("field.choice", ["true", "c", "a", "b"]) === no("Expected a, b", 400));
+test(command("field.choice", ["true", "b", "a", "b"]) === yes());
+test(command("field.list", ["true", "2", "1"]) === no("Expected unique list", 400));
+test(command("field.password", ["true", "11"]) === no("Use 12–256 password characters", 400));
+test(command("field.password", ["true", "256"]) === yes());
+test(command("field.dated", ["2026-01-02T03:04"]) === yes());
+test(command("field.dated", ["2026-01-02"]) === yes());
+test(command("field.dated", ["2026-01-0212"]) === no("Invalid date", 400));
+test(command("field.dated", ["Jan 2"]) === no("Invalid date", 400));
+
+// Languages, errors and times
+test(command("language.accept", ["de, en;q=0.3, es-MX;q=0.9"]) === "es");
+test(command("language.accept", ["en;q=0, es;q=0, *"]) === "");
+test(command("language.accept", ["es;q=.7,en;q=.7"]) === "es");
+test(command("language.accept", ["es;Q=0.1,en"]) === "en");
+test(command("language.accept", ["es;q=x,en;q=0.1"]) === "en");
+test(command("language.accept", ["es;q=2"]) === "");
+test(command("language.error", ["Expected integer between 1 and 9", "false"]) === "{\"key\":\"Expected integer between {{min}} and {{max}}\",\"first\":\"1\",\"second\":\"9\"}");
+test(command("language.error", ["Expected a, b", "false"]) === "{\"key\":\"Expected {{options}}\",\"first\":\"a, b\",\"second\":\"\"}");
+test(command("language.error", ["secret detail", "false"]) === "{\"key\":\"requestFailed\",\"first\":\"\",\"second\":\"\"}");
+test(command("language.calendar", ["2026-07-23"]) === "2026-07-23T12:00:00Z");
+test(command("language.calendar", ["18:45"]) === "2000-01-01T18:45:00Z");
+test(command("language.calendar", ["2026-07-23T18:45:00Z"]) === "");
+test(command("language.relative", ["-5400000"]) === "-1 hour");
+test(command("language.relative", ["5400000"]) === "2 hour");
+test(command("language.relative", ["-59999"]) === "-60 second");
+test(command("language.relative", ["-172800000"]) === "-2 day");
+
+// Limits
+test(command("limit.window", ["600001", "wait", "1.2.3.4"]) === "{\"key\":\"signup-rate:3600000:wait:1.2.3.4\",\"end\":3600000,\"limit\":10}");
+test(command("limit.window", ["600000", "validate", "ip"]) === "{\"key\":\"signup-rate:1200000:validate:ip\",\"end\":1200000,\"limit\":30}");
+test(command("limit.retry", ["10", "10", "3600000", "3598999"]) === "2");
+test(command("limit.retry", ["9", "10", "3600000", "1"]) === "0");
+test(command("limit.ended", ["signup-rate:100:x", "100"]) === "true");
+test(command("limit.ended", ["signup-rate:101:x", "100"]) === "false");
+test(command("limit.bucket", ["60000"]) === "attempt:1");
+test(command("limit.attempt", ["100", "10", "99"]) === "0");
+test(command("limit.attempt", ["100", "10", "100"]) === "1");
+
+// Sign-in
+test(command("auth.cookie", ["a=1; blasto_locale=es", "blasto_locale"]) === "es");
+test(command("auth.sessionId", ["blasto_session=abc; x=1"]) === "");
+test(command("auth.sessionLifetime", [""]) === "43200");
+test(command("auth.ssoStateLifetime", [""]) === "300");
+test(command("auth.sessionId", ["x=1; blasto_session=" + "a1".repeat(32)]) === "a1".repeat(32));
+test(command("auth.setCookie", ["blasto_session", "", "43200", "true"]) === "blasto_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0; Secure");
+test(command("auth.bearer", ["bearer  abc"]) === "abc");
+test(command("auth.bearer", ["Basic abc"]) === "");
+test(command("auth.gate", ["POST /api/auth/setup", "true", "false", "false"]) === no("Already configured", 409));
+test(command("auth.gate", ["POST /api/auth/login", "false", "false", "false"]) === no("Setup required", 409));
+test(command("auth.gate", ["GET /api/admin/audit", "true", "false", "false"]) === no("Sign in required", 401));
+test(command("auth.gate", ["POST /api/auth/totp/setup", "true", "true", "true"]) === no("Already enabled", 400));
+test(command("auth.valid", ["true", "true", "100", "100"]) === "false");
+test(command("auth.code", ["invite", "0", "1", "2", "3", "32", "33", "34", "255"]) === "BLASTO-ABCD-ABC9");
+test(command("auth.code", ["device", "0", "0", "0", "0", "0", "0", "0", "31"]) === "AAAA-AAA9");
+test(command("auth.code", ["email", "0", "0", "0", "7"]) === "00000007");
+test(command("auth.secretBytes", ["GEZDGNBV"]) === "[49,50,51,52,53]");
+// The HMAC example of RFC 4226 section 5.4.
+test(command("auth.totp", ["31", "134", "152", "105", "14", "2", "202", "22", "97", "133", "80", "239", "127", "25", "218", "142", "148", "91", "85", "90"]) === "872921");
+test(command("auth.service", ["true", "true"]) === no("INVITE_SERVICE_UNAUTHORIZED", 401));
+test(command("auth.service", ["true", "false"]) === yes());
+
+// Core sign-in
+test(command("sso.issuer", ["http:", "core.test", "http://core.test", "/"]) === "");
+test(command("sso.issuer", ["https:", "core.test", "https://core.test", "/sso//"]) === "https://core.test/sso");
+test(command("sso.exchange", ["400", "invalid_client", "false", "x"]) === no("SSO_UNAVAILABLE", 503));
+test(command("sso.exchange", ["400", "access_denied", "false", "x"]) === no("Operator permission required in Blasto Core", 403));
+test(command("sso.exchange", ["400", "invalid_grant", "false", "Invalid credentials"]) === no("Invalid credentials", 401));
+test(command("sso.operator", ["member", "viewer", "vibe:admin"]) === "false");
+test(command("sso.operator", ["member", "viewer", "admin:read"]) === "true");
+test(command("sso.operator", ["owner", ""]) === "true");
+test(command("sso.session", ["true", "false", "100", "0", "100"]) === "none");
+test(command("sso.session", ["true", "true", "100000", "0", "10"]) === "none");
+test(command("sso.session", ["true", "false", "100000", "0", "15000"]) === "recheck");
+test(command("sso.session", ["true", "false", "100000", "0", "14999"]) === "valid");
+test(command("sso.gate", ["POST /api/auth/totp/enable", "true"]) === no("SSO_MANAGED", 409));
+test(command("sso.gate", ["GET /api/admin/audit", "false"]) === no("Sign in required", 401));
+test(command("sso.claims", ["RS256", "false", "", "JWT", "true", "true", "70001", "0", "100000"]) === "true");
+test(command("sso.claims", ["RS256", "false", "", "JWT", "true", "true", "70000", "0", "100000"]) === "false");
+test(command("sso.claims", ["RS256", "false", "", "logout+jwt", "true", "true", "200000", "0", "100000"]) === "false");
+test(command("sso.claims", ["none", "false", "JWT", "JWT", "true", "true", "200000", "0", "100000"]) === "false");
+test(command("sso.callback", ["false", "", "false", "true"]) === no("SSO_EXPIRED", 400));
+test(command("sso.callback", ["true", "access_denied", "true", "false"]) === no("SSO_FAILED", 403));
+test(command("sso.keysStale", ["10000", "false"]) === "false");
+test(command("sso.keysStale", ["10001", "false"]) === "true");
+test(command("sso.theme", ["neon"]) === "");
+
+// Turnstile
+test(command("turnstile.action", ["POST /api/auth/login"]) === "login");
+test(command("turnstile.action", ["POST /api/waitlist"]) === "");
+test(command("turnstile.enforced", ["false", "false", "false"]) === "false");
+test(command("turnstile.token", ["true", "false", "true", "5"]) === no("TURNSTILE_MISCONFIGURED", 403));
+test(command("turnstile.token", ["true", "true", "true", "2049"]) === no("TURNSTILE_REQUIRED", 400));
+test(command("turnstile.result", ["true", "login", "login", "Admin.test", "admin.test"]) === yes());
+test(command("turnstile.result", ["true", "setup", "login", "admin.test", "admin.test"]) === no("TURNSTILE_FAILED", 403));
+
+// Requests
+test(command("request.loopback", ["LOCALHOST:8787"]) === "true");
+test(command("request.loopback", ["a.b.localhost"]) === "true");
+test(command("request.loopback", ["[::1]:80"]) === "true");
+test(command("request.loopback", ["127.0.0.1"]) === "true");
+test(command("request.loopback", ["127.0.0.1.evil.test"]) === "false");
+test(command("request.loopback", ["evil-localhost"]) === "false");
+test(command("request.loopback", [".localhost"]) === "false");
+test(command("request.loopback", ["localhost:123456"]) === "false");
+test(command("request.signupOrigin", ["https://blasto.dev", ""]) === "true");
+test(command("request.signupOrigin", ["https://a.test", "https://b.test, https://a.test"]) === "true");
+test(command("request.signupOrigin", ["*", "*"]) === "false");
+test(command("request.write", ["false", "0"]) === no("Cross-origin request", 403));
+test(command("request.write", ["true", "65537"]) === no("Payload too large", 413));
+test(command("request.body", ["application/json; charset=utf-8", "5"]) === yes());
+test(command("request.body", ["text/plain", "5"]) === no("Expected JSON", 400));
+test(command("request.safe", ["true", "POST"]) === no("Blasto Admin is in safe mode", 503));
+test(command("request.pagePolicy", ["false"]).includes("cloudflare") === false);
+test(command("request.pagePolicy", ["true"]).includes("frame-src https://challenges.cloudflare.com") === true);
+test(command("request.workerDatabase", ["d1", "false", "true"]) === "invalid");
+test(command("request.workerDatabase", ["", "true", "true"]) === "");
+test(command("request.nativeDatabase", ["", "mysql://db"]) === "mysql");
+test(command("request.nativeStorage", ["postgres", "", "local", ""]) === no("Invalid native storage configuration", 500));
+test(command("request.smtp", ["true", "true", "true", "false", "25"]) === "false");
+
+// Routes
+test(command("route.resolve", ["GET", "/api/health"]) === "{\"operation\":\"health\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["POST", "/api/licenses/redeem"]) === "{\"operation\":\"redeem\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["PUT", "/api/v1/invites/redeem"]) === "{\"operation\":\"signup\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"redeem\"}");
+test(command("route.resolve", ["GET", "/api/v1/installer/grant"]) === "{\"operation\":\"installer\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["GET", "/api/admin/trust/audit"]) === "{\"operation\":\"trust\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["DELETE", "/api/v1/admin/invites/a-1"]) === "{\"operation\":\"invites.revoke\",\"open\":false,\"group\":\"invites\",\"id\":\"a-1\",\"action\":\"\"}");
+test(command("route.resolve", ["POST", "/api/admin/waitlist/a/approve"]) === "{\"operation\":\"waitlist.approve\",\"open\":false,\"group\":\"waitlist\",\"id\":\"a\",\"action\":\"approve\"}");
+test(command("route.resolve", ["GET", "/api/admin/waitlist/a"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"waitlist\",\"id\":\"a\",\"action\":\"\"}");
+test(command("route.resolve", ["PATCH", "/api/admin/billing/deals/a"]) === "{\"operation\":\"billing.change\",\"open\":false,\"group\":\"deals\",\"id\":\"a\",\"action\":\"\"}");
+test(command("route.resolve", ["GET", "/api/admin/tenants"]) === "{\"operation\":\"tenants.list\",\"open\":false,\"group\":\"tenants\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["GET", "/api/v1/admin/tenants"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["POST", "/api/admin/licenses/a/extend"]) === "{\"operation\":\"licenses.extend\",\"open\":false,\"group\":\"licenses\",\"id\":\"a\",\"action\":\"extend\"}");
+test(command("route.resolve", ["DELETE", "/api/admin/licenses/a"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"licenses\",\"id\":\"a\",\"action\":\"\"}");
+test(command("route.resolve", ["GET", "/api/admin/tenants/"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["DELETE", "/api/admin/codes/a%20b"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.versioned", ["/api/healthy"]) === "false");
+test(command("route.versioned", ["/api/recovery/rollback"]) === "true");
+test(command("route.icon", ["/app-icons/command-center.svg"]) === "command-center");
+test(command("route.icon", ["/app-icons/../core.svg"]) === "");
+
+// Licenses
+function stateExample(plan: string, status: string, tenant: string, expires: i64): string {
+    const row: LicenseRow = { plan: plan, status: status, tenant_status: tenant, expiring: expires > 0, expires: expires, now: 100 };
+    return licenseStates([row]);
+}
+test(stateExample("trial", "active", "trial", 101) === "[{\"status\":\"active\",\"valid\":true,\"is_trial\":true,\"is_comped\":false,\"trial_days\":1,\"grace\":false}]");
+test(stateExample("trial", "active", "trial", 100) === "[{\"status\":\"expired\",\"valid\":false,\"is_trial\":true,\"is_comped\":false,\"trial_days\":0,\"grace\":false}]");
+test(stateExample("team", "active", "active", 50) === "[{\"status\":\"expired\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":true}]");
+test(stateExample("team", "active", "suspended_unpaid", 500) === "[{\"status\":\"suspended_unpaid\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
+test(stateExample("solo", "suspended", "revoked", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
+test(stateExample("solo", "active", "", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
+test(command("license.entitlements", ["solo", "core"]) === "{\"products\":[\"core\"],\"max_users\":1,\"max_workers\":2,\"max_bots\":1,\"max_projects\":5,\"storage_gb\":10,\"shared_spaces\":false,\"ai_features\":true}");
+test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "9", "true"]) === "active");
+test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "10", "true"]) === "grace");
+test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "3600010", "true"]) === "suspended_unpaid");
+test(command("license.access", ["active", "active", "0", "true", "9", "10", "1", "9", "true"]) === "suspended_unpaid");
+test(command("license.tenant", ["suspended_unpaid"]) === no("LICENSE_SUSPENDED", 402));
+test(command("license.tenant", ["revoked"]) === no("Tenant blocked", 403));
+test(command("license.tenant", [""]) === yes());
+test(command("license.tenantStatus", ["active", "trial"]) === "active");
+test(command("license.tenantStatus", ["", "free_comp"]) === "comped");
+test(command("license.code", ["free_comp", "abcdef0123456789abcdef0123456789"]) === "BLASTO-FREE-ABCDEF0123456789ABCDEF01");
+test(command("license.extend", ["expired", "trial", "active"]) === yes());
+test(command("license.extend", ["expired", "team", "active"]) === no("Expected an active or expired trial", 400));
+test(command("license.offline", ["true", "8761"]) === no("Internal error", 503));
+test(command("license.switcher", ["false", "suspended"]) === "hold");
+test(command("license.switcher", ["false", "revoked"]) === "skip");
+
+// Signup
+test(command("signup.code", ["false", "false", "false"]) === no("INVITE_REQUIRED", 400));
+test(command("signup.code", ["true", "false", "false"]) === no("INVITE_INVALID", 404));
+test(command("signup.invite", ["true", "true", "true", "0", "1", "1", "1"]) === no("INVITE_REVOKED", 410));
+test(command("signup.invite", ["true", "false", "true", "1", "1", "0", "1"]) === no("INVITE_EXPIRED", 410));
+test(command("signup.invite", ["true", "false", "false", "0", "1", "1", "1"]) === no("INVITE_EXHAUSTED", 410));
+test(command("signup.invite", ["true", "false", "true", "2", "1", "0", "1"]) === yes());
+test(command("signup.pending", ["pending", "b", "a"]) === no("Invalid input", 409));
+test(command("signup.index", ["approved", "a", "a"]) === "clear");
+test(command("signup.index", ["declined", "b", "a"]) === "keep");
+
+// Installer
+test(command("installer.ready", ["true", "true", "true", "true", "false"]) === no("INSTALLER_UNAVAILABLE", 404));
+test(command("installer.poll", ["true", "10000", "1", "4000", "false", "true"]) === no("slow_down", 400));
+test(command("installer.poll", ["true", "10000", "1", "4001", "false", "true"]) === yes());
+test(command("installer.poll", ["true", "9000", "0", "9000", "false", "true"]) === no("expired_token", 400));
+test(command("installer.poll", ["true", "9000", "0", "1", "true", "false"]) === no("access_denied", 400));
+test(command("installer.poll", ["true", "9000", "0", "1", "false", "false"]) === no("authorization_pending", 400));
+test(command("installer.challenge", ["true", "10", "5", "1"]) === "false");
+test(command("installer.grant", ["false", "true", "false"]) === no("access_pending", 403));
+test(command("installer.grant", ["true", "false", "false"]) === no("plan_incomplete", 403));
+test(command("installer.release", ["on-premise", "1", "ghcr.io/a@sha256:b"]) === yes());
+test(command("installer.release", ["cloudflare", "1", "a.tgz", "abc"]) === no("INSTALLER_RELEASE_UNAVAILABLE", 503));
+test(command("installer.file", ["GET packages/core-1.0.tgz"]) === "core-1.0.tgz");
+test(command("installer.file", ["GET packages/../core.tgz"]) === "");
+test(command("installer.link", ["5", "5", "true"]) === no("INSTALLER_LINK_INVALID", 403));
+
+// Recovery and mail
+test(command("recovery.health", ["admin", "3", "true"]) === "safe_mode");
+test(command("recovery.rollout", ["core", "0", "false"]) === "unknown");
+test(command("recovery.loop", ["3", "false"]) === "true");
+test(command("recovery.keys", ["billing", "tenant:a", "owner"]) === "false");
+test(command("mail.text", ["Hi", "Body", ""]) === "Hi\n\nBody\n\nhttps://admin.blasto.dev");
+test(command("mail.html", ["<b>&"]).includes("&lt;b&gt;&amp;") === true);
+
+// Trust & Guardrails
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"decimal\",\"text\":\"\",\"value\":1}]", "scope", "daily"]) === yes());
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.tokens\",\"kind\":\"decimal\",\"text\":\"\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"bot\",\"value\":3}]", "scope"]) === no("Invalid input", 400));
+test(command("trust.body", ["leases", "bot_id task_id scopes ttl_seconds", "[{\"name\":\"bot_id\",\"kind\":\"text\",\"text\":\"b\",\"value\":1},{\"name\":\"task_id\",\"kind\":\"text\",\"text\":\"t\",\"value\":1},{\"name\":\"scopes\",\"kind\":\"list\",\"text\":\"\",\"value\":1},{\"name\":\"scopes.item\",\"kind\":\"text\",\"text\":\"mail:send\",\"value\":9}]", "bot_id", "task_id", "scopes"]) === yes());
+test(command("trust.body", ["leases", "bot_id task_id scopes ttl_seconds", "[{\"name\":\"bot_id\",\"kind\":\"text\",\"text\":\"b\",\"value\":1},{\"name\":\"task_id\",\"kind\":\"text\",\"text\":\"t\",\"value\":1},{\"name\":\"scopes\",\"kind\":\"list\",\"text\":\"\",\"value\":1},{\"name\":\"scopes.item\",\"kind\":\"text\",\"text\":\"mail\",\"value\":4}]", "bot_id", "task_id", "scopes"]) === no("Invalid input", 400));
+test(command("trust.body", ["kill-switch/resume", "scope scope_id reason", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"global\",\"value\":6}]", "scope"]) === no("Invalid input", 400));
+test(command("trust.body", ["kill-switch/pause", "scope scope_id reason", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"global\",\"value\":6}]", "scope"]) === yes());
+test(command("trust.body", ["approvals/:id/deny", "reason", "[{\"name\":\"other\",\"kind\":\"text\",\"text\":\"x\",\"value\":1}]", "other"]) === no("Invalid input", 400));
+test(command("trust.body", ["approvals/:id/deny", "reason", "[{\"name\":\"scopes.item\",\"kind\":\"text\",\"text\":\"x\",\"value\":1}]", "scopes.item"]) === no("Invalid input", 400));
+test(command("trust.query", ["status limit", "status", "pending", "false", "limit", "1000", "false"]) === yes());
+test(command("trust.query", ["status limit", "limit", "1001", "false"]) === no("Invalid input", 400));
+test(command("trust.query", ["q", "q", "a", "false", "q", "b", "false"]) === no("Invalid input", 400));
+test(command("trust.id", [".."]) === no("Invalid ID", 400));
+test(command("trust.principal", ["true", "eve", "ann"]) === "false");
+test(command("trust.principal", ["false", ""]) === "true");
+test(command("trust.origin", ["https:", "true", "/", "false", "true"]) === "false");
+test(command("trust.reply", ["v1", "409", "false", "true", "true"]) === "refuse");
+test(command("trust.reply", ["v1", "200", "true", "false", "false"]) === "pass");
+test(command("trust.reply", ["v2", "200", "true", "false", "false"]) === "upstream");
+
+// Billing
+test(command("billing.available", ["10", "true", "-1", "-1", "5", "true", "10", "-1", "0", "true", "-1", "1", "1", "false", "-1", "-1", "0"]) === "[true,false,false,false]");
+test(command("billing.field", ["policy", "default_trial_days", "true", "0"]) === no("Expected integer between 1 and 3650", 400));
+test(command("billing.field", ["enterprise", "billing_interval", "true", "1"]) === no("Invalid input", 400));
+test(command("billing.field", ["standard", "worker_pack_size", "true", "5"]) === no("Invalid input", 400));
+test(command("billing.ordered", ["2", "1"]) === no("The minimum cannot exceed the maximum", 400));
+test(command("billing.seatPrices", ["70800", "5900"]) === yes());
+test(command("billing.change", ["POST", "true"]) === no("Duplicate ID", 409));
+test(command("billing.change", ["PATCH", "false"]) === no("Unknown ID", 404));
+test(command("billing.remove", ["products", "true", "true"]) === no("Remove dependent bundles first", 400));
+test(command("billing.remove", ["deals", "true", "true"]) === yes());
+test(command("billing.selection", ["false", "true", "false", "false"]) === no("Choose one bundle or products", 400));
+test(command("billing.selection", ["false", "false", "false", "true"]) === yes());
+test(command("billing.selection", ["true", "false", "true", "true"]) === no("Choose one bundle or products", 400));
+test(command("billing.stacking", ["true", "true", "false", "false", "false"]) === no("Promo codes cannot stack on bundle and annual discounts without an override", 400));
+test(command("billing.deal", ["free_months", "1", "66240", "true"]) === "60720");
+test(command("billing.deal", ["free_months", "1", "6900", "false"]) === "0");
+test(command("billing.deal", ["percent_off", "15", "101", "false"]) === "86");
+test(command("billing.deal", ["fixed_amount_off", "500", "101", "false"]) === "0");
+test(command("billing.proration", ["0", "5", "1", "2"]) === "-2");
+test(command("billing.proration", ["5", "0", "1", "2"]) === "3");
+test(command("billing.overage", ["per_seat_cents", "500"]) === "1500");
+test(command("billing.legacy", ["complete", "25"]) === "true");
+test(command("billing.name", ["Complete bundle"]) === "Complete Bundle");
+test(command("billing.annuals", ["101\t20\n200\t10"]) === "[970,2160]");
+test(command("billing.bundleSums", ["1\t101\t970\n0\t500\t4800\n1\t200\t2160", "0", "0"]) === "[301,3130]");
+test(command("billing.bundleSums", ["1\t50\t480", "301", "3130"]) === "[351,3610]");
+test(command("billing.bundlePrice", ["301", "3130", "false", "0", "15", "20", "false"]) === "[256,2661,15]");
+// Only the command table decides whether a command is known. The text "?" is an ordinary result.
+test(dispatch("field.unknown", [""]).known === false);
+test(dispatch("unknown", [""]).known === false);
+test(dispatch("billing.name", ["?"]).known === true);
+test(command("billing.name", ["?"]) === "?");
+test(command("auth.cookie", ["blasto_locale=?", "blasto_locale"]) === "?");
+// Rules that answer limits, defaults and verdicts used by the bridge
+test(command("limit.attemptLifetime", [""]) === "60000");
+test(command("auth.serviceReady", ["true"]) === yes());
+test(command("auth.serviceReady", ["false"]) === no("INVITE_SERVICE_UNAVAILABLE", 503));
+test(command("billing.annual", ["1000", "10"]) === "10800");
+test(command("billing.contents", ["0"]) === no("Choose two commercial products", 400));
+test(command("billing.contents", ["2"]) === yes());
+test(command("billing.dealLimit", ["percent_off"]) === "100");
+test(command("billing.defaults", [""]).includes("pricing_version") === true);
+test(command("billing.interval", ["enterprise", "true", "monthly"]) === no("Enterprise tier is billed annually only", 400));
+test(command("billing.interval", ["enterprise", "true", "annual"]) === yes());
+test(command("billing.monthlySeat", ["5900"]) === "492");
+test(command("billing.annualSeat", ["5900"]) === "70800");
+test(command("billing.trial", ["trial_extension", "7", "14"]) === "21");
+test(command("field.boolean", ["true"]) === yes());
+test(command("field.boolean", ["false"]) === no("Expected boolean", 400));
+test(command("field.choiceText", ["true", "b", "a\nb\nc"]) === yes());
+test(command("field.choiceText", ["true", "a\nb", "a\nb\nc"]) === no("Expected a, b, c", 400));
+test(command("field.choiceText", ["true", "z", "a\nb\nc"]) === no("Expected a, b, c", 400));
+test(command("installer.interval", [""]) === "5");
+test(command("installer.lifetime", ["device"]) === "900");
+test(command("installer.lifetime", ["link"]) === "3600");
+test(command("installer.pending", ["true", "100", "50"]) === yes());
+test(command("installer.pending", ["true", "10", "50"]) === no("INSTALLER_LINK_INVALID", 410));
+test(command("language.intl", ["en"]) === "en-US");
+test(command("language.intl", ["es"]) === "es-ES");
+test(command("language.timeWord", ["en"]) === "at");
+test(command("language.timeWord", ["es"]) === "a las");
+test(command("license.manifest", ["active", "true", "false", "1"]) === "{\"access\":\"active\",\"state\":\"active\",\"is_trial\":true,\"is_comped\":false,\"trial_days_remaining\":1}");
+test(command("license.manifest", ["suspended", "false", "true", "-1"]) === "{\"access\":\"suspended_unpaid\",\"state\":\"suspended_unpaid\",\"is_trial\":false,\"is_comped\":true,\"trial_days_remaining\":null}");
+test(command("license.renewal", ["active", "true", "true", "101", "100"]) === "update_expiry_only");
+test(command("license.tenantActive", ["active"]) === "true");
+test(command("license.tenantActive", ["suspended"]) === "false");
+test(command("mail.sender", [""]) === "admin@blasto.dev");
+test(command("mail.sender", ["x@example.com"]) === "x@example.com");
+test(command("recovery.threshold", [""]) === "3");
+test(command("recovery.window", [""]) === "300000");
+test(command("request.size", ["10"]) === yes());
+test(command("request.size", ["999999999"]) === no("Payload too large", 413));
+test(command("route.signup", ["/api/invites/redeem"]) === "redeem");
+test(command("route.signup", ["/api/waitlist"]) === "waitlist");
+test(command("signup.waiting", ["pending"]) === "true");
+test(command("sso.admit", ["true"]) === yes());
+test(command("sso.admit", ["false"]) === no("Operator permission required in Blasto Core", 403));
+test(command("sso.operatorRequired", [""]) === "Operator permission required in Blasto Core");
+test(command("trust.ready", ["true", "true", "true", "true", "true", "true", "true", "true", "true"]) === "true");
+test(command("trust.route", ["GET audit"]) === "{\"feature\":\"audit\",\"fields\":\"actor bot tenant action risk_tier surface from to q limit\",\"result\":\"entries\"}");
+test(command("trust.words", ["permissions"]) === "risk_tiers approvals hard_caps audit undo scoped_leases secret_redaction kill_switch dry_run circuit_breakers");
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1.123456\",\"value\":1}]", "scope", "daily"]) === yes());
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1.1234567\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1000000000000000000000\",\"value\":1}]", "scope", "daily"]) === yes());
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.tokens\",\"kind\":\"number\",\"text\":\"1.5\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
+test(command("trust.contract", ["true", "2026-12-22", "v1", "/api/trust"]) === "true");
+test(command("trust.contract", ["true", "1", "1", "/api/v1"]) === "false");
+test(command("trust.tagged", ["audit"]) === "true");
+test(command("trust.tagged", ["caps"]) === "false");
 
 function main(op: string, input: string): void {
-    if (op === "accessState") {
-        const access: AccessFacts = JSON.parse(input);
-        console.log(accessState(access));
+    if (op === "license.states") {
+        const rows: LicenseRow[] = JSON.parse(input);
+        console.log(licenseStates(rows));
+        return;
     }
-    if (op === "licensePolicy") {
-        const license: LicenseFacts = JSON.parse(input);
-        console.log(licensePolicy(license));
-    }
-    if (op === "renewal") {
-        const request: RenewalFacts = JSON.parse(input);
-        console.log(renewal(request));
+    if (op.includes(".")) {
+        const a: string[] = JSON.parse(input);
+        const result = dispatch(op, a);
+        // No output makes the host report an unknown command as an error.
+        if (result.known) { console.log(result.text); }
+        return;
     }
     if (op === "route") { console.log(route(input)); }
     if (op === "health") { console.log(health()); }

@@ -1,0 +1,101 @@
+import { flag, int, rounded, shaped, only, unhandled, answer, Answer } from "./command.blasto";
+import { locale } from "./validation.blasto";
+
+/// The catalog entry for an API error, with the values it mentions.
+export interface ErrorText { key: string; first: string; second: string; }
+
+export function intlLocale(language: string): string { return language === "es" ? "es-ES" : "en-US"; }
+
+export function timeWord(language: string): string { return language === "es" ? "a las" : "at"; }
+
+/// Read a quality value in millionths. Text that is not a plain decimal gives -1.
+export function quality(raw: string): i64 {
+    const text = raw.trim();
+    if (text === "") { return 0; }
+    const parts: string[] = text.split(".");
+    const whole = parts[0] ?? "";
+    const fraction = parts[1] ?? "";
+    if (parts.length > 2 || !only(whole + fraction, "0123456789")) { return -1; }
+    if (whole.length > 3) { return 2000000; }
+    const units: i64 = whole === "" ? 0 : i64(whole);
+    return units * 1000000 + i64((fraction + "000000").slice(0, 6));
+}
+
+/// The quality of one Accept-Language item. A missing one counts as 1.
+export function itemQuality(params: string[]): i64 {
+    for (let i: u32 = 1; i < params.length; i++) {
+        const param = params[i].trim();
+        if (!param.toLowerCase().startsWith("q")) { continue; }
+        if (!param.slice(1, param.chars()).trim().startsWith("=")) { continue; }
+        const value: string[] = param.split("=");
+        return quality(value[1]);
+    }
+    return 1000000;
+}
+
+/// The preferred supported language, or empty. The first of equal weights wins.
+export function acceptLanguage(header: string): string {
+    let best = "";
+    let weight: i64 = 0;
+    if (const items: string[] = header.split(",")) {
+        for (const item of items) {
+            if (weight === 1000000) { break; }
+            if (const params: string[] = item.split(";")) {
+                const tag = locale(params[0]);
+                const q = itemQuality(params);
+                if (tag !== "" && q > weight && q <= 1000000) {
+                    best = tag;
+                    weight = q;
+                }
+            } else {
+                continue;
+            }
+        }
+    } else {
+        return "";
+    }
+    return best;
+}
+
+/// Choose the message for an error. Only catalog keys pass through unchanged.
+export function errorText(error: string, known: boolean): ErrorText {
+    if (error === "Use 12–256 password characters") { return { key: "passwordLengthError", first: "", second: "" }; }
+    if (known) { return { key: error, first: "", second: "" }; }
+    if (error.startsWith("Expected integer between ")) {
+        const range: string[] = error.stripPrefix("Expected integer between ").split(" and ");
+        const min = range[0] ?? "";
+        const max = range[1] ?? "";
+        if (range.length === 2 && only(min, "0123456789") && only(max, "0123456789")) {
+            return { key: "Expected integer between {{min}} and {{max}}", first: min, second: max };
+        }
+    }
+    if (error.startsWith("Expected ")) {
+        return { key: "Expected {{options}}", first: error.stripPrefix("Expected "), second: "" };
+    }
+    return { key: "requestFailed", first: "", second: "" };
+}
+
+/// Turn a plain date or wall clock into a UTC instant. Other values give empty text.
+export function calendarInstant(text: string): string {
+    if (shaped(text, "0000-00-00")) { return text + "T12:00:00Z"; }
+    return shaped(text, "00:00") ? `2000-01-01T${text}:00Z` : "";
+}
+
+/// Express a distance in milliseconds with its largest whole unit.
+export function relativeTime(ms: i64): string {
+    const size = Math.abs(ms);
+    if (size >= 86400000) { return `${rounded(ms, 86400000)} day`; }
+    if (size >= 3600000) { return `${rounded(ms, 3600000)} hour`; }
+    if (size >= 60000) { return `${rounded(ms, 60000)} minute`; }
+    return `${rounded(ms, 1000)} second`;
+}
+
+export function languageCommand(op: string, a: string[]): Answer {
+    if (op === "language.intl") { return answer(intlLocale(a[0])); }
+    if (op === "language.timeWord") { return answer(timeWord(a[0])); }
+    if (op === "language.accept") { return answer(acceptLanguage(a[0])); }
+    if (op === "language.error") { return answer(JSON.stringify(errorText(a[0], flag(a, 1)))); }
+    if (op === "language.calendar") { return answer(calendarInstant(a[0])); }
+    if (op === "language.relative") { return answer(relativeTime(int(a, 0))); }
+    return unhandled();
+}
