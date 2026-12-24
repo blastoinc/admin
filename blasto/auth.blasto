@@ -109,6 +109,8 @@ export function serviceVerdict(matches: boolean, browser: boolean): string {
 export function authCommand(op: string, a: string[]): Answer {
     if (op === "auth.cookie") { return answer(cookieValue(a[0], a[1])); }
     if (op === "auth.sessionId") { return answer(sessionId(a[0])); }
+    // Seconds an owner session and its cookie stay valid. Both end together.
+    if (op === "auth.sessionLifetime") { return answer("43200"); }
     if (op === "auth.setCookie") { return answer(setCookie(a[0], a[1], int(a, 2), flag(a, 3))); }
     if (op === "auth.bearer") { return answer(bearer(a[0])); }
     if (op === "auth.valid") { return answer(sessionValid(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3)).toString()); }

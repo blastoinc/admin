@@ -66,9 +66,10 @@ export interface Owner {
   pending?: string;
   generation: string;
 }
-const lifetime = 43200; // Seconds. The session record and its cookie end together.
+// Seconds. The session record and its cookie end together.
+const lifetime = () => Number(call("auth.sessionLifetime"));
 export function sessionCookie(id: string, secure: boolean) {
-  return call("auth.setCookie", "blasto_session", id, lifetime, secure);
+  return call("auth.setCookie", "blasto_session", id, lifetime(), secure);
 }
 /** Counts a password attempt. Returns its bucket to clear after success, or nothing over the limit. */
 export function attempt(store: KeyValues) {
@@ -100,7 +101,7 @@ export async function authenticate(
       if (s.until <= Date.now() || k === "session:" + id) store.delete(k);
     store.put("session:" + sid, {
       generation: user.generation,
-      until: Date.now() + lifetime * 1000,
+      until: Date.now() + lifetime() * 1000,
     });
     return {
       cookie: sessionCookie(sid, secure),
