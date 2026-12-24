@@ -97,6 +97,9 @@ export function billingField(group: string, name: string, whole: boolean, value:
 /// Customers pay the annual seat price. The monthly one is its rounded twelfth.
 export function monthlySeat(annual: i64): i64 { return rounded(annual, 12); }
 
+/// The annual seat price for a monthly equivalent, when only the monthly price is given.
+export function annualSeat(monthly: i64): i64 { return monthly * 12; }
+
 export function changeVerdict(method: string, exists: boolean): string {
     if (method === "POST") { return need(!exists, "Duplicate ID", 409); }
     return need(exists, "Unknown ID", 404);
@@ -201,6 +204,7 @@ export function billingCommand(op: string, a: string[]): Answer {
     if (op === "billing.available") { return answer(availability(int(a, 0), a.slice(1, a.length))); }
     if (op === "billing.field") { return answer(billingField(a[0], a[1], flag(a, 2), int(a, 3))); }
     if (op === "billing.ordered") { return answer(need(int(a, 0) <= int(a, 1), "The minimum cannot exceed the maximum", 400)); }
+    if (op === "billing.annualSeat") { return answer(annualSeat(int(a, 0)).toString()); }
     if (op === "billing.monthlySeat") { return answer(monthlySeat(int(a, 0)).toString()); }
     if (op === "billing.seatPrices") {
         return answer(need(monthlySeat(int(a, 0)) === int(a, 1), "The monthly and annual seat prices do not match", 400));

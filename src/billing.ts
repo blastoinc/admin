@@ -146,7 +146,7 @@ export function updateTiers(old: Tiers, b: Body): Tiers {
   // Both names describe one price. The annual amount is what customers pay.
   if (monthly_equivalent_cents !== undefined) {
     const monthly = editable("enterprise", "monthly_equivalent_cents", monthly_equivalent_cents);
-    fields.annual_seat_cents ??= monthly * 12;
+    fields.annual_seat_cents ??= Number(call("billing.annualSeat", monthly));
     rule("billing.seatPrices", editable("enterprise", "annual_seat_cents", fields.annual_seat_cents), monthly);
   }
   const enterprise = integers("enterprise", old.enterprise, fields);

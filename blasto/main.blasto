@@ -469,6 +469,7 @@ test(command("billing.defaults", [""]).includes("pricing_version") === true);
 test(command("billing.interval", ["enterprise", "true", "monthly"]) === no("Enterprise tier is billed annually only", 400));
 test(command("billing.interval", ["enterprise", "true", "annual"]) === yes());
 test(command("billing.monthlySeat", ["5900"]) === "492");
+test(command("billing.annualSeat", ["5900"]) === "70800");
 test(command("billing.trial", ["trial_extension", "7", "14"]) === "21");
 test(command("field.boolean", ["true"]) === yes());
 test(command("field.boolean", ["false"]) === no("Expected boolean", 400));
