@@ -1,0 +1,22 @@
+import { unhandled } from "./command.blasto";
+
+export function mailText(subject: string, content: string, url: string): string {
+    const link = url === "" ? "https://admin.blasto.dev" : url;
+    return `${subject}\n\n${content}\n\n${link}`;
+}
+
+export function mailHtml(text: string): string {
+    const safe = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    return `<pre style="white-space:pre-wrap;overflow-wrap:anywhere">${safe}</pre>`;
+}
+
+export function mailSender(configured: string): string {
+    return configured === "" ? "admin@blasto.dev" : configured;
+}
+
+export function mailCommand(op: string, a: string[]): string {
+    if (op === "mail.text") { return mailText(a[0], a[1], a[2]); }
+    if (op === "mail.html") { return mailHtml(a[0]); }
+    if (op === "mail.sender") { return mailSender(a[0]); }
+    return unhandled();
+}

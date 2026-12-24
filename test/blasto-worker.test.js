@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
 import { register } from "node:module";
 
 register("../scripts/loader.mjs", import.meta.url);
 const { invoke } = await import("../src/blasto-runtime.ts");
 const { default: worker, AdminDO } = await import("../src/index.ts");
+const { call, Failure, rule } = await import("../src/rules.ts");
+const { licenseStates } = await import("../src/licensing.ts");
+const { availability } = await import("../src/billing.ts");
 
 test("WASI runs isolated commands, normalizes inputs and rejects malformed arguments", () => {
   assert.equal(invoke("locale", "ES-mx"), "es");
@@ -154,4 +158,50 @@ test("Worker serves health, dispatches discovery and requires an owner for quote
     setup_tier: "standard",
   });
   assert.equal(enterprise.first_year_total_cents, 2520000);
+});
+
+test("every rule that TypeScript calls exists in Blasto, and every Blasto rule is called", async () => {
+  const read = async (folder, pattern) => {
+    const root = new URL(folder, import.meta.url);
+    const names = (await readdir(root)).filter((name) => pattern.test(name));
+    return (await Promise.all(names.map((name) => readFile(new URL(name, root), "utf8")))).join("\n");
+  };
+  const source = await read("../src/", /\.ts$/) + await read("../src/adapters/", /\.ts$/);
+  const program = await read("../blasto/", /\.blasto$/);
+  const called = new Set([...source.matchAll(
+    /\b(?:call|command|flag|read|recall|rule|invoke)(?:<[^(]*>)?\(\s*"([a-z]+\.\w+)"/g)].map((m) => m[1]));
+  const defined = new Set([...program.matchAll(/op === "([a-z]+\.\w+)"/g)].map((m) => m[1]));
+  assert.ok(called.size > 80);
+  assert.deepEqual([...called].filter((op) => !defined.has(op)), []);
+  assert.deepEqual([...defined].filter((op) => !called.has(op)), []);
+  // An unknown command must fail instead of looking like an empty answer.
+  assert.throws(() => call("auth.unknown", ""), /Missing output/);
+  assert.throws(() => call("unknown.command", ""), /Missing output/);
+});
+
+test("the bridge passes awkward facts safely and turns refusals into API errors", () => {
+  assert.equal(call("mail.sender", "a\ud800\"\\ud800\n\0é😀"), "a\ufffd\"\\ud800\n\0é😀");
+  assert.equal(call("limit.attempt", NaN, NaN, Infinity), "1");
+  assert.equal(call("limit.attempt", Infinity, 9.9, 1), "10");
+  assert.throws(() => call("mail.sender", undefined), /Missing fact/);
+  assert.throws(() => rule("auth.gate", "GET /api/admin/audit", true, false, false),
+    (error) => error instanceof Failure && error.status === 401 && error.message === "Sign in required");
+  assert.doesNotThrow(() => rule("auth.gate", "GET /api/admin/audit", true, true, false));
+  // A command that gives no verdict must not count as permission.
+  assert.throws(() => rule("limit.window", 0, "wait", "ip"), /Missing verdict/);
+});
+
+test("license batches keep their order beyond one Blasto call", () => {
+  const now = Date.now();
+  const rows = Array.from({ length: 1201 }, (_, i) => [
+    { plan: "trial", status: "active", expires_at: new Date(now + (i % 3 - 1) * 86400000).toISOString() },
+    i % 7 ? "active" : "",
+  ]);
+  const states = licenseStates(rows, now);
+  assert.equal(states.length, rows.length);
+  assert.ok(states.every((state, i) => state.valid === (i % 7 > 0 && i % 3 === 2)));
+  const open = availability(rows.map((_, i) => ({
+    active: i % 2 === 0, expires_at: null, max_redemptions: i % 5 ? null : 1, redemptions_count: 1,
+  })));
+  assert.ok(open.length === rows.length && open.every((value, i) => value === (i % 2 === 0 && i % 5 > 0)));
 });

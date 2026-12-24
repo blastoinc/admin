@@ -3,11 +3,12 @@
 // error that escapes the gate resets the Durable Object.
 import type { KeyValues } from "./adapters/storage.ts";
 import { attempt, bytes, equal, sessionCookie, token } from "./auth.ts";
-import { check, Failure, type Body } from "./input.ts";
+import { check, declaredSize, Failure, type Body } from "./input.ts";
 import { errorMessage, translate } from "./i18n.ts";
 import { DEFAULT_LANGUAGE, negotiatedLanguage } from "./languages.ts";
 import { decode, encode } from "./licensing.ts";
 import { checksum } from "./migrations.ts";
+import { call as command, flag, rule } from "./rules.ts";
 import { switcherApps } from "./app-switcher.ts";
 import { authCardStyles, authErrorStyles, pageStart, themeScriptSource } from "./page-shell.ts";
 import { renderTopbar, topbarScript, topbarScriptSource } from "./topbar.ts";
@@ -27,8 +28,7 @@ export interface SsoConfig {
   BLASTO_LOCAL_MODE?: string;
 }
 export type Run = <T>(fn: () => Promise<T>) => Promise<T>;
-const themes = ["system", "light", "dark"] as const;
-type Theme = typeof themes[number];
+type Theme = "system" | "light" | "dark";
 type User = {
   sub: string;
   username: string | null;
@@ -44,9 +44,8 @@ type Jwk = JsonWebKey & { kid?: string };
 export const ssoPath = "/api/auth/sso/";
 const stateName = "blasto_sso_state";
 const logoutEvent = "http://schemas.openid.net/event/backchannel-logout";
-const operatorRequired = "Operator permission required in Blasto Core";
+const operatorRequired = command("sso.operatorRequired");
 const lifetime = 43200000; // Matches the session cookie.
-const recheckAfter = 15000;
 const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const direct: Run = (fn) => fn();
 
@@ -54,11 +53,11 @@ const text = (value: unknown) =>
   typeof value === "string" && value && value.length <= 256 ? value : null;
 const clientId = (env: SsoConfig) => env.CORE_SSO_CLIENT_ID || "admin";
 const cookie = (request: Request, name: string) =>
-  request.headers.get("cookie")?.split(";").map((part) => part.trim())
-    .find((part) => part.startsWith(name + "="))?.slice(name.length + 1);
+  command("auth.cookie", request.headers.get("cookie") ?? "", name);
 const stateCookie = (value: string, secure: boolean) =>
-  `${stateName}=${value}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${value ? 300 : 0}${secure ? "; Secure" : ""}`;
-const themeOf = (value: unknown) => themes.find((theme) => theme === value);
+  command("auth.setCookie", stateName, value, 300, secure);
+const themeOf = (value: unknown) =>
+  (typeof value === "string" && command("sso.theme", value) as Theme) || undefined;
 const publicUser = ({ sub, username, email, role, permissions, theme_preference }: User): User =>
   ({ sub, username, email, role, permissions, ...(theme_preference && { theme_preference }) });
 const revokedKey = (sid: string) => "revoked_sid:" + sid;
@@ -70,12 +69,9 @@ function coreUrl(env: SsoConfig) {
   } catch {
     /* Reported below. A bad setting must not fall back to local sign-in. */
   }
-  check(
-    url && (url.protocol === "https:" || ["localhost", "127.0.0.1"].includes(url.hostname)),
-    "SSO_UNAVAILABLE",
-    503,
-  );
-  return (url.origin + url.pathname).replace(/\/+$/, "");
+  const issuer = url && command("sso.issuer", url.protocol, url.hostname, url.origin, url.pathname);
+  check(issuer, "SSO_UNAVAILABLE", 503);
+  return issuer;
 }
 const logoutUrl = (env: SsoConfig, origin: string) =>
   coreUrl(env) + "/logout?post_logout_redirect_uri=" + encodeURIComponent(origin + "/");
@@ -120,8 +116,7 @@ async function signingKey(env: SsoConfig, kid: unknown) {
     ? jwks.keys.find((key) => key.kid === kid && key.kty === "RSA")
     : undefined;
   const age = jwks?.url === url ? Date.now() - jwks.at : Infinity;
-  // An unknown key may be new. The pause keeps forged tokens from flooding Core.
-  if (age > 600000 || (!find() && age > 10000)) {
+  if (flag("sso.keysStale", age, !!find())) {
     const { ok, data } = await call(env, "/.well-known/jwks.json");
     check(ok && Array.isArray(data.keys), "SSO_UNAVAILABLE", 503);
     jwks = { url, keys: data.keys as Jwk[], at: Date.now() };
@@ -137,14 +132,11 @@ async function verifyToken(env: SsoConfig, value: unknown, type: "JWT" | "logout
     check(parts.length === 3);
     const [header, claims] = parts.slice(0, 2)
       .map((part) => JSON.parse(new TextDecoder().decode(decode(part))) as Body);
-    const now = Date.now() / 1000;
-    check(
-      header.alg === "RS256" && !("crit" in header) &&
-        (header.typ === type || (type === "JWT" && header.typ === undefined)) &&
-        claims.iss === coreUrl(env) && [claims.aud].flat().includes(clientId(env)) &&
-        typeof claims.exp === "number" && claims.exp > now - 30 &&
-        typeof claims.iat === "number" && claims.iat <= now + 30,
-    );
+    check(typeof claims.exp === "number" && typeof claims.iat === "number");
+    check(header.typ === undefined || (header.typ && typeof header.typ === "string"));
+    check(flag("sso.claims", header.alg === "RS256" ? "RS256" : "", "crit" in header, header.typ ?? "", type,
+      claims.iss === coreUrl(env), [claims.aud].flat().includes(clientId(env)),
+      claims.exp * 1000, claims.iat * 1000, Date.now()));
     const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const key = await crypto.subtle.importKey(
       "jwk", await signingKey(env, header.kid), algorithm, false, ["verify"],
@@ -175,23 +167,15 @@ async function introspect(env: SsoConfig, sid: string, sub: string) {
     permissions,
     theme_preference: themeOf(data.theme_preference),
   };
-  const operator = data.core_role === "owner" ||
-    data.app_role === "admin" || data.app_role === "operator" ||
-    ["admin:read", "admin:operate", "admin:admin"].some((item) => permissions.includes(item));
+  const operator = flag("sso.operator", text(data.core_role) ?? "", text(data.app_role) ?? "",
+    // Only Admin permissions count here. Core may send many others.
+    ...permissions.filter((item) => item.startsWith("admin:")).slice(0, 1000));
   return { user, operator };
 }
 
 async function exchange(env: SsoConfig, fields: Record<string, string>, refused: string) {
   const { ok, status, data } = await call(env, "/token", fields);
-  check(
-    status < 500 &&
-      !["invalid_client", "unauthorized_client", "unsupported_grant_type"].includes(String(data.error)),
-    "SSO_UNAVAILABLE",
-    503,
-  );
-  check(status !== 429, "RATE_LIMITED", 429);
-  check(status !== 403 && data.error !== "access_denied", operatorRequired, 403);
-  check(ok, refused, 401);
+  rule("sso.exchange", status, text(data.error) ?? "", ok, refused);
   return data;
 }
 /** Starts a local session tied to the Core session behind these tokens. Operators only. */
@@ -201,7 +185,7 @@ async function signIn(tokens: Body, store: KeyValues, env: SsoConfig, run: Run, 
   check(sid && sub && (nonce === undefined || claims.nonce === nonce), "SSO_FAILED");
   const found = await introspect(env, sid, sub);
   check(found, "SSO_FAILED", 401);
-  check(found.operator, operatorRequired, 403);
+  rule("sso.admit", found.operator);
   const { user } = found;
   const id = token();
   const key = "session:" + await checksum(id);
@@ -249,12 +233,10 @@ export async function handleCallback(
   const { origin, searchParams: query } = new URL(request.url);
   let response: Response;
   try {
-    const [state, nonce, verifier] = cookie(request, stateName)?.split(".") ?? [];
-    check(state && verifier && equal(bytes(state), bytes(query.get("state") ?? "")), "SSO_EXPIRED");
-    const error = query.get("error");
-    check(!error, "SSO_FAILED", error === "access_denied" ? 403 : 401);
-    const code = query.get("code");
-    check(code, "SSO_FAILED");
+    const [state, nonce, verifier = ""] = cookie(request, stateName).split(".");
+    const error = query.get("error") ?? "", code = query.get("code") ?? "";
+    const matches = !!state && !!verifier && equal(bytes(state), bytes(query.get("state") ?? ""));
+    rule("sso.callback", matches, error, !!error, !!code);
     const tokens = await exchange(env, {
       grant_type: "authorization_code",
       code,
@@ -325,20 +307,23 @@ export async function currentSession(
   if (!id) return;
   const key = "session:" + await checksum(id);
   const session = store.get<Session>(key);
-  if (!session?.core_sid || session.until <= Date.now() || store.get(revokedKey(session.core_sid)))
-    return;
+  if (!session || sessionState(store, session) === "none") return;
   return { ...session, key };
 }
+/** none, valid, or recheck when Core has to confirm the session again. */
+const sessionState = (store: KeyValues, { core_sid, until, checked_at }: Session) =>
+  command("sso.session", !!core_sid, !!core_sid && !!store.get(revokedKey(core_sid)),
+    until, checked_at, Date.now());
 /** Confirms with Core, at most every 15 seconds, that the session and permission still hold. */
 export async function validateSession(
   store: KeyValues, session: CoreSession, env: SsoConfig, run = direct,
 ) {
   const { key, core_sid, sub } = session;
   const ended = () => !!store.get(revokedKey(core_sid));
-  const known = await run(async () => ended());
-  if (!known && Date.now() - session.checked_at < recheckAfter) return true;
+  const state = await run(async () => sessionState(store, session));
+  if (state === "valid") return true;
   // An outage throws and keeps the session, so nobody gets in and nobody is signed out.
-  const found = known ? null : await introspect(env, core_sid, sub);
+  const found = state === "none" ? null : await introspect(env, core_sid, sub);
   return run(async () => {
     const saved = store.get<Session>(key);
     if (!saved) return false;
@@ -383,7 +368,7 @@ export async function profileTheme(
 /** Replaces `authenticate` inside the gate. `recheck` asks the caller to validate, then try again. */
 export async function authorize(store: KeyValues, request: Request, action: string) {
   const session = await currentSession(store, request);
-  if (session && Date.now() - session.checked_at >= recheckAfter) return { recheck: session };
+  if (session && sessionState(store, session) === "recheck") return { recheck: session };
   if (action === "GET /api/auth/session") {
     return {
       data: {
@@ -394,16 +379,15 @@ export async function authorize(store: KeyValues, request: Request, action: stri
       },
     };
   }
-  check(!/^POST \/api\/auth\/(setup$|totp\/)/.test(action), "SSO_MANAGED", 409);
-  check(session, "Sign in required", 401);
+  rule("sso.gate", action, !!session);
 }
 
 export async function handleBackchannelLogout(
   request: Request, store: KeyValues, env: SsoConfig, run = direct,
 ) {
-  check(Number(request.headers.get("content-length") || 0) <= 65536, "Payload too large", 413);
+  rule("request.size", declaredSize(request));
   const raw = await request.text();
-  check(raw.length <= 65536, "Payload too large", 413);
+  rule("request.size", raw.length);
   let logoutToken: unknown;
   if (request.headers.get("content-type")?.startsWith("application/json")) {
     try {

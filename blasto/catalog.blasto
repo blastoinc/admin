@@ -1,0 +1,204 @@
+import { need, refuse, flag, int, rounded, unhandled } from "./command.blasto";
+import { integerError, invalidField } from "./validation.blasto";
+import { period } from "./billing.blasto";
+
+/// A product price. The discount applies to annual billing.
+export interface PriceRow { id: string; monthly: i64; discount: i64; annual: i64; }
+
+/// A bundle price. A fixed price replaces the one computed from its products.
+export interface BundleRow {
+    products: string[];
+    fixed: boolean;
+    monthly: i64;
+    annual: i64;
+    discount: i64;
+}
+
+export interface PriceBook { discount: i64; products: PriceRow[]; bundles: BundleRow[]; }
+
+export function less(amount: i64, percent: i64): i64 { return rounded(amount * (100 - percent), 100); }
+
+/// Fill in annual product prices and every bundle price. The Team book also reports what a bundle saves.
+export function priceBook(book: PriceBook, team: boolean): string {
+    let products: PriceRow[] = [];
+    let bundles: BundleRow[] = [];
+    for (const row of book.products) {
+        products.push({ id: row.id, monthly: row.monthly, discount: row.discount, annual: period(row.monthly, true, row.discount) });
+    }
+    for (const bundle of book.bundles) {
+        let monthly: i64 = 0;
+        let annual: i64 = 0;
+        for (const row of products) {
+            if (bundle.products.includes(row.id)) {
+                monthly += row.monthly;
+                annual += row.annual;
+            }
+        }
+        const price = bundle.fixed ? bundle.monthly : less(monthly, bundle.discount);
+        const yearly = bundle.fixed ? period(bundle.monthly, true, book.discount) : less(annual, bundle.discount);
+        const saved = team && monthly > 0 ? rounded((monthly - price) * 100, monthly) : bundle.discount;
+        bundles.push({ products: bundle.products, fixed: bundle.fixed, monthly: price, annual: yearly, discount: saved });
+    }
+    const result: PriceBook = { discount: book.discount, products: products, bundles: bundles };
+    return JSON.stringify(result);
+}
+
+/// Check active, expiry, limit and use of deals or codes in groups of four. -1 means no limit.
+export function availability(now: i64, a: string[]): string {
+    let open: boolean[] = [];
+    for (let i: u32 = 0; i + 3 < a.length; i += 4) {
+        const expires = int(a, i + 1);
+        const max = int(a, i + 2);
+        open.push(flag(a, i) && (expires === -1 || expires > now) && (max === -1 || int(a, i + 3) < max));
+    }
+    return JSON.stringify(open);
+}
+
+/// Check an editable whole number. Fields outside this table cannot be changed.
+export function billingField(group: string, name: string, whole: boolean, value: i64): string {
+    const field = group + "." + name;
+    let min: i64 = 0;
+    let max: i64 = 0;
+    if (field === "policy.default_trial_days") { min = 1; max = 3650; }
+    if (field === "policy.annual_discount_pct") { max = 100; }
+    if (field === "policy.payment_offline_grace_days") { max = 365; }
+    if (field === "policy.grandfathering_months") { max = 120; }
+    if (field === "overage.per_seat_cents" || field === "overage.per_worker_cents") { max = 10000000; }
+    if (field === "refund.new_annual_refund_days") { max = 365; }
+    if (field === "team.min_seats" || field === "team.max_seats" || field === "enterprise.min_seats") { min = 1; max = 100000; }
+    if (field === "team.platform_fee_monthly_cents" || field === "team.worker_pack_monthly_cents") { max = 10000000; }
+    if (field === "team.platform_included_workers") { max = 1000; }
+    if (field === "team.included_workers_per_seat" || field === "enterprise.included_workers_per_seat") { max = 1000; }
+    if (field === "team.worker_pack_size" || field === "enterprise.worker_pack_size") { min = 1; max = 1000; }
+    if (field === "enterprise.monthly_equivalent_cents") { max = 10000000; }
+    if (field === "enterprise.annual_seat_cents") { max = 120000000; }
+    if (field === "enterprise.min_annual_cents" || field === "standard.cents") { max = 1000000000; }
+    if (field === "custom.min_cents" || field === "custom.max_cents") { max = 1000000000; }
+    return max === 0 ? refuse("Invalid input", 400) : invalidField(integerError(whole, value, min, max));
+}
+
+/// Customers pay the annual seat price. The monthly one is its rounded twelfth.
+export function monthlySeat(annual: i64): i64 { return rounded(annual, 12); }
+
+export function changeVerdict(method: string, exists: boolean): string {
+    if (method === "POST") { return need(!exists, "Duplicate ID", 409); }
+    return need(exists, "Unknown ID", 404);
+}
+
+export function removeVerdict(group: string, bundled: boolean, dealt: boolean): string {
+    if (group === "products" && bundled) { return refuse("Remove dependent bundles first", 400); }
+    return need(group === "deals" || !dealt, "Remove dependent deals first", 400);
+}
+
+/// The largest value of a deal. Free access has no value.
+export function dealLimit(type: string): i64 {
+    if (type === "lifetime_free_comp") { return 0; }
+    return type === "percent_off" ? 100 : 10000000;
+}
+
+export function stackingVerdict(
+    annual: boolean, bundled: boolean, override: boolean, deal: boolean, policy: boolean
+): string {
+    return need(!annual || !bundled || override || deal || policy,
+        "Promo codes cannot stack on bundle and annual discounts without an override", 400);
+}
+
+export function dealPrice(type: string, value: i64, price: i64, annual: boolean): i64 {
+    if (type === "percent_off") { return less(price, value); }
+    if (type === "fixed_amount_off") { return Math.max(0, price - value); }
+    if (type === "free_months") {
+        const months: i64 = annual ? 12 : 1;
+        return rounded(price * (months - Math.min(value, months)), months);
+    }
+    return type === "lifetime_free_comp" ? 0 : price;
+}
+
+export function trialDays(type: string, value: i64, included: i64): i64 {
+    return type === "trial_extension" ? included + value : included;
+}
+
+export function proration(price: i64, current: i64, remaining: i64, days: i64): i64 {
+    return rounded((price - current) * remaining, days);
+}
+
+export function intervalVerdict(tier: string, given: boolean, interval: string): string {
+    return need(tier !== "enterprise" || !given || interval === "annual", "Enterprise tier is billed annually only", 400);
+}
+
+/// A quote names one known bundle or a list of products. Enterprise includes its bundle.
+export function selectionVerdict(enterprise: boolean, given: boolean, known: boolean, items: boolean): string {
+    const wrong = enterprise ? items || (given && !known) : given && (items || !known);
+    return need(!wrong, "Choose one bundle or products", 400);
+}
+
+/// Replace the overage prices of pricing version 1 that were never changed.
+export function upgradedOverage(name: string, value: i64): i64 {
+    if (name === "per_seat_cents" && value === 500) { return 1500; }
+    return name === "per_worker_cents" && value === 200 ? 500 : value;
+}
+
+/// A bundle takes the new list price only when its old default discount was never changed.
+export function legacyBundle(id: string, discount: i64): boolean {
+    return (id === "builder" && discount === 10) || (id === "operations" && discount === 15) ||
+        (id === "complete" && discount === 25);
+}
+
+/// Records saved before the rename keep the old default name.
+export function bundleName(name: string): string { return name === "Complete bundle" ? "Complete Bundle" : name; }
+
+/// The catalog of a new installation, in cents.
+export function defaultCatalog(): string {
+    return `{"pricing_version":2,
+"policy":{"default_trial_days":14,"annual_discount_pct":20,"auto_proration":true,"payment_offline_grace_days":7,
+"allow_promo_stacking_on_bundle_annual":false,"grandfathering_months":12,
+"overage_policy":{"soft_warning":true,"per_seat_cents":1500,"per_worker_cents":500,"hard_lock":false},
+"refund_cancellation_policy":{"cancel_at_period_end":true,"new_annual_refund_days":14}},
+"tiers":{"solo":{"max_users":1,"included_workers":2},
+"team":{"min_seats":2,"max_seats":100,"platform_fee_monthly_cents":4900,"platform_included_workers":2,
+"included_workers_per_seat":2,"worker_pack_size":5,"worker_pack_monthly_cents":2500},
+"enterprise":{"billing_interval":"annual","included_bundle":"complete","monthly_equivalent_cents":5900,
+"annual_seat_cents":70800,"min_seats":25,"min_annual_cents":1770000,"included_workers_per_seat":2,"worker_pack_size":5,
+"volume_discount_threshold_seats":100,"volume_tiers":[{"min_seats":101,"max_seats":250,"discount_pct":10},
+{"min_seats":251,"max_seats":500,"discount_pct":15},{"min_seats":501,"max_seats":null,"discount_pct":20}],
+"setup_fees":{"standard":{"cents":750000,"description":"Cloudflare stack install, AI & VCS setup, Core SSO, user import, 2 trainings, 30 days launch support"},
+"custom":{"min_cents":1500000,"max_cents":2500000,"description":"Custom domain/network, Docker/Node hardened deploy, migration, custom guardrails, security review support"}}}},
+"products":[
+{"id":"vibe","name":"Blasto Vibe","monthly_cents":2900,"team_monthly_cents":2500,"annual_discount_pct":null,"description":""},
+{"id":"bots","name":"Blasto Bots","monthly_cents":3900,"team_monthly_cents":2900,"annual_discount_pct":null,"description":""},
+{"id":"pulse","name":"Blasto Pulse","monthly_cents":1900,"team_monthly_cents":1500,"annual_discount_pct":null,"description":"Real-world problem research tool"}],
+"bundles":[
+{"id":"builder","name":"Builder Bundle","products":["pulse","vibe"],"monthly_cents":3900,"team_monthly_cents":3500,"bundle_discount_pct":19},
+{"id":"operations","name":"Operations Bundle","products":["vibe","bots"],"monthly_cents":5500,"team_monthly_cents":4500,"bundle_discount_pct":19},
+{"id":"complete","name":"Complete Bundle","products":["pulse","vibe","bots","core"],"monthly_cents":6900,"team_monthly_cents":4900,"bundle_discount_pct":21}],
+"deals":[]}`;
+}
+
+export function billingCommand(op: string, a: string[]): string {
+    if (op === "billing.defaults") { return defaultCatalog(); }
+    if (op === "billing.annual") { return period(int(a, 0), true, int(a, 1)).toString(); }
+    if (op === "billing.prices") {
+        const book: PriceBook = JSON.parse(a[1]);
+        return priceBook(book, flag(a, 0));
+    }
+    if (op === "billing.available") { return availability(int(a, 0), a.slice(1, a.length)); }
+    if (op === "billing.field") { return billingField(a[0], a[1], flag(a, 2), int(a, 3)); }
+    if (op === "billing.ordered") { return need(int(a, 0) <= int(a, 1), "The minimum cannot exceed the maximum", 400); }
+    if (op === "billing.monthlySeat") { return monthlySeat(int(a, 0)).toString(); }
+    if (op === "billing.seatPrices") {
+        return need(monthlySeat(int(a, 0)) === int(a, 1), "The monthly and annual seat prices do not match", 400);
+    }
+    if (op === "billing.change") { return changeVerdict(a[0], flag(a, 1)); }
+    if (op === "billing.remove") { return removeVerdict(a[0], flag(a, 1), flag(a, 2)); }
+    if (op === "billing.contents") { return need(int(a, 0) >= 2, "Choose two commercial products", 400); }
+    if (op === "billing.dealLimit") { return dealLimit(a[0]).toString(); }
+    if (op === "billing.interval") { return intervalVerdict(a[0], flag(a, 1), a[2]); }
+    if (op === "billing.selection") { return selectionVerdict(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3)); }
+    if (op === "billing.stacking") { return stackingVerdict(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4)); }
+    if (op === "billing.deal") { return dealPrice(a[0], int(a, 1), int(a, 2), flag(a, 3)).toString(); }
+    if (op === "billing.trial") { return trialDays(a[0], int(a, 1), int(a, 2)).toString(); }
+    if (op === "billing.proration") { return proration(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString(); }
+    if (op === "billing.overage") { return upgradedOverage(a[0], int(a, 1)).toString(); }
+    if (op === "billing.legacy") { return legacyBundle(a[0], int(a, 1)).toString(); }
+    if (op === "billing.name") { return bundleName(a[0]); }
+    return unhandled();
+}

@@ -1,0 +1,82 @@
+import { need, refuse, flag, int, unhandled } from "./command.blasto";
+
+export function operatorRequired(): string { return "Operator permission required in Blasto Core"; }
+
+/// The Core issuer without a trailing slash, or empty when the setting is unsafe.
+export function issuer(protocol: string, hostname: string, origin: string, pathname: string): string {
+    if (protocol !== "https:" && hostname !== "localhost" && hostname !== "127.0.0.1") { return ""; }
+    let url = origin + pathname;
+    while (url.endsWith("/")) { url = url.stripSuffix("/"); }
+    return url;
+}
+
+/// Read the answer of the Core token endpoint.
+export function exchangeVerdict(status: i64, error: string, ok: boolean, refused: string): string {
+    if (status >= 500 || ["invalid_client", "unauthorized_client", "unsupported_grant_type"].includes(error)) {
+        return refuse("SSO_UNAVAILABLE", 503);
+    }
+    if (status === 429) { return refuse("RATE_LIMITED", 429); }
+    if (status === 403 || error === "access_denied") { return refuse(operatorRequired(), 403); }
+    return need(ok, refused, 401);
+}
+
+/// Core owners and people with an Admin role or permission can sign in.
+export function operator(coreRole: string, appRole: string, permissions: string[]): boolean {
+    if (coreRole === "owner" || appRole === "admin" || appRole === "operator") { return true; }
+    return permissions.some(item => item === "admin:read" || item === "admin:operate" || item === "admin:admin");
+}
+
+/// none, valid, or recheck when Core last confirmed the session 15 or more seconds ago.
+export function coreSession(found: boolean, revoked: boolean, until: i64, checked: i64, now: i64): string {
+    if (!found || revoked || until <= now) { return "none"; }
+    return now - checked >= 15000 ? "recheck" : "valid";
+}
+
+export function coreGate(action: string, signedIn: boolean): string {
+    if (action === "POST /api/auth/setup" || action.startsWith("POST /api/auth/totp/")) {
+        return refuse("SSO_MANAGED", 409);
+    }
+    return need(signedIn, "Sign in required", 401);
+}
+
+/// Allow 30 seconds of clock drift. All times are in milliseconds.
+export function claimsValid(
+    algorithm: string, critical: boolean, type: string, wanted: string,
+    issued: boolean, audience: boolean, expires: i64, since: i64, now: i64
+): boolean {
+    const typed = type === wanted || (wanted === "JWT" && type === "");
+    return algorithm === "RS256" && !critical && typed && issued && audience &&
+        expires > now - 30000 && since <= now + 30000;
+}
+
+export function callbackVerdict(matches: boolean, error: string, failed: boolean, code: boolean): string {
+    if (!matches) { return refuse("SSO_EXPIRED", 400); }
+    if (failed) { return refuse("SSO_FAILED", error === "access_denied" ? 403 : 401); }
+    return need(code, "SSO_FAILED", 400);
+}
+
+/// An unknown key may be new. The pause keeps forged tokens from flooding Core.
+export function keysStale(age: i64, known: boolean): boolean {
+    return age > 600000 || (!known && age > 10000);
+}
+
+export function theme(value: string): string {
+    return ["system", "light", "dark"].includes(value) ? value : "";
+}
+
+export function ssoCommand(op: string, a: string[]): string {
+    if (op === "sso.issuer") { return issuer(a[0], a[1], a[2], a[3]); }
+    if (op === "sso.operatorRequired") { return operatorRequired(); }
+    if (op === "sso.exchange") { return exchangeVerdict(int(a, 0), a[1], flag(a, 2), a[3]); }
+    if (op === "sso.operator") { return operator(a[0], a[1], a.slice(2, a.length)).toString(); }
+    if (op === "sso.admit") { return need(flag(a, 0), operatorRequired(), 403); }
+    if (op === "sso.session") { return coreSession(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3), int(a, 4)); }
+    if (op === "sso.gate") { return coreGate(a[0], flag(a, 1)); }
+    if (op === "sso.claims") {
+        return claimsValid(a[0], flag(a, 1), a[2], a[3], flag(a, 4), flag(a, 5), int(a, 6), int(a, 7), int(a, 8)).toString();
+    }
+    if (op === "sso.callback") { return callbackVerdict(flag(a, 0), a[1], flag(a, 2), flag(a, 3)); }
+    if (op === "sso.keysStale") { return keysStale(int(a, 0), flag(a, 1)).toString(); }
+    if (op === "sso.theme") { return theme(a[0]); }
+    return unhandled();
+}

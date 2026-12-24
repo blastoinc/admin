@@ -1,0 +1,51 @@
+import { int, unhandled } from "./command.blasto";
+
+/// A fixed window. The end sorts first in the key so stale windows can be reclaimed in order.
+export interface Window { key: string; end: i64; limit: i64; }
+
+export function allowance(rule: string): i64 {
+    if (rule === "wait" || rule === "installer-mail") { return 10; }
+    if (rule === "email" || rule === "installer-email") { return 5; }
+    if (rule === "redeem") { return 60; }
+    if (rule === "installer-start") { return 20; }
+    return 30;
+}
+
+export function windowMinutes(rule: string): i64 {
+    return rule === "wait" || rule === "email" || rule === "installer-email" ? 60 : 10;
+}
+
+export function rateWindow(now: i64, rule: string, subject: string): Window {
+    const size = windowMinutes(rule) * 60000;
+    const end = (now / size + 1) * size;
+    return { key: `signup-rate:${end}:${rule}:${subject}`, end: end, limit: allowance(rule) };
+}
+
+/// Seconds until the window ends when it is used up, or 0 when one more request fits.
+export function retryAfter(count: i64, limit: i64, end: i64, now: i64): i64 {
+    return count >= limit ? (end - now + 999) / 1000 : 0;
+}
+
+/// True for a key such as signup-rate:<end>:... whose time has come.
+export function ended(key: string, now: i64): boolean {
+    const parts: string[] = key.split(":");
+    if (const end = i64(parts[1])) { return end <= now; } else { return true; }
+}
+
+/// Two buckets alternate, so the count of the previous minute never carries over.
+export function attemptBucket(now: i64): string { return `attempt:${now / 60000 % 2}`; }
+
+/// The new attempt count, or 0 when ten attempts were already made.
+export function attemptCount(until: i64, count: i64, now: i64): i64 {
+    const used: i64 = until > now ? count : 0;
+    return used >= 10 ? 0 : used + 1;
+}
+
+export function limitCommand(op: string, a: string[]): string {
+    if (op === "limit.window") { return JSON.stringify(rateWindow(int(a, 0), a[1], a[2])); }
+    if (op === "limit.retry") { return retryAfter(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString(); }
+    if (op === "limit.ended") { return ended(a[0], int(a, 1)).toString(); }
+    if (op === "limit.bucket") { return attemptBucket(int(a, 0)); }
+    if (op === "limit.attempt") { return attemptCount(int(a, 0), int(a, 1), int(a, 2)).toString(); }
+    return unhandled();
+}

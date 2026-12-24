@@ -1,0 +1,122 @@
+import { need, allow, refuse, flag, int, only, padded, unhandled } from "./command.blasto";
+
+/// The value of the first cookie with this name, or empty.
+export function cookieValue(header: string, name: string): string {
+    if (const parts: string[] = header.split(";")) {
+        for (const part of parts) {
+            if (part.trim().startsWith(name + "=")) { return part.trim().stripPrefix(name + "="); }
+        }
+        return "";
+    } else {
+        return "";
+    }
+}
+
+export function sessionId(header: string): string {
+    if (const parts: string[] = header.split(";")) {
+        for (const part of parts) {
+            const id = part.trim().stripPrefix("blasto_session=");
+            if (id !== part.trim() && id.length === 64 && only(id, "abcdef0123456789")) { return id; }
+        }
+        return "";
+    } else {
+        return "";
+    }
+}
+
+/// An empty value removes the cookie.
+export function setCookie(name: string, value: string, seconds: i64, secure: boolean): string {
+    const age: i64 = value === "" ? 0 : seconds;
+    const suffix = secure ? "; Secure" : "";
+    return `${name}=${value}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${age}${suffix}`;
+}
+
+export function bearer(header: string): string {
+    if (!header.toLowerCase().startsWith("bearer ")) { return ""; }
+    let value = header.slice(7, header.chars());
+    while (value.startsWith(" ")) { value = value.stripPrefix(" "); }
+    return value;
+}
+
+export function sessionValid(found: boolean, sameGeneration: boolean, until: i64, now: i64): boolean {
+    return found && sameGeneration && until > now;
+}
+
+/// Who may use an owner sign-in route before any password or code is checked.
+export function authGate(action: string, configured: boolean, authenticated: boolean, factor: boolean): string {
+    if (action === "GET /api/auth/session") { return allow(); }
+    if (action === "POST /api/auth/setup") { return need(!configured, "Already configured", 409); }
+    if (action === "POST /api/auth/login") { return need(configured, "Setup required", 409); }
+    if (!authenticated) { return refuse("Sign in required", 401); }
+    return need(action !== "POST /api/auth/totp/setup" || !factor, "Already enabled", 400);
+}
+
+export function alphabet(kind: string): string {
+    return kind === "totp" ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" : "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+}
+
+/// Write random bytes as a code that people can type.
+export function randomCode(kind: string, bytes: string[]): string {
+    if (kind === "email") {
+        let n: i64 = 0;
+        for (const byte of bytes) { n = n * 256 + i64(byte); }
+        return padded((n % 100000000).toString(), 8);
+    }
+    let code = "";
+    for (const byte of bytes) { code += alphabet(kind).charAt(u32(byte) % 32); }
+    if (kind === "totp") { return code; }
+    const grouped = code.slice(0, 4) + "-" + code.slice(4, 8);
+    return kind === "invite" ? "BLASTO-" + grouped : grouped;
+}
+
+/// Decode a base32 secret into a JSON list of bytes. Leftover bits are dropped.
+export function secretBytes(secret: string): string {
+    let bytes: i64[] = [];
+    let value: i64 = 0;
+    let bits = 0;
+    for (let i: u32 = 0; i < secret.length; i++) {
+        const letter = secret.charAt(i);
+        let position: i64 = 0;
+        for (let j: u32 = 0; j < 32; j++) {
+            if (alphabet("totp").charAt(j) === letter) { position = i64(j); }
+        }
+        value = value * 32 + position;
+        bits += 5;
+        if (bits >= 8) {
+            bits -= 8;
+            let rest: i64 = 1;
+            for (let k = 0; k < bits; k++) { rest *= 2; }
+            bytes.push(value / rest);
+            value %= rest;
+        }
+    }
+    return JSON.stringify(bytes);
+}
+
+/// The six digits of RFC 4226 from an HMAC-SHA-1 value.
+export function totpDigits(mac: string[]): string {
+    const start = u32(mac[19]) % 16;
+    let n = i64(mac[start]) % 128;
+    for (let i: u32 = 1; i < 4; i++) { n = n * 256 + i64(mac[start + i]); }
+    return padded((n % 1000000).toString(), 6);
+}
+
+/// Server-to-server requests carry the shared secret and never come from a browser.
+export function serviceVerdict(matches: boolean, browser: boolean): string {
+    return need(matches && !browser, "INVITE_SERVICE_UNAUTHORIZED", 401);
+}
+
+export function authCommand(op: string, a: string[]): string {
+    if (op === "auth.cookie") { return cookieValue(a[0], a[1]); }
+    if (op === "auth.sessionId") { return sessionId(a[0]); }
+    if (op === "auth.setCookie") { return setCookie(a[0], a[1], int(a, 2), flag(a, 3)); }
+    if (op === "auth.bearer") { return bearer(a[0]); }
+    if (op === "auth.valid") { return sessionValid(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3)).toString(); }
+    if (op === "auth.gate") { return authGate(a[0], flag(a, 1), flag(a, 2), flag(a, 3)); }
+    if (op === "auth.code") { return randomCode(a[0], a.slice(1, a.length)); }
+    if (op === "auth.secretBytes") { return secretBytes(a[0]); }
+    if (op === "auth.totp") { return totpDigits(a); }
+    if (op === "auth.serviceReady") { return need(flag(a, 0), "INVITE_SERVICE_UNAVAILABLE", 503); }
+    if (op === "auth.service") { return serviceVerdict(flag(a, 0), flag(a, 1)); }
+    return unhandled();
+}

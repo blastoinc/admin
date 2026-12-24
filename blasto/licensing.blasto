@@ -1,0 +1,139 @@
+import { need, refuse, flag, int, unhandled } from "./command.blasto";
+
+export interface Entitlements {
+    products: string[];
+    max_users: i64;
+    max_workers: i64;
+    max_bots: i64;
+    max_projects: i64;
+    storage_gb: i64;
+    shared_spaces: boolean;
+    ai_features: boolean;
+}
+
+/// The included limits of a plan before the owner changes them.
+export function entitlements(plan: string, products: string[]): string {
+    let scale: i64 = 1;
+    if (plan === "trial" || plan === "pro") { scale = 5; }
+    if (plan === "team") { scale = 20; }
+    if (plan === "enterprise") { scale = 100; }
+    let included: string[] = [];
+    for (const product of products) { included.push(product); }
+    const limits: Entitlements = {
+        products: included, max_users: scale, max_workers: 2 * scale, max_bots: scale,
+        max_projects: 5 * scale, storage_gb: 10 * scale,
+        shared_spaces: scale > 1, ai_features: scale > 1 || plan === "solo"
+    };
+    return JSON.stringify(limits);
+}
+
+/// A license with the status of its tenant. A missing tenant has an empty status.
+export interface LicenseRow {
+    plan: string;
+    status: string;
+    tenant_status: string;
+    expiring: boolean;
+    expires: i64;
+    now: i64;
+}
+
+export interface LicenseState {
+    status: string;
+    valid: boolean;
+    trial_days: i64;
+    grace: boolean;
+}
+
+/// The stricter of the tenant and license status, before expiry.
+export function combinedStatus(tenant: string, license: string): string {
+    if (tenant === "" || tenant === "revoked" || license === "revoked") { return "revoked"; }
+    return tenant === "suspended" || tenant === "suspended_unpaid" ? tenant : license;
+}
+
+/// trial_days is -1 when the license has no trial countdown.
+export function licenseState(row: LicenseRow): LicenseState {
+    const combined = combinedStatus(row.tenant_status, row.status);
+    const remaining = row.expires - row.now;
+    const status = combined === "active" && row.expiring && remaining <= 0 ? "expired" : combined;
+    const days: i64 = remaining > 0 ? (remaining + 86399999) / 86400000 : 0;
+    const paid = ["solo", "team", "enterprise", "pro"].includes(row.plan);
+    return {
+        status: status,
+        valid: status === "active",
+        trial_days: row.plan === "trial" && row.expiring ? days : -1,
+        grace: row.expiring && paid && (status === "active" || status === "expired")
+    };
+}
+
+export function licenseStates(rows: LicenseRow[]): string {
+    let states: LicenseState[] = [];
+    for (const row of rows) { states.push(licenseState(row)); }
+    return JSON.stringify(states);
+}
+
+/// The signed manifest reports every suspension as an unpaid one.
+export function manifestState(status: string): string {
+    return status === "suspended" ? "suspended_unpaid" : status;
+}
+
+export function offlineHours(whole: boolean, hours: i64): string {
+    return need(whole && hours >= 0 && hours <= 8760, "Internal error", 503);
+}
+
+/// Evaluate a verified manifest. Grace starts when a check-in is due and ends at the deadline.
+export function accessState(
+    access: string, state: string, issued: i64, expiring: boolean, expires: i64, due: i64, deadline: i64, now: i64
+): string {
+    const live = access === "active" && (state === "active" || state === "grace");
+    if (!live || issued > now || (expiring && now >= expires) || now >= deadline) { return "suspended_unpaid"; }
+    return now < due ? state : "grace";
+}
+
+/// Whether a license may be issued to this tenant. A new tenant has an empty status.
+export function tenantVerdict(status: string): string {
+    if (status === "suspended_unpaid") { return refuse("LICENSE_SUSPENDED", 402); }
+    return need(status !== "revoked" && status !== "suspended", "Tenant blocked", 403);
+}
+
+export function tenantStatus(current: string, plan: string): string {
+    if (current === "active") { return "active"; }
+    if (plan === "trial") { return "trial"; }
+    return plan === "free_comp" ? "comped" : "active";
+}
+
+export function redeemCode(plan: string, token: string): string {
+    const label = plan === "free_comp" ? "FREE" : plan.toUpperCase();
+    return `BLASTO-${label}-${token.slice(0, 24).toUpperCase()}`;
+}
+
+export function extendVerdict(current: string, plan: string, stored: string): string {
+    if (current === "suspended_unpaid") { return refuse("LICENSE_SUSPENDED", 402); }
+    return need(plan === "trial" && stored === "active", "Expected an active or expired trial", 400);
+}
+
+/// Tenants that keep access count as active and can use the app switcher.
+export function tenantActive(status: string): boolean {
+    return !["suspended", "suspended_unpaid", "revoked"].includes(status);
+}
+
+/// grant, hold for a suspension that hides earlier licenses, or skip.
+export function switcherGrant(valid: boolean, status: string): string {
+    if (valid) { return "grant"; }
+    return status === "suspended" || status === "suspended_unpaid" ? "hold" : "skip";
+}
+
+export function licenseCommand(op: string, a: string[]): string {
+    if (op === "license.entitlements") { return entitlements(a[0], a.slice(1, a.length)); }
+    if (op === "license.manifest") { return manifestState(a[0]); }
+    if (op === "license.offline") { return offlineHours(flag(a, 0), int(a, 1)); }
+    if (op === "license.access") {
+        return accessState(a[0], a[1], int(a, 2), flag(a, 3), int(a, 4), int(a, 5), int(a, 6), int(a, 7));
+    }
+    if (op === "license.tenant") { return tenantVerdict(a[0]); }
+    if (op === "license.tenantStatus") { return tenantStatus(a[0], a[1]); }
+    if (op === "license.code") { return redeemCode(a[0], a[1]); }
+    if (op === "license.extend") { return extendVerdict(a[0], a[1], a[2]); }
+    if (op === "license.tenantActive") { return tenantActive(a[0]).toString(); }
+    if (op === "license.switcher") { return switcherGrant(flag(a, 0), a[1]); }
+    return unhandled();
+}

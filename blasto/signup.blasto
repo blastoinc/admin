@@ -1,0 +1,40 @@
+import { need, refuse, flag, int, unhandled } from "./command.blasto";
+
+export function codeVerdict(given: boolean, isText: boolean, blank: boolean): string {
+    if (!given) { return refuse("INVITE_REQUIRED", 400); }
+    if (!isText) { return refuse("INVITE_INVALID", 404); }
+    return need(!blank, "INVITE_REQUIRED", 400);
+}
+
+export function inviteVerdict(
+    found: boolean, revoked: boolean, expiring: boolean, expires: i64, now: i64, uses: i64, max: i64
+): string {
+    if (!found) { return refuse("INVITE_INVALID", 404); }
+    if (revoked) { return refuse("INVITE_REVOKED", 410); }
+    if (expiring && expires <= now) { return refuse("INVITE_EXPIRED", 410); }
+    return need(uses < max, "INVITE_EXHAUSTED", 410);
+}
+
+/// Only one pending request per email. The index names it.
+export function pendingVerdict(status: string, indexed: string, id: string): string {
+    return need(status !== "pending" || indexed === "" || indexed === id, "Invalid input", 409);
+}
+
+export function pendingIndex(status: string, indexed: string, id: string): string {
+    if (status === "pending") { return "set"; }
+    return indexed === id ? "clear" : "keep";
+}
+
+/// People who are waiting or were invited can sign in to the installer.
+export function waiting(status: string): boolean { return status === "pending" || status === "approved"; }
+
+export function signupCommand(op: string, a: string[]): string {
+    if (op === "signup.code") { return codeVerdict(flag(a, 0), flag(a, 1), flag(a, 2)); }
+    if (op === "signup.invite") {
+        return inviteVerdict(flag(a, 0), flag(a, 1), flag(a, 2), int(a, 3), int(a, 4), int(a, 5), int(a, 6));
+    }
+    if (op === "signup.pending") { return pendingVerdict(a[0], a[1], a[2]); }
+    if (op === "signup.index") { return pendingIndex(a[0], a[1], a[2]); }
+    if (op === "signup.waiting") { return waiting(a[0]).toString(); }
+    return unhandled();
+}

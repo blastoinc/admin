@@ -1,0 +1,218 @@
+import { need, flag, int, only, unhandled } from "./command.blasto";
+
+/// A Core operation with its capability, permitted fields and returned fields.
+export interface TrustRoute { feature: string; fields: string; result: string; }
+
+/// One value of a request body. kind is text, blank, integer, decimal, number, list, object or other.
+export interface TrustField { name: string; kind: string; text: string; value: i64; }
+
+export function trustWords(name: string): string {
+    if (name === "risks") { return "read write_reversible high_risk"; }
+    if (name === "statuses") { return "pending approved denied consumed cancelled"; }
+    if (name === "surfaces") { return "api web desktop mobile admin carplay worker pulse vibe"; }
+    if (name === "metrics") { return "spend_usd tokens tool_calls outbound_actions"; }
+    if (name === "periods") { return "daily monthly"; }
+    if (name === "scopes") { return "user tenant bot"; }
+    if (name === "stopScopes") { return "user bot store org tenant global"; }
+    if (name === "targeted") { return "bot store org"; }
+    if (name === "signals") { return "error invariant"; }
+    return "risk_tiers approvals hard_caps audit undo scoped_leases secret_redaction kill_switch dry_run circuit_breakers";
+}
+
+export function listed(words: string, value: string): boolean {
+    const names: string[] = words.split(" ");
+    return value !== "" && names.includes(value);
+}
+
+export function trustContext(): string { return "bot_id task_id store_id org_id"; }
+
+export function auditFields(): string { return "actor bot tenant action risk_tier surface from to q limit"; }
+
+export function trustRow(feature: string, fields: string, result: string): TrustRoute {
+    return { feature: feature, fields: fields, result: result };
+}
+
+/// Look up "METHOD path" with :id in place of an ID. An empty feature means not found.
+export function trustRoute(key: string): TrustRoute {
+    if (key === "GET approvals") { return trustRow("approvals", "status bot user risk_tier", "approvals"); }
+    if (key === "POST approvals/:id/approve") { return trustRow("approvals", "reason", "approval"); }
+    if (key === "POST approvals/:id/deny") { return trustRow("approvals", "reason", "approval"); }
+    if (key === "GET caps") { return trustRow("hard_caps", "", "policies"); }
+    if (key === "PUT caps") { return trustRow("hard_caps", "scope bot_id daily monthly", "policy audit_id"); }
+    if (key === "GET usage") { return trustRow("hard_caps", "bot_id", "headroom alerts frozen"); }
+    if (key === "GET audit") { return trustRow("audit", auditFields(), "entries"); }
+    if (key === "GET audit/export") { return trustRow("audit", auditFields() + " format", "entries"); }
+    if (key === "POST audit/:id/undo") { return trustRow("undo", "reason", "undone audit_id"); }
+    if (key === "POST leases") {
+        return trustRow("scoped_leases", trustContext() + " scopes ttl_seconds", "lease lease_token audit_id");
+    }
+    if (key === "POST leases/verify") { return trustRow("scoped_leases", trustContext() + " scopes lease_token", "valid lease"); }
+    if (key === "POST leases/:id/revoke") { return trustRow("scoped_leases", "reason", "lease"); }
+    if (key === "GET kill-switch") { return trustRow("kill_switch", "", "paused stops"); }
+    if (key === "POST kill-switch/pause") { return trustRow("kill_switch", "scope scope_id reason", "stop drained"); }
+    if (key === "POST kill-switch/resume") { return trustRow("kill_switch", "scope scope_id reason", "resumed"); }
+    if (key === "GET breakers") { return trustRow("circuit_breakers", "", "rules alerts"); }
+    if (key === "PUT breakers") {
+        return trustRow("circuit_breakers", "bot_id service signal threshold window_seconds", "rule");
+    }
+    if (key === "POST breakers/:id/reset") { return trustRow("circuit_breakers", "reason", "rule"); }
+    if (key === "POST dry-run") {
+        return trustRow("dry_run", trustContext() + " action payload risk_tier usage approval_id lease_token",
+            "action risk_tier decision code approval headroom preview side_effects audit_id");
+    }
+    return trustRow("", "", "");
+}
+
+/// Every feature that the request needs must be on in Core.
+export function trustReady(
+    feature: boolean, undo: boolean, audit: boolean, risk: boolean, tiers: boolean,
+    lease: boolean, leases: boolean, approval: boolean, approvals: boolean
+): boolean {
+    return feature && (!undo || audit) && (!risk || tiers) && (!lease || leases) && (!approval || approvals);
+}
+
+/// Core must speak the contract that this client was written for.
+export function trustContract(ok: boolean, version: string, trust: string, base: string): boolean {
+    return ok && version === "2026-12-22" && trust === "v1" && base === "/api/trust";
+}
+
+/// Send credentials only to an HTTPS origin without credentials, path, query or fragment.
+export function trustOrigin(protocol: string, credentials: boolean, path: string, extra: boolean, token: boolean): boolean {
+    return protocol === "https:" && !credentials && path === "/" && !extra && token;
+}
+
+export function field(fields: TrustField[], name: string): TrustField {
+    return fields.find(row => row.name === name) ?? absent(name);
+}
+
+export function absent(name: string): TrustField { return { name: name, kind: "absent", text: "", value: 0 }; }
+
+export function filled(fields: TrustField[], name: string): boolean { return field(fields, name).kind === "text"; }
+
+export function given(fields: TrustField[], name: string): boolean { return field(fields, name).kind !== "absent"; }
+
+export function choiceOf(fields: TrustField[], name: string, words: string): boolean {
+    const row = field(fields, name);
+    return row.kind === "text" && listed(words, row.text);
+}
+
+/// A whole number from 1 to max.
+export function within(fields: TrustField[], name: string, max: i64): boolean {
+    const row = field(fields, name);
+    return row.kind === "integer" && row.value > 0 && row.value <= max;
+}
+
+/// Limits sit under names such as daily.tokens. Money allows six decimals, the rest are whole.
+export function metricsValid(fields: TrustField[], group: string): boolean {
+    if (!given(fields, group)) { return true; }
+    if (field(fields, group).kind !== "object") { return false; }
+    for (const row of fields) {
+        if (!row.name.startsWith(group + ".")) { continue; }
+        const metric = row.name.stripPrefix(group + ".");
+        const amount = row.kind === "integer" || (metric === "spend_usd" && row.kind === "decimal");
+        if (!listed(trustWords("metrics"), metric) || !amount || row.value < 0) { return false; }
+    }
+    return true;
+}
+
+export function leaseScope(text: string): boolean {
+    const parts: string[] = text.split(":");
+    const set = "abcdefghijklmnopqrstuvwxyz0123456789_-";
+    return parts.length === 2 && only(parts[0], set) && only(parts[1], set);
+}
+
+export function leaseValid(key: string, fields: TrustField[]): boolean {
+    if (!filled(fields, "bot_id") || !filled(fields, "task_id")) { return false; }
+    const scopes = field(fields, "scopes");
+    if (scopes.kind !== "list" || scopes.value < 1) { return false; }
+    for (const row of fields) {
+        if (row.name === "scopes.item" && (row.kind !== "text" || !leaseScope(row.text))) { return false; }
+    }
+    if (key === "leases/verify" && !filled(fields, "lease_token")) { return false; }
+    return !given(fields, "ttl_seconds") || within(fields, "ttl_seconds", 900);
+}
+
+/// Check a request body before it leaves Admin. names holds its own keys. A field such as
+/// daily.tokens describes a nested value, so a body key with that name is refused.
+export function trustBody(key: string, allowed: string, names: string[], fields: TrustField[]): boolean {
+    const contextual = trustContext() + " scope_id approval_id lease_token";
+    for (const name of names) {
+        if (!listed(allowed, name)) { return false; }
+        if (listed(contextual, name) && !filled(fields, name)) { return false; }
+    }
+    const reason = field(fields, "reason");
+    if (given(fields, "reason") && ((reason.kind !== "text" && reason.kind !== "blank") || reason.value > 1000)) { return false; }
+    if ((key.endsWith("/resume") || key.endsWith("/reset")) && reason.kind !== "text") { return false; }
+    if (key === "caps") {
+        const bot = field(fields, "scope").text === "bot";
+        return choiceOf(fields, "scope", trustWords("scopes")) && bot === given(fields, "bot_id") &&
+            metricsValid(fields, "daily") && metricsValid(fields, "monthly");
+    }
+    if (key === "leases" || key === "leases/verify") { return leaseValid(key, fields); }
+    if (key === "kill-switch/pause" || key === "kill-switch/resume") {
+        const targeted = listed(trustWords("targeted"), field(fields, "scope").text);
+        return choiceOf(fields, "scope", trustWords("stopScopes")) && targeted === given(fields, "scope_id");
+    }
+    if (key === "breakers") {
+        return filled(fields, "bot_id") && filled(fields, "service") && choiceOf(fields, "signal", trustWords("signals")) &&
+            within(fields, "threshold", 10000) && (!given(fields, "window_seconds") || within(fields, "window_seconds", 86400));
+    }
+    if (key === "dry-run") {
+        return filled(fields, "action") && (!given(fields, "risk_tier") || choiceOf(fields, "risk_tier", trustWords("risks"))) &&
+            metricsValid(fields, "usage") && (!given(fields, "payload") || field(fields, "payload").kind === "object");
+    }
+    return true;
+}
+
+/// One query parameter. dated tells whether the host can read the value as a date.
+export function queryField(name: string, value: string, dated: boolean): boolean {
+    if (value === "") { return false; }
+    if (name === "format") { return value === "csv" || value === "json"; }
+    if (name === "limit") {
+        if (!only(value, "0123456789")) { return false; }
+        if (const n = i64(value)) { return n >= 1 && n <= 1000; } else { return false; }
+    }
+    if (name === "risk_tier") { return listed(trustWords("risks"), value); }
+    if (name === "status") { return listed(trustWords("statuses"), value); }
+    if (name === "surface") { return listed(trustWords("surfaces"), value); }
+    if (name === "from" || name === "to") { return value.endsWith("Z") && dated; }
+    return true;
+}
+
+/// Check name, value and date triples. Each permitted name may appear once.
+export function trustQuery(allowed: string, a: string[]): boolean {
+    let seen: string[] = [];
+    for (let i: u32 = 0; i + 2 < a.length; i += 3) {
+        const name = a[i];
+        if (!listed(allowed, name) || seen.includes(name) || !queryField(name, a[i + 1], flag(a, i + 2))) { return false; }
+        seen.push(name);
+    }
+    return true;
+}
+
+/// What to do with a Core reply: pass, refuse with its own error, or upstream for anything unexpected.
+export function trustReply(version: string, status: i64, ok: boolean, failed: boolean, coded: boolean): string {
+    if (version !== "v1") { return "upstream"; }
+    if (status === 200 && ok) { return "pass"; }
+    return (status < 200 || status > 299) && failed && coded ? "refuse" : "upstream";
+}
+
+export function trustCommand(op: string, a: string[]): string {
+    if (op === "trust.words") { return trustWords(a[0]); }
+    if (op === "trust.route") { return JSON.stringify(trustRoute(a[0])); }
+    if (op === "trust.id") { return need(!["", ".", ".."].includes(a[0]), "Invalid ID", 400); }
+    if (op === "trust.principal") { return (!flag(a, 0) || a.slice(2, a.length).includes(a[1])).toString(); }
+    if (op === "trust.ready") {
+        return trustReady(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4), flag(a, 5), flag(a, 6), flag(a, 7), flag(a, 8)).toString();
+    }
+    if (op === "trust.contract") { return trustContract(flag(a, 0), a[1], a[2], a[3]).toString(); }
+    if (op === "trust.origin") { return trustOrigin(a[0], flag(a, 1), a[2], flag(a, 3), flag(a, 4)).toString(); }
+    if (op === "trust.query") { return need(trustQuery(a[0], a.slice(1, a.length)), "Invalid input", 400); }
+    if (op === "trust.body") {
+        const fields: TrustField[] = JSON.parse(a[2]);
+        return need(trustBody(a[0], a[1], a.slice(3, a.length), fields), "Invalid input", 400);
+    }
+    if (op === "trust.tagged") { return (a[0] !== "caps" && a[0] !== "breakers").toString(); }
+    if (op === "trust.reply") { return trustReply(a[0], int(a, 1), flag(a, 2), flag(a, 3), flag(a, 4)); }
+    return unhandled();
+}

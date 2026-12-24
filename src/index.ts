@@ -10,7 +10,7 @@ import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
-import { Failure } from "./input.ts";
+import { call, Failure } from "./rules.ts";
 import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
 import { switcherApps } from "./app-switcher.ts";
@@ -25,9 +25,10 @@ export interface Env extends Config, CoreConfig, SsoConfig {
 type MySql = (binding: Hyperdrive) => Promise<Session>;
 // Unset keeps all state in the Durable Object. An incomplete choice fails instead of falling back.
 function database({ BLASTO_DATABASE: choice, DB, HYPERDRIVE }: Env, mysql?: MySql): Connect | undefined {
-  if (!choice) return;
-  if (choice === "d1" && DB) return () => d1(DB);
-  if (choice === "hyperdrive" && HYPERDRIVE && mysql) return () => mysql(HYPERDRIVE);
+  const kind = call("request.workerDatabase", choice ?? "", !!DB, !!(HYPERDRIVE && mysql));
+  if (!kind) return;
+  if (kind === "d1" && DB) return () => d1(DB);
+  if (kind === "hyperdrive" && HYPERDRIVE && mysql) return () => mysql(HYPERDRIVE);
   return async () => {
     throw new Failure("DATABASE_NOT_CONFIGURED", 503);
   };
@@ -68,18 +69,13 @@ export class AdminDO {
   }
 }
 function html(body: string, language: Language, headers: Record<string, string> = {}, siteKey = "") {
-  const turnstile = siteKey ? " https://challenges.cloudflare.com" : "";
   return new Response(body, {
     headers: {
       ...headers,
       Vary: "Accept-Language, Cookie",
       "Content-Language": language,
       "Content-Type": "text/html;charset=utf-8",
-      "Content-Security-Policy":
-        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" + turnstile +
-        "; connect-src 'self'" + turnstile +
-        (siteKey ? "; frame-src https://challenges.cloudflare.com" : "") +
-        "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "Content-Security-Policy": call("request.pagePolicy", !!siteKey),
     },
   });
 }
@@ -87,7 +83,7 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
   const url = new URL(request.url);
   const { pathname: path, searchParams } = url;
   if (request.method === "GET" && path.startsWith("/app-icons/")) {
-    const icon = appIcons.get(/^\/app-icons\/([a-z-]+)\.svg$/.exec(path)?.[1] ?? "");
+    const icon = appIcons.get(call("route.icon", path));
     if (icon) return new Response(icon, { headers: {
       "Content-Type": "image/svg+xml",
       "Cache-Control": "public, max-age=86400",

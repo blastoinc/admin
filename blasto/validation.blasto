@@ -1,3 +1,5 @@
+import { need, flag, int, shaped, unhandled } from "./command.blasto";
+
 export function locale(tag: string): string {
     const primary = tag.trim().toLowerCase().split("-")[0] ?? "";
     return primary === "en" || primary === "es" ? primary : "";
@@ -38,4 +40,42 @@ export function email(raw: string): string {
         if ((domain.charAt(j) ?? "") === ".") { return address; }
     }
     return "";
+}
+
+export function textError(isText: boolean, trimmed: i64, length: i64, min: i64, max: i64): string {
+    return isText && trimmed >= min && length <= max ? "" : "Invalid text or missing required field";
+}
+
+export function integerError(whole: boolean, value: i64, min: i64, max: i64): string {
+    return whole && value >= min && value <= max ? "" : `Expected integer between ${min} and ${max}`;
+}
+
+export function choiceError(isText: boolean, value: string, options: string[]): string {
+    return isText && options.includes(value) ? "" : "Expected " + options.join(", ");
+}
+
+export function listError(isList: boolean, length: i64, distinct: i64): string {
+    return isList && length <= 100 && distinct === length ? "" : "Expected unique list";
+}
+
+export function passwordError(isText: boolean, length: i64): string {
+    return isText && length >= 12 && length <= 256 ? "" : "Use 12–256 password characters";
+}
+
+/// A calendar date, alone or followed by a time.
+export function dated(text: string): boolean {
+    return shaped(text.slice(0, 10), "0000-00-00") && (text.length === 10 || text.slice(10, 11) === "T");
+}
+
+export function invalidField(error: string): string { return need(error === "", error, 400); }
+
+export function fieldCommand(op: string, a: string[]): string {
+    if (op === "field.text") { return invalidField(textError(flag(a, 0), int(a, 1), int(a, 2), int(a, 3), int(a, 4))); }
+    if (op === "field.integer") { return invalidField(integerError(flag(a, 0), int(a, 1), int(a, 2), int(a, 3))); }
+    if (op === "field.boolean") { return need(flag(a, 0), "Expected boolean", 400); }
+    if (op === "field.choice") { return invalidField(choiceError(flag(a, 0), a[1], a.slice(2, a.length))); }
+    if (op === "field.list") { return invalidField(listError(flag(a, 0), int(a, 1), int(a, 2))); }
+    if (op === "field.password") { return invalidField(passwordError(flag(a, 0), int(a, 1))); }
+    if (op === "field.dated") { return need(dated(a[0]), "Invalid date", 400); }
+    return unhandled();
 }
