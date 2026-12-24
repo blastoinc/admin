@@ -136,3 +136,22 @@ Signed check-ins enforce expiry immediately. The legacy grace_until field applie
 ## Upgrade from v1 pricing
 
 Schema version 3 upgrades saved billing data once, after taking a snapshot. Custom products, bundles, deals and policy values stay. The original bundles move to the rounded prices only if their discount, contents and product prices were never changed. Overage rates still at the old $5 and $2 defaults move to $15 and $5. Restoring an older snapshot remains safe because Admin upgrades v1 data whenever it reads it.
+
+## Annual commercial invoices and purchase orders
+
+In **Commercial Invoices**, select **New annual invoice**, choose a tenant and optionally a license, and enter the amount in US cents. Record the purchase order number when available. The payment method can be a Stripe invoice, wire, ACH, purchase order or check. Admin records payment and access changes. It does not collect funds or send an invoice to the customer.
+
+Invoices open with Net 30 and activation on payment by default. Net 15, 30, 45 and 60 add that many 24-hour days to the issue timestamp. An explicit due date must be at or after issue. Invoice numbers are unique and generated when omitted.
+
+- **Mark paid** records payment for a draft, open or past-due invoice. Add the payment reference for reconciliation. A linked license gains 365 days from the later of payment processing time and its current expiry.
+- **At contract start** grants the same term when the invoice opens. Payment and repeated Stripe events cannot grant that term again.
+- **Void** closes a draft, open or past-due invoice. If it granted access at contract start, Admin suspends the license unless another paid invoice covers it.
+- **Mark uncollectible** closes an open or past-due invoice and suspends the linked license for nonpayment. A separate paid renewal can restore it.
+
+Invoice actions retain the deployed license key and never restore a revoked license. The invoice, license update and audit event are saved together. Recovery snapshots include invoices, so rolling back to a snapshot from before invoicing removes later invoice records.
+
+### Integration
+
+Use the owner session for `/api/admin/invoices`. List by `tenant_id`, `status` or `stripe_invoice_id`. POST to create, GET by ID to inspect, and POST to the ID followed by `/mark-paid`, `/void` or `/uncollectible`. Writes return the saved `invoice`. Lists return `invoices` and form options.
+
+Only POST `/api/admin/invoices/sync-stripe` also accepts a server bearer credential configured through `BLASTO_ADMIN_API_KEY`. Send normalized fields including `stripe_invoice_id` and `status`, plus `tenant_id` and `amount_cents` on first sync. Timestamps must include a time zone. Later syncs can update metadata, but cannot change the tenant, license or activation mode. Earlier states cannot replace paid, void or uncollectible, and an open event cannot reverse past due. Send trusted updates from an integration that has already processed the webhook delivery.

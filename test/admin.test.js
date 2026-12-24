@@ -1223,3 +1223,100 @@ test("signup invite list paginates newest first with validated bounds", async ()
   ])
     await api("admin/invites?" + query, undefined, 400);
 });
+
+test("annual invoices apply one term, preserve the key and enforce transitions", async () => {
+  const { api, setup } = client();
+  await setup();
+  const { license } = await api("admin/licenses", { email, plan: "trial" });
+  const base = "admin/invoices";
+  const data = { tenant_id: license.tenant_id, license_id: license.id, amount_cents: 9900, payment_method: "po",
+    issued_at: "2028-02-01T00:00:00Z", activation_mode: "on_contract_start", po_number: "PO 123" };
+  const current = async () => (await api("admin/licenses")).licenses[0];
+  const expiry = Date.parse(license.expires_at) + 365 * day;
+  const { invoice } = await api(base, data);
+  assert.match(invoice.invoice_number, /^INV-\d{4}-[A-Z0-9]{6}$/);
+  assert.equal(invoice.due_at, "2028-03-02T00:00:00.000Z");
+  assert.equal(Date.parse((await current()).expires_at), expiry);
+  const path = base + "/" + invoice.id;
+  assert.equal((await api(path)).invoice.po_number, "PO 123");
+  const paid = (await api(path + "/mark-paid", { payment_reference: "ref" })).invoice;
+  assert.equal(paid.status, "paid");
+  assert.equal(paid.payment_reference, "ref");
+  assert.equal(Date.parse((await current()).expires_at), expiry);
+  assert.equal((await current()).license_key, license.license_key);
+  for (const op of ["mark-paid", "void", "uncollectible"]) await api(path + "/" + op, {}, 409);
+  assert.equal((await api(base + "?status=open")).invoices.length, 0);
+  for (const bad of [{ amount_cents: 0 }, { amount_cents: 0.5 }, { amount_cents: "123" },
+    { currency: "eur" }, { net_terms: "net_16" }, { due_at: "2028-02-31T00:00:00Z" },
+    { payment_method: "cash" }, { hosted_invoice_url: "http://example.org" }, { invoice_number: "!!" }])
+    await api(base, { ...data, ...bad }, 400);
+  const second = (await api(base, { ...data, activation_mode: "on_payment" })).invoice;
+  await api(base + "/" + second.id + "/uncollectible", {});
+  assert.equal((await current()).license_status, "suspended_unpaid");
+  await api(base + "/" + second.id + "/mark-paid", {}, 409);
+  const third = (await api(base, { ...data, activation_mode: "on_payment" })).invoice;
+  await api(base + "/" + third.id + "/mark-paid", {});
+  assert.equal(Date.parse((await current()).expires_at), expiry + 365 * day);
+  assert.equal((await current()).license_status, "active");
+});
+
+test("Stripe sync accepts a scoped bearer, merges metadata and ignores delayed events", async () => {
+  const { api, setup, fetch } = client({ BLASTO_ADMIN_API_KEY: "fixture" });
+  await setup();
+  const { tenant } = await api("admin/tenants", { email });
+  const base = "admin/invoices", sync = base + "/sync-stripe";
+  const send = (path, data, key = "fixture") => fetch(new Request("https://admin.blasto.dev/api/" + path, {
+    method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  }));
+  const input = { tenant_id: tenant.id, stripe_invoice_id: "in_1", status: "open", days_until_due: 45,
+    amount_cents: 1200, hosted_invoice_url: "https://example.org/i" };
+  assert.equal((await send(sync, input, "wrong")).status, 401);
+  assert.equal((await send(base, input)).status, 401);
+  const first = (await (await send(sync, input)).json()).invoice;
+  assert.equal(first.net_terms, "net_45");
+  const update = { stripe_invoice_id: input.stripe_invoice_id, status: "paid" };
+  const paid = (await api(sync, update)).invoice;
+  assert.equal(paid.id, first.id);
+  assert.equal(paid.hosted_invoice_url, input.hosted_invoice_url);
+  for (const status of ["open", "past_due", "void"]) {
+    assert.deepEqual((await api(sync, { ...input, amount_cents: 12, status })).invoice, paid);
+  }
+  assert.equal((await api(base + "?stripe_invoice_id=in_1")).invoices.length, 1);
+  await api(sync, { ...input, status: "bad" }, 400);
+});
+
+test("void and Stripe updates respect tenant ownership, grants and permanent revocation", async () => {
+  const { api, setup } = client();
+  await setup();
+  const { license } = await api("admin/licenses", { email, plan: "trial" });
+  const base = "admin/invoices", sync = base + "/sync-stripe";
+  const current = async () => (await api("admin/licenses")).licenses[0];
+  const data = { tenant_id: license.tenant_id, license_id: license.id, amount_cents: 200,
+    payment_method: "ach", activation_mode: "on_contract_start", net_terms: "net_15" };
+  const other = (await api("admin/tenants", { email: "other@example.org" })).tenant;
+  await api(base, { ...data, tenant_id: other.id }, 400);
+  await api(base, { ...data, tenant_id: "missing" }, 404);
+  await api(base, { ...data, license_id: "missing" }, 404);
+  await api(base + "/missing", undefined, 404);
+  const first = (await api(base, data)).invoice;
+  await api(base + "/" + first.id + "/void", {});
+  assert.equal((await current()).license_status, "suspended_unpaid");
+  await api(base + "/" + first.id + "/mark-paid", {}, 409);
+  const stripe = { ...data, payment_method: "stripe_invoice", stripe_invoice_id: "in_sample", status: "open" };
+  await api(sync, stripe);
+  const expiry = (await current()).expires_at;
+  for (const status of ["past_due", "paid", "paid"]) await api(sync, { ...stripe, status });
+  assert.equal((await current()).expires_at, expiry);
+  const covered = (await api(base, data)).invoice;
+  await api(base + "/" + covered.id + "/void", {});
+  assert.equal((await current()).license_status, "active");
+  await api("admin/licenses/" + license.id + "/status", { status: "revoked" });
+  const revoked = await current();
+  const last = (await api(base, data)).invoice;
+  await api(base + "/" + last.id + "/mark-paid", {});
+  assert.equal((await current()).license_status, "revoked");
+  assert.equal((await current()).expires_at, revoked.expires_at);
+  const events = (await api("admin/audit")).audit.map(e => e.action);
+  for (const action of ["create", "sync", "mark-paid", "void"]) assert.ok(events.includes("invoice." + action));
+});

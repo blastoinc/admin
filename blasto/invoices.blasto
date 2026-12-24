@@ -1,0 +1,155 @@
+import { Answer, answer, unhandled, need, refuse, int, flag, only, wordChars, shaped } from "./command.blasto";
+
+export function invoiceActions(status: string): string {
+    if (status === "draft") { return `["mark-paid", "void"]`; }
+    if (status === "open" || status === "past_due") { return `["mark-paid", "void", "uncollectible"]`; }
+    return `[]`;
+}
+
+export function invoiceState(operation: string, before: string, requested: string): string {
+    if (operation === "invoice.create" || operation === "invoice.sync") {
+        const next = requested === "" && operation === "invoice.create" ? "open" : requested;
+        if (!["draft", "open", "past_due", "paid", "void", "uncollectible"].includes(next)) { return "invalid"; }
+        if (before === "") { return next; }
+        if (invoiceActions(before) === "[]" || next === "draft" ||
+            (before === "past_due" && next === "open")) { return before; }
+        return next;
+    }
+    const action = operation.stripPrefix("invoice.");
+    if (!["mark-paid", "void", "uncollectible"].includes(action)) { return "invalid"; }
+    if (!invoiceActions(before).includes(action)) { return "conflict"; }
+    return action === "mark-paid" ? "paid" : action;
+}
+
+// The bridge supplies the field type, parsed URL and calendar facts. Missing values
+// inherit stored metadata on Stripe updates. Contract identity stays fixed.
+export function invoiceField(a: string[]): string {
+    const name = a[0];
+    const kind = a[1];
+    const previous = a[3];
+    const sync = a[4] === "invoice.sync";
+    const missing = kind === "undefined";
+    if (!sync && a[4] !== "invoice.create" && !missing && !["paid_at", "payment_reference", "notes"].includes(name)) {
+        return refuse("Invalid input", 400);
+    }
+    const optional = ["license_id", "po_number", "stripe_invoice_id", "stripe_subscription_id",
+        "notes", "payment_reference", "hosted_invoice_url", "paid_at"].includes(name);
+    const numeric = name === "days_until_due" || name === "amount_cents";
+    if (!missing && !(optional && kind === "null") && kind !== (numeric ? "integer" : "string")) {
+        return refuse("Invalid input", 400);
+    }
+    let value = missing ? previous : a[2].trim();
+    if (!missing && !optional && value === "") { return refuse("Invalid input", 400); }
+    if (value.length > (name === "notes" ? 4000 : name === "hosted_invoice_url" ? 2048 : 128)) {
+        return refuse("Invalid input", 400);
+    }
+    if (flag(a, 5) && ["tenant_id", "license_id", "activation_mode"].includes(name) && value !== previous) {
+        return refuse("Invoice conflict", 409);
+    }
+    if (name === "due_at" && missing && (flag(a, 12) || flag(a, 13) || flag(a, 14))) { value = ""; }
+    if (name === "invoice_number") {
+        if (value === "") { value = "INV-" + a[6].slice(0, 4) + "-" + a[7].slice(0, 6).toUpperCase(); }
+        if (!only(value, wordChars() + "./") || !only(value.slice(0, 1), wordChars())) { return refuse("Invalid input", 400); }
+    }
+    if (name === "tenant_id" || name === "license_id" || name === "stripe_invoice_id" || name === "stripe_subscription_id") {
+        if ((value !== "" || name === "tenant_id" || (sync && name === "stripe_invoice_id")) &&
+            !only(value, wordChars())) { return refuse("Invalid input", 400); }
+    }
+    if (name === "payment_method") {
+        if (sync && !missing && value !== "stripe_invoice") { return refuse("Invalid input", 400); }
+        if (sync) { value = "stripe_invoice"; }
+        if (!["stripe_invoice", "wire", "ach", "po", "check"].includes(value)) { return refuse("Invalid input", 400); }
+    }
+    if (name === "activation_mode") {
+        if (value === "") { value = "on_payment"; }
+        if (!["on_payment", "on_contract_start"].includes(value)) { return refuse("Invalid input", 400); }
+    }
+    if (name === "currency" || name === "contract_term") {
+        const expected = name === "currency" ? "usd" : "annual";
+        if (value !== "" && value !== expected) { return refuse("Invalid input", 400); }
+        value = expected;
+    }
+    if (name === "amount_cents" && (value === "" || i64(value) <= 0)) { return refuse("Invalid input", 400); }
+    if (name === "hosted_invoice_url" && !missing && value !== "" &&
+        (!value.startsWith("https://") || a[8] !== "https:" || value.includes(" "))) { return refuse("Invalid input", 400); }
+    if (name === "paid_at" && previous !== "" && value === "") { value = previous; }
+    if (name === "issued_at" || name === "due_at" || name === "paid_at") {
+        if (name === "issued_at" && value === "") { value = a[6]; }
+        if (!missing && value !== "") {
+            if (!flag(a, 9) || !shaped(value.slice(0, 19), "0000-00-00T00:00:00") ||
+                !(value.endsWith("Z") || shaped(value.slice(-6, 100), "+00:00") || shaped(value.slice(-6, 100), "-00:00")) ||
+                value.slice(0, 10) !== a[10]) { return refuse("Invalid date", 400); }
+            value = a[11];
+        }
+    }
+    const fields: string[] = [value];
+    const values = JSON.stringify(fields);
+    return `{"error":"","status":200,"values":${values}}`;
+}
+
+export function invoiceTerms(terms: string, days: string, old: string, issued: i64, due: i64, supplied: boolean): string {
+    let net = terms;
+    if (net === "") { net = days !== "" ? "net_" + days : old === "" ? "net_30" : old; }
+    if (!["net_15", "net_30", "net_45", "net_60"].includes(net) ||
+        (days !== "" && net !== "net_" + days)) { return refuse("Invalid input", 400); }
+    const count = i64(net.stripPrefix("net_"));
+    const deadline = supplied ? due : issued + count * 86400000;
+    if (deadline < issued) { return refuse("Invalid date", 400); }
+    return `{"error":"","status":200,"net_terms":"${net}","days_until_due":${count},"deadline":${deadline}}`;
+}
+
+export function invoiceGrant(a: string[]): string {
+    const state = a[0];
+    const applied = flag(a, 2);
+    const current = a[3];
+    const expiry = int(a, 4);
+    const now = int(a, 5);
+    const saved = applied.toString();
+    const unchanged = `{"applied":${saved}}`;
+    if (current === "" || current === "revoked" || state === a[7]) { return unchanged; }
+    if (state === "paid" || (state === "open" && a[1] === "on_contract_start")) {
+        const start = expiry > now ? expiry : now;
+        if (applied) { return `{"status":"active","applied":true}`; }
+        const expires = start + 31536000000;
+        return `{"status":"active","applied":true,"expires":${expires}}`;
+    }
+    if (state === "uncollectible" || (state === "void" && applied && !flag(a, 6))) {
+        return `{"status":"suspended_unpaid","applied":${saved}}`;
+    }
+    return unchanged;
+}
+
+export function invoiceCommand(op: string, a: string[]): Answer {
+    if (op === "invoice.options") {
+        return answer(`{"methods":["po","stripe_invoice","wire","ach","check"],"terms":["net_30","net_15","net_45","net_60"],"modes":["on_payment","on_contract_start"]}`);
+    }
+    if (op === "invoice.service") { return answer((a[0] === "invoice.sync" && flag(a, 1) && flag(a, 2)).toString()); }
+    if (op === "invoice.actions") { return answer(invoiceActions(a[0])); }
+    if (op === "invoice.matches") {
+        return answer(((a[0] === "" || a[0] === a[3]) && (a[1] === "" || a[1] === a[4]) &&
+            (a[2] === "" || a[2] === a[5])).toString());
+    }
+    if (op === "invoice.lookupKey") { return answer(a[0] === "invoice.sync" ? "stripe_invoice_id" : "id"); }
+    if (op === "invoice.covered") { return answer((a[0] === "paid" && a[1] === a[2] && a[3] !== a[4]).toString()); }
+    if (op === "invoice.lookup") { return answer(need(flag(a, 0) || a[1] === "invoice.create" || a[1] === "invoice.sync", "Unknown invoice", 404)); }
+    if (op === "invoice.link") {
+        if (!flag(a, 0)) { return answer(refuse("Unknown tenant", 404)); }
+        if (a[1] !== "" && a[2] === "") { return answer(refuse("Unknown license", 404)); }
+        if (a[1] !== "" && a[2] !== a[3]) { return answer(refuse("Invalid input", 400)); }
+        return answer(need(!flag(a, 4) && !flag(a, 5), "Invoice conflict", 409));
+    }
+    if (op === "invoice.field") { return answer(invoiceField(a)); }
+    if (op === "invoice.terms") { return answer(invoiceTerms(a[0], a[1], a[2], int(a, 3), int(a, 4), flag(a, 5))); }
+    if (op === "invoice.state") {
+        const state = invoiceState(a[0], a[1], a[2]);
+        if (state === "invalid") { return answer(refuse("Invalid input", 400)); }
+        if (state === "conflict") { return answer(refuse("Invoice conflict", 409)); }
+        const ignore = a[0] === "invoice.sync" && a[2] !== state;
+        if (!ignore && state !== "paid" && a[3] !== "") { return answer(refuse("Invalid date", 400)); }
+        const paid = state === "paid" ? (a[3] === "" ? a[4] : a[3]) : "";
+        const skip = ignore.toString();
+        return answer(`{"error":"","status":200,"state":"${state}","paid":"${paid}","ignore":${skip}}`);
+    }
+    if (op === "invoice.grant") { return answer(invoiceGrant(a)); }
+    return unhandled();
+}

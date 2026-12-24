@@ -182,3 +182,32 @@ test("Core sign-in applies the profile theme, saves changes and reports a failed
   assert.deepEqual(page.requests.at(-1), ["PUT", "/api/profile/theme", '{"theme_preference":"light"}']);
   assert.ok(page.ui.calls.some(([, message]) => message === catalogs.en.themeLocal));
 });
+
+test("commercial invoices show localized amounts, available actions and submit annual orders", async () => {
+  const { click, elements, requests } = await dashboard({}, undefined, {
+    "GET /api/admin/invoices": {
+      options: { methods: ["po"], terms: ["net_30"], modes: ["on_payment"] },
+      invoices: [{ id: "i", invoice_number: "INV-2028-123456", po_number: "<order>", tenant_id: "t",
+        amount_cents: 1500, due_at: "2028-03-02T00:00:00Z", actions: ["mark-paid"], status: "draft",
+        payment_method: "po", net_terms: "net_30" }],
+    },
+    "GET /api/admin/tenants": { tenants: [{ id: "t", email: "owner@example.org", name: "Owner" }] },
+  });
+  await click("tab:9");
+  const html = elements["#root"].innerHTML;
+  assert.match(html, /INV-2028-123456/);
+  assert.match(html, /&lt;order&gt;/);
+  assert.match(html, /\$15.00/);
+  assert.match(html, /invoice:i:mark-paid/);
+  assert.doesNotMatch(html, /invoice:i:void|2028-03-02T/);
+  const form = { isConnected: true, querySelector: () => ({}), fields: { tenant_id: "t", amount_cents: "1500" } };
+  const modal = Object.assign(elements["#modal"], {
+    showModal() { this.open = true; }, close() { this.open = false; },
+    querySelector: () => form, replaceChildren() {},
+  });
+  await click("newInvoice");
+  assert.match(modal.innerHTML, /Net 30/);
+  await form.onsubmit({ preventDefault() {} });
+  const post = requests.find(([method, url]) => method === "POST" && url === "/api/admin/invoices");
+  assert.equal(JSON.parse(post[2]).amount_cents, 1500);
+});

@@ -21,7 +21,7 @@ export function rolloutStatus(component: string, crashes: i64, safe: boolean): s
 /// Snapshots hold license data only. Any other key marks a damaged or foreign snapshot.
 export function snapshotKey(key: string): boolean {
     return key === "billing" || key.startsWith("tenant:") || key.startsWith("license:") ||
-        key.startsWith("code:") || key.startsWith("audit:");
+        key.startsWith("invoice:") || key.startsWith("code:") || key.startsWith("audit:");
 }
 
 export function recoveryCommand(op: string, a: string[]): Answer {
