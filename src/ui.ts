@@ -1,4 +1,4 @@
-import { appSwitcherScript, appSwitcherStyles } from "./app-switcher-ui.ts";
+import { appSwitcherScript } from "./app-switcher-ui.ts";
 import { blastoUiScript } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import { pageStart } from "./page-shell.ts";
@@ -7,13 +7,13 @@ import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
+import type { SwitcherApp } from "./app-switcher.ts";
 
-export function renderHtml(language: Language, negotiated: boolean, siteKey = "") {
+export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = []) {
   return String.raw`${pageStart(language, "Blasto Admin")}
 <style>
 ${dashboardStyles}
 ${trustStyles}
-${appSwitcherStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
 <div id="root"></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog>
 <div id="blasto-toasts" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
@@ -64,6 +64,7 @@ const esc = (x) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {
@@ -300,16 +301,17 @@ async function start() {
 }
 async function display() {
   if (!security.authenticated && security.sso_enabled) {
-    root.innerHTML =
+    root.innerHTML = guestBar() +
       '<section class="panel auth">' +
       brand + switcher() +
       "<h1>" + t("login") + "</h1><p>" + t("ssoHelp") + "</p>" +
       authErrorBanner() +
       btn(t("ssoLogin"), "sso", true) +
       "</section>";
+    drawApps();
   } else if (!security.authenticated) {
     const setup = security.setup_required;
-    root.innerHTML =
+    root.innerHTML = guestBar() +
       '<section class="panel auth">' +
       brand + switcher() +
       "<h1>" +
@@ -335,6 +337,7 @@ async function display() {
       ) +
       "</section>";
     mountTurnstile($("form"), setup ? "setup" : "login");
+    drawApps();
     submit((b) => {
       b.totp = b.code;
       return api("auth/" + (setup ? "setup" : "login"), b);
@@ -633,17 +636,25 @@ const barButton = (id, target, label, path) =>
   '<button type="button" class="icon-btn" id="' + id + '" aria-controls="' + target + '" aria-expanded="false" aria-label="' + label +
   '"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="' +
   path + '"/></svg></button>';
+function guestBar() {
+  return '<header class="blasto-topbar"><div id="apps">' + staticMark + '</div>' +
+    '<div class="blasto-topbar-nav"></div><div class="blasto-topbar-end"></div></header>';
+}
 function header(tab, title) {
   const pages = (className) => tabs.map((label, i) =>
     '<button type="button" class="' + className + '" data-act="tab:' + i + '"' + (i === tab ? ' aria-current="page"' : "") + ">" +
     label + "</button>").join("");
   const user = security.user?.username || security.user?.email;
   return '<header class="blasto-topbar"><div id="apps">' + staticMark + '</div>' +
+    '<div class="blasto-topbar-nav">' +
     '<span class="topbar-title"><span class="title-module">' + t("module") + " · </span>" + title + "</span>" +
     '<nav class="topbar-nav" aria-label="' + t("pages") + '">' + pages("") + "</nav>" +
+    "</div>" +
+    '<div class="blasto-topbar-end">' +
     barButton("menu", "nav-sheet", t("menu"), "M4 7h16M4 12h16M4 17h16") +
     barButton("account", "account-sheet", t("account"), "M12 4a4 4 0 1 0 .01 0M4 21a8 8 0 0 1 16 0") +
-    "</header>" +
+    '<button type="button" class="blasto-topbar-signout" data-act="logout">' + t("logout") + "</button>" +
+    "</div></header>" +
     sheet("nav-sheet", t("menu"),
       '<div class="sheet-section"><p class="eyebrow">' + t("switcher_menu_label") + '</p><div id="sheet-apps"></div></div>' +
       '<nav class="sheet-section" aria-label="' + t("pages") + '"><p class="eyebrow">' + t("pages") + "</p>" + pages("nav-item") + "</nav>") +

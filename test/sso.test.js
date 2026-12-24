@@ -420,12 +420,18 @@ test("the theme follows the Core profile and falls back when Core does not offer
   assert.equal(c.count("/api/profile/theme"), count);
 });
 
-test("the sign-in error page allows only the theme script", async () => {
+test("the sign-in error page allows the theme and top bar scripts", async () => {
   const c = client();
   const response = await c.callback({ code: "x", state: "y" });
   const html = await response.text();
-  const code = html.split("<script>")[1].split("</script>")[0];
-  const hash = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(code))).toString("base64");
-  assert.equal(html.split("<script").length, 2);
-  assert.ok(response.headers.get("Content-Security-Policy").includes("script-src 'sha256-" + hash + "';"));
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  assert.equal(scripts.length, 2);
+  const hashes = await Promise.all(scripts.map(async (code) =>
+    Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(code))).toString("base64")));
+  const csp = response.headers.get("Content-Security-Policy");
+  for (const hash of hashes) assert.ok(csp.includes("'sha256-" + hash + "'"));
+  assert.match(html, /class="blasto-topbar"/);
+  assert.match(html, /aria-haspopup="menu"/);
+  assert.match(html, /Blasto Admin/);
+  assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
 });

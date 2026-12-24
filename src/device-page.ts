@@ -2,12 +2,14 @@ import { blastoUiScript } from "./blasto-ui.ts";
 import { catalogs, translate } from "./i18n.ts";
 import type { Language } from "./languages.ts";
 import { authCardStyles, authErrorStyles, pageStart, uiStrings } from "./page-shell.ts";
+import type { SwitcherApp } from "./app-switcher.ts";
+import { renderTopbar, topbarScript } from "./topbar.ts";
 
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 /** The page that the stack installer opens in the browser of the customer. */
-export function renderDevice(language: Language, requested: string, siteKey = "") {
+export function renderDevice(language: Language, requested: string, siteKey = "", apps: SwitcherApp[] = []) {
   const code = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(requested) ? requested : "";
   const t = (key: keyof typeof catalogs.en) => escape(translate(language, key));
   const languages = (Object.keys(catalogs) as Language[]).map((lang) => lang === language
@@ -43,7 +45,9 @@ input {
 footer { display: flex; justify-content: center; gap: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
 footer > * { display: inline-flex; align-items: center; min-height: 44px; }
 footer a { color: var(--blasto-accent-text); }
-</style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}</head><body><main class="auth">
+</style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}</head><body>
+${renderTopbar(language, apps)}
+<main class="auth">
 <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>Blasto</div>
 <section id="active"${code ? "" : " hidden"}>
 <h1>${t("installer.title")}</h1>
@@ -149,5 +153,6 @@ $("code-form").onsubmit = (event) => {
 };
 $("again").onclick = () => step(false);
 $("decline").onclick = () => send($("decline"), "decline", {}, null, undefined, () => finish("declined"));
+${topbarScript}
 </script></body></html>`;
 }

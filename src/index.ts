@@ -13,6 +13,7 @@ import { translate } from "./i18n.ts";
 import { Failure } from "./input.ts";
 import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
+import { switcherApps } from "./app-switcher.ts";
 import { turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts";
 export interface Env extends Config, CoreConfig, SsoConfig {
   BUCKET?: R2Bucket;
@@ -82,8 +83,9 @@ function html(body: string, language: Language, headers: Record<string, string> 
     },
   });
 }
-export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig = {}) {
-  const { pathname: path, searchParams } = new URL(request.url);
+export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & CoreConfig = {}) {
+  const url = new URL(request.url);
+  const { pathname: path, searchParams } = url;
   if (request.method === "GET" && path.startsWith("/app-icons/")) {
     const icon = appIcons.get(/^\/app-icons\/([a-z-]+)\.svg$/.exec(path)?.[1] ?? "");
     if (icon) return new Response(icon, { headers: {
@@ -98,12 +100,13 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
   const negotiated = negotiatedLanguage(request);
   const language = negotiated ?? DEFAULT_LANGUAGE;
   const siteKey = turnstileSiteKey(env);
+  const apps = switcherApps(env, url);
   if (route === "dashboard")
-    return html(renderHtml(language, !!negotiated, siteKey), language, {}, siteKey);
+    return html(renderHtml(language, !!negotiated, siteKey, apps), language, {}, siteKey);
   if (route === "device") {
     // The link carries the language of the installer that opened it.
     const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;
-    return html(renderDevice(chosen, searchParams.get("code") ?? "", siteKey), chosen,
+    return html(renderDevice(chosen, searchParams.get("code") ?? "", siteKey, apps), chosen,
       { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }, siteKey);
   }
   if (route !== "api")

@@ -18,8 +18,29 @@ test("every page starts with the theme snippet and carries the shared components
     assert.ok(html.split("<head>")[1].startsWith(themeHeadSnippet.trimEnd()));
     assert.ok(html.includes(blastoUiStyles) && html.includes(blastoUiScript));
     assert.match(html, /viewport-fit=cover/);
+    assert.match(html, /--blasto-topbar-h: 56px/);
     for (const [, code] of html.matchAll(/<script(?: data-blasto-ui)?>([\s\S]*?)<\/script>/g)) new Function(code);
   }
+  for (const html of [renderDevice("en", "ABCD-EFGH"), renderDevice("es", "ABCD-EFGH")]) {
+    assert.match(html, /class="blasto-topbar"/);
+    assert.match(html, /class="blasto-topbar-nav"/);
+    assert.match(html, /aria-haspopup="menu"/);
+    assert.match(html, /Blasto Admin/);
+    assert.match(html, /▾/);
+    for (const name of ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
+      assert.ok(html.includes(name));
+    assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
+  }
+});
+
+test("signed-in dashboard keeps Sign out on the far right of the unified top bar", async () => {
+  const page = await dashboard();
+  const html = page.elements["#root"].innerHTML;
+  assert.match(html, /class="blasto-topbar"/);
+  assert.match(html, /class="blasto-topbar-nav"/);
+  assert.match(html, /class="blasto-topbar-signout"[^>]*data-act="logout"/);
+  assert.match(html, />Sign out</);
+  assert.match(html, /aria-haspopup="menu"/);
 });
 
 test("both catalogs translate every string of the shared components", () => {

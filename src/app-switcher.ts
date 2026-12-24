@@ -3,7 +3,7 @@ import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { describe, type License, type Product, type Tenant } from "./licensing.ts";
 
-const apps = [
+export const apps = [
   ["command-center", "Command Center", "blasto-command-center://"],
   ["core", "Blasto Core", null],
   ["vibe", "Blasto Vibe", "blasto-vibe://"],
@@ -11,6 +11,27 @@ const apps = [
   ["bots", "Blasto Bots", "blasto-bots://"],
   ["admin", "Blasto Admin", null],
 ] as const;
+
+export type SwitcherApp = {
+  id: typeof apps[number][0];
+  name: typeof apps[number][1];
+  icon_key: typeof apps[number][0];
+  web_url: string;
+  uri_scheme: typeof apps[number][2];
+  sso_handoff: boolean;
+};
+
+type SwitcherEnv = {
+  COMMAND_CENTER_URL?: string;
+  CORE_URL?: string;
+  BLASTO_CORE_URL?: string;
+  VIBE_URL?: string;
+  PULSE_URL?: string;
+  BOTS_URL?: string;
+  ADMIN_PUBLIC_URL?: string;
+  BLASTO_LOCAL_MODE?: string;
+  CORE_SSO_URL?: string;
+};
 
 export function switcherOrigin(value: string | undefined, local: boolean) {
   if (!value || !/^https?:\/\/[^/\\\s]/i.test(value)) return;
@@ -26,6 +47,42 @@ export function switcherOrigin(value: string | undefined, local: boolean) {
   } catch {
     // An invalid optional origin cannot prevent other apps from loading.
   }
+}
+
+/** Sibling origins on the shared Blasto environment, used when explicit URLs are unset. */
+export function siblingOrigin(id: string, hostname: string) {
+  const host = hostname.replace(/\.$/, "").toLowerCase();
+  const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev")
+    ? "dev.blasto.dev"
+    : host === "blasto.dev" || (host.endsWith(".blasto.dev") && !host.endsWith(".dev.blasto.dev"))
+      ? "blasto.dev"
+      : "";
+  if (!env) return;
+  const label = id === "command-center" ? "command" : id;
+  return "https://" + label + "." + env;
+}
+
+function configuredOrigins(env: SwitcherEnv, url: URL) {
+  return {
+    "command-center": env.COMMAND_CENTER_URL,
+    core: env.CORE_URL || env.BLASTO_CORE_URL,
+    vibe: env.VIBE_URL,
+    pulse: env.PULSE_URL,
+    bots: env.BOTS_URL,
+    admin: env.ADMIN_PUBLIC_URL || url.origin,
+  };
+}
+
+/** All six apps in canonical order, with configured URLs first and sibling origins next. */
+export function switcherApps(env: SwitcherEnv, url: URL): SwitcherApp[] {
+  const defaults = configuredOrigins(env, url);
+  const local = env.BLASTO_LOCAL_MODE === "true";
+  const sso_handoff = !!env.CORE_SSO_URL;
+  return apps.map(([id, name, uri_scheme]) => ({
+    id, name, icon_key: id, uri_scheme, sso_handoff,
+    web_url: switcherOrigin(defaults[id], local) ?? siblingOrigin(id, url.hostname) ??
+      (id === "admin" ? switcherOrigin(url.origin, local) ?? "" : ""),
+  }));
 }
 
 // A change detector over non-secret state, independent of the request time.
@@ -59,14 +116,7 @@ export function appSwitcher(
     if (valid) for (const product of l.entitlements.products) products.add(product);
   }
 
-  const defaults = {
-    "command-center": env.COMMAND_CENTER_URL,
-    core: env.CORE_URL || env.BLASTO_CORE_URL,
-    vibe: env.VIBE_URL,
-    pulse: env.PULSE_URL,
-    bots: env.BOTS_URL,
-    admin: env.ADMIN_PUBLIC_URL || url.origin,
-  };
+  const defaults = configuredOrigins(env, url);
   const local = env.BLASTO_LOCAL_MODE === "true";
   const sso_handoff = !!env.CORE_SSO_URL;
   const entitled_apps = [];
@@ -76,9 +126,13 @@ export function appSwitcher(
     const web_url = switcherOrigin(instance, local) ?? switcherOrigin(defaults[id], local);
     if (web_url) entitled_apps.push({ id, name, icon_key: id, web_url, uri_scheme, sso_handoff });
   }
+  const resolved = switcherApps(env, url).map((app) => {
+    const instance = app.id === "admin" ? undefined : tenant?.instance_urls[app.id];
+    return { ...app, web_url: switcherOrigin(instance, local) ?? app.web_url };
+  });
   const revision = revisionOf([
     scope.map(t => [t.id, t.updated_at, t.status, t.instance_urls]),
-    selected, defaults, local, entitled_apps,
+    selected, defaults, local, entitled_apps, resolved,
   ]);
-  return { api_version: "1", switcher: { current_app: "admin", revision, entitled_apps } };
+  return { api_version: "1", switcher: { current_app: "admin", revision, entitled_apps, apps: resolved } };
 }

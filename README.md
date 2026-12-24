@@ -66,7 +66,7 @@ For invites, set the redemption limit and optional code expiry separately from t
 
 See [service contract](spec/service.blastospec). Use JSON for writes. Public discovery, verification and redemption are available under /api. Operator requests require a session cookie from /api/auth/setup or /api/auth/login, or from [Blasto Core sign-in](docs/SETUP.md#optional-sign-in-with-blasto-core) when it is on.
 
-Operators can call `GET /api/app-switcher` with an optional `?tenant_id=...`. The dashboard uses the sole tenant automatically. With several tenants it shows only deployment URLs for products on at least one eligible current license. Optional fallbacks are `COMMAND_CENTER_URL`, `CORE_URL` (or `BLASTO_CORE_URL`), `VIBE_URL`, `PULSE_URL` and `BOTS_URL`. Admin uses `ADMIN_PUBLIC_URL` or the request origin. Use HTTPS. Local mode permits HTTP on localhost and 127.0.0.1. Press Cmd/Ctrl+K to search when multiple apps are available.
+Operators can call `GET /api/app-switcher` with an optional `?tenant_id=...`. The dashboard uses the sole tenant automatically. With several tenants it shows only deployment URLs for products on at least one eligible current license. Optional fallbacks are `COMMAND_CENTER_URL`, `CORE_URL` (or `BLASTO_CORE_URL`), `VIBE_URL`, `PULSE_URL` and `BOTS_URL`. Admin uses `ADMIN_PUBLIC_URL` or the request origin. Use HTTPS. Local mode permits HTTP on localhost and 127.0.0.1. On `*.dev.blasto.dev` or `*.blasto.dev`, missing URLs fall back to sibling origins on the same environment. Every Admin page shows the unified top bar with the six-app switcher. Press Cmd/Ctrl+K to search by name.
 
 Example POST body for /api/admin/licenses
 
