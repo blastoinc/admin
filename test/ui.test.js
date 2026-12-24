@@ -31,7 +31,7 @@ test("both catalogs translate every string of the shared components", () => {
 });
 
 /** Runs the signed-in dashboard on stub elements. */
-async function dashboard(session = {}, profile) {
+async function dashboard(session = {}, profile, routes = {}) {
   const elements = {}, ui = blastoUi(), requests = [];
   let theme = "system";
   ui.initTheme = (options) => {
@@ -42,10 +42,13 @@ async function dashboard(session = {}, profile) {
   const document = { documentElement: {}, querySelector: (key) => elements[key] ??= {} };
   await runInNewContext(pageScript(renderHtml("en", true)), {
     document, navigator: {}, BlastoUI: ui,
+    FormData: class {
+      constructor(form) { return Object.entries(form.fields); }
+    },
     fetch: async (url, init) => {
       requests.push([init.method, url, init.body]);
       return { ok: true, json: async () => url === "/api/profile/theme" ? profile
-        : { authenticated: true, tenants: [], licenses: [], ...session } };
+        : routes[init.method + " " + url] ?? { authenticated: true, tenants: [], licenses: [], ...session } };
     },
   });
   return {
@@ -54,6 +57,59 @@ async function dashboard(session = {}, profile) {
     choose: (value) => { theme = value; return ui.onChange(value); },
   };
 }
+
+test("invite actions page through results, reset after creation and distinguish saved from sent", async () => {
+  const first = "/api/admin/invites?page=1&page_size=25";
+  const second = "/api/admin/invites?page=2&page_size=25";
+  const list = (page) => ({ data: {
+    invites: [],
+    pagination: { page, total: 26, total_pages: 2, has_prev: page === 2, has_next: page === 1 },
+  } });
+  const routes = {
+    ["GET " + first]: list(1),
+    ["GET " + second]: list(2),
+    "POST /api/admin/invites": { data: { email_sent: false, email_error: catalogs.en.signupMailFailed } },
+    "GET /api/admin/waitlist": { data: { requests: [] } },
+    "POST /api/admin/waitlist/abc/approve": { data: { email_sent: true } },
+  };
+  const { click, elements, requests, ui } = await dashboard({}, undefined, routes);
+  await click("tab:6");
+  assert.match(elements["#root"].innerHTML, /data-act="invitePrev"[^>]* disabled/);
+  await click("inviteNext");
+  assert.equal(requests.at(-1)[1], second);
+  assert.match(elements["#root"].innerHTML, /data-act="inviteNext"[^>]* disabled/);
+  await click("invitePrev");
+  assert.equal(requests.at(-1)[1], first);
+  await click("inviteNext");
+
+  const form = {
+    isConnected: true, querySelector: () => ({}),
+    fields: { code: "", max_uses: "1", email: " guest@example.org " },
+  };
+  const modal = Object.assign(elements["#modal"], {
+    showModal() { this.open = true; }, close() { this.open = false; },
+    querySelector: () => form, replaceChildren() {},
+  });
+  await click("newInvite");
+  assert.ok(modal.innerHTML.includes(catalogs.en.inviteEmail));
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(modal.open, false);
+  assert.equal(JSON.parse(requests.at(-2)[2]).email, "guest@example.org");
+  assert.equal(requests.at(-1)[1], first);
+  assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailFailed);
+  assert.equal(ui.calls.at(-1)[2].kind, "warning");
+
+  form.fields.email = "";
+  routes["POST /api/admin/invites"] = { data: { email_sent: false } };
+  await click("newInvite");
+  await form.onsubmit({ preventDefault() {} });
+  assert.ok(!("email" in JSON.parse(requests.at(-2)[2])));
+  assert.equal(ui.calls.at(-1)[1], catalogs.en.signupCreated);
+
+  await click("tab:7");
+  await click("approveSignup:abc");
+  assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailSent);
+});
 
 test("Settings offers the theme control and a local owner keeps the choice in the browser", async () => {
   const page = await dashboard();

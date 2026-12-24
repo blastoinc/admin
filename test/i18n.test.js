@@ -16,6 +16,7 @@ const { formatDate, formatTime, formatDateTime, formatRelativeTime } =
 const { atTimeWord } = await import("../src/locale-format.ts");
 const { catalog: billingCatalog, initialBilling } = await import("../src/billing.ts");
 const { default: worker } = await import("../src/index.ts");
+const { invoke } = await import("../src/blasto-runtime.ts");
 
 test("English and Spanish catalogs have identical nonempty keys and placeholders", () => {
   const params = (value) =>
@@ -44,6 +45,23 @@ test("Spanish copy uses formal usted and excludes long dashes", () => {
     for (const pattern of [informal, command, ambiguousCommand])
       assert.doesNotMatch(text, pattern, key + " " + value);
     assert.doesNotMatch(value, /[\u2013\u2014]/u, key);
+  }
+});
+
+test("invite mail copy in Blasto matches the English and Spanish catalogs", () => {
+  for (const [lang, catalog] of [["en", en], ["es", es]]) {
+    const mail = JSON.parse(invoke("inviteMail", JSON.stringify({
+      language: lang, to: "guest@example.org", code: "BLASTO-TEST",
+      url: "https://blasto.dev", expiry: "1 Jan 2027, 12:00",
+    })));
+    assert.equal(mail.subject, catalog.signupMailSubject);
+    assert.ok(mail.text.startsWith(catalog.signupMailText
+      .replace("{{code}}", "BLASTO-TEST")
+      .replace("{{url}}", "https://blasto.dev")));
+    assert.ok(mail.text.includes(catalog.signupMailExpiry.replace("{{expiry}}", "1 Jan 2027, 12:00")));
+    assert.equal(JSON.parse(invoke("mailStatus", JSON.stringify({
+      language: lang, attempted: true, delivery: "failed",
+    }))).email_error, catalog.signupMailFailed);
   }
 });
 
@@ -137,7 +155,7 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
   const data = {
     "auth/session": { authenticated: true },
     "admin/overview": {},
-    "admin/invites": { data: { invites: [{ code: "TEST", expires_at, max_uses: 1, uses_count: 0 }] } },
+    "admin/invites": { data: { invites: [{ code: "TEST", expires_at, max_uses: 1, uses_count: 0 }], pagination: { page: 1, page_size: 25, total: 1, total_pages: 1, has_prev: false, has_next: false } } },
     "admin/waitlist": { data: { requests: [{ name: "<visitor>", status: "pending" }] } },
     "admin/audit": {
       audit: [{ action: "license.extend", created_at: expires_at, id: "a" }],
@@ -157,7 +175,7 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
   };
   const fetch = async (url) => ({
     ok: true,
-    json: async () => data[url.slice(5)],
+    json: async () => data[url.slice(5).split("?")[0]],
   });
   await runInNewContext(pageScript(html), {
     BlastoUI: blastoUi(),
@@ -194,6 +212,10 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     await openTab(6);
     assert.ok(elements["#root"].innerHTML.includes(catalog.newInvite));
     assert.ok(elements["#root"].innerHTML.includes(formatDateTime(expires_at, lang)));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.previous));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.next));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.invitePage.replace("{{page}}", "1").replace("{{pages}}", "1")));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.inviteTotal.replace("{{total}}", "1")));
     await openTab(7);
     assert.ok(elements["#root"].innerHTML.includes(catalog.approveInvite));
     assert.match(elements["#root"].innerHTML, /&lt;visitor&gt;/);

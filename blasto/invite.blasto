@@ -1,0 +1,85 @@
+export interface InviteMailIn {
+    language: string;
+    to: string;
+    code: string;
+    url: string;
+    expiry: string;
+}
+
+export interface InviteMail {
+    ok: boolean;
+    to: string;
+    subject: string;
+    text: string;
+}
+
+export interface MailStatusIn {
+    language: string;
+    attempted: boolean;
+    delivery: string;
+}
+
+export interface MailStatus {
+    email_sent: boolean;
+    email_error: string;
+}
+
+export function spanish(language: string): boolean {
+    return language.trim().toLowerCase() === "es";
+}
+
+export function fill(template: string, code: string, url: string, expiry: string): string {
+    return template.replaceAll("{{code}}", code).replaceAll("{{url}}", url).replaceAll("{{expiry}}", expiry);
+}
+
+export function subjectFor(language: string): string {
+    if (spanish(language)) { return "Su código de invitación de Blasto"; }
+    return "Your Blasto invite code";
+}
+
+export function textFor(language: string): string {
+    if (spanish(language)) {
+        return "Su código de invitación es {{code}}.\n\nAbra {{url}} e ingrese este código para crear su cuenta de Blasto.\n\nSi usted no solicitó esta invitación, puede ignorar este correo.";
+    }
+    return "Your invite code is {{code}}.\n\nOpen {{url}} and enter this code to create your Blasto account.\n\nIf you did not request this invite, you can ignore this email.";
+}
+
+export function expiryFor(language: string): string {
+    if (spanish(language)) { return "Esta invitación vence el {{expiry}} UTC."; }
+    return "This invite expires on {{expiry}} UTC.";
+}
+
+export function failedFor(language: string): string {
+    if (spanish(language)) { return "La invitación se guardó, pero no se pudo enviar el correo."; }
+    return "The invite was saved, but the email could not be sent.";
+}
+
+export function inviteMail(input: InviteMailIn): InviteMail {
+    const to = input.to.trim();
+    const code = input.code.trim();
+    const url = input.url.trim();
+    if (to === "" || code === "" || url === "") {
+        const empty: InviteMail = { ok: false, to: "", subject: "", text: "" };
+        return empty;
+    }
+    let text = fill(textFor(input.language), code, url, "");
+    if (input.expiry.trim() !== "") {
+        text = text + "\n\n" + fill(expiryFor(input.language), "", "", input.expiry.trim());
+    }
+    const mail: InviteMail = {
+        ok: true,
+        to: to,
+        subject: subjectFor(input.language),
+        text: text
+    };
+    return mail;
+}
+
+export function mailStatus(input: MailStatusIn): MailStatus {
+    const sent = input.delivery === "sent";
+    const status: MailStatus = {
+        email_sent: sent,
+        email_error: input.attempted && !sent ? failedFor(input.language) : ""
+    };
+    return status;
+}

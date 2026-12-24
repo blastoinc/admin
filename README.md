@@ -38,7 +38,7 @@ For a manual deployment, `npm run setup` writes them. Existing installations kee
 
 The Worker and Node server run the same checked-in `generated/blasto/program.wasm`. Ordinary installs, tests and Docker builds need no Blasto or Rust toolchain. Wrangler imports the module directly. Node reads the binary once at startup. Each invocation gets fresh WASI memory and arguments.
 
-For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, or `blasto/validation.blasto` for input rules. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
+For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, `blasto/validation.blasto` for input rules, `blasto/pagination.blasto` for invite list pages, or `blasto/invite.blasto` for invite email copy and delivery status. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
 
 Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
 
@@ -106,6 +106,6 @@ The recovery API uses version `2026-12-22` and Unix millisecond timestamps. Publ
 
 ## Invite-only signup
 
-Use Invite Codes to create and revoke signup access. In Waitlist, approve a request and copy its generated code to share with the requester. Approval does not send the code automatically. Configure EMAIL and EMAIL_FROM for live alerts. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed alerts.
+Use Invite Codes to create and revoke signup access. Add a recipient email to send the code automatically. In Waitlist, approve a request to generate a code and email it in the requester language. If mail is not configured or sending fails, the invite stays saved and the dashboard reports that the email was not sent. Configure EMAIL and EMAIL_FROM for live delivery. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed messages.
 
 Core and product services must use the server-side BLASTO_INVITE_SERVICE_SECRET and require successful redemption before granting signup. See the [signup API contract](docs/SIGNUP.md) for caller configuration, CORS and error handling. Rate limit public submissions and invite attempts at the edge.

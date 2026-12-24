@@ -83,7 +83,8 @@ let current = 0,
   licenses = [],
   tenants = [],
   codes = [],
-  query = "";
+  query = "",
+  invitePage = 1;
 const toast = (message, kind = "success", action) => BlastoUI.toast(message, { kind, action });
 const clearToasts = () => $("#blasto-toasts")?.replaceChildren?.();
 // Failures of a page load or refresh. Failures of an action show next to its button instead.
@@ -167,9 +168,9 @@ async function api(path, body, method, headers = {}, csv = false) {
 }
 const admin = (p, b, m) => api("admin/" + p, b, m);
 /** Kind is true for the primary action, or the name of another button variant. */
-const btn = (label, act, kind) =>
+const btn = (label, act, kind, disabled = false) =>
   '<button type="button" data-act="' + act + '" class="btn btn-' +
-  (kind === true ? "primary" : kind || "secondary") + '">' + label + "</button>";
+  (kind === true ? "primary" : kind || "secondary") + '"' + (disabled ? " disabled" : "") + ">" + label + "</button>";
 const group = (...buttons) => {
   const content = buttons.filter(Boolean).join("");
   return content && '<div class="action-group">' + content + "</div>";
@@ -421,7 +422,7 @@ function rows() {
       : t("noLicenses"),
   );
 }
-async function render() {
+async function render(requestedPage = invitePage) {
   const tab = current, language = lang;
   const generation = ++trustGeneration;
   if (trustTimer) clearTimeout(trustTimer);
@@ -485,7 +486,11 @@ async function render() {
     );
   } else if (tab === 6) {
     buttons = btn(t("newInvite"), "newInvite", true);
-    const { invites } = (await admin("invites")).data;
+    const { invites, pagination } = (await admin("invites?page=" + requestedPage + "&page_size=25")).data;
+    if (generation !== trustGeneration) return;
+    const pages = Math.max(pagination.total_pages, 1);
+    if (requestedPage > pages) return render(pages);
+    invitePage = pagination.page;
     content = table(
       [t("code"), t("uses"), t("expires"), t("status"), t("actions")],
       invites.map(c => {
@@ -493,13 +498,20 @@ async function render() {
           : Date.parse(c.expires_at) <= Date.now() ? "expired"
           : c.uses_count >= c.max_uses ? "exhausted" : "active";
         return [
-          "<code>" + esc(c.code) + "</code><small>" + esc(c.note) + "</small>",
+          "<code>" + esc(c.code) + "</code><small>" + esc(c.email || "") +
+            (c.email && c.note ? " · " : "") + esc(c.note) + "</small>",
           c.uses_count + " / " + c.max_uses, date(c.expires_at), badge(status),
           group(btn(t("copy"), "copySignup"),
             !c.revoked_at && btn(t("revoke"), "revokeSignup:" + c.id, "danger")),
         ];
       }), t("noInvites"),
-    );
+    ) + '<div class="row spread pad"><span class="muted">' +
+      t("invitePage", { page: pagination.page, pages }) + " · " +
+      t("inviteTotal", { total: pagination.total }) +
+      "</span>" + group(
+        btn(t("previous"), "invitePrev", "secondary", !pagination.has_prev),
+        btn(t("next"), "inviteNext", "secondary", !pagination.has_next),
+      ) + "</div>";
   } else if (tab === 7) {
     const { requests } = (await admin("waitlist")).data;
     content = table(
@@ -1241,10 +1253,18 @@ function billingDialog(act, kind, id) {
 
 ${trustScript}
 const confirmed = (key) => confirm(t(key));
+// A failed email still leaves a saved invite. Retrying the write could create another one.
+function inviteSaved({ data }) {
+  if (data.email_sent) toast(t("signupMailSent"));
+  else if (data.email_error) toast(t("signupMailFailed"), "warning");
+  else toast(data.request ? t("requestApproved") : t("signupCreated"));
+  invitePage = 1;
+  return refresh();
+}
 /** Buttons that change something and then draw the page again. */
 const changes = {
   revokeSignup: (id) => [() => admin("invites/" + id + "/revoke", {}), { message: "inviteRevoked" }],
-  approveSignup: (id) => [() => admin("waitlist/" + id + "/approve", {}), { message: "requestApproved" }],
+  approveSignup: (id) => [() => admin("waitlist/" + id + "/approve", {}), { done: inviteSaved }],
   declineSignup: (id) => [() => admin("waitlist/" + id, { status: "declined" }, "PATCH"), { message: "requestDeclined" }],
   snapshot: () => [() => api("recovery/snapshots", {}), { message: "snapshotCreated" }],
   resume: () => [() => api("migrations/run", {}), { message: "writesResumed" }],
@@ -1284,7 +1304,7 @@ document.onclick = async (e) => {
   try {
     if (Object.hasOwn(changes, act)) {
       const change = changes[act](id, item);
-      if (change) await perform(button, change[0], { ...change[1], done: refresh });
+      if (change) await perform(button, change[0], { done: refresh, ...change[1] });
       return;
     }
     if (act === "sso")
@@ -1293,13 +1313,19 @@ document.onclick = async (e) => {
     if (act === "newInvite") {
       show(t("newInvite"), form(
         field(t("customInvite"), "code", "text", 'maxlength="128"') +
+        field(t("inviteEmail"), "email", "email", "") +
         field(t("maxUses"), "max_uses", "number", 'required min="1" value="1"') +
         field(t("expiryDays"), "expires_in_days", "number", 'min="1" max="36500"') +
         field(t("notes"), "note", "text", ""), t("newInvite")));
       return submit((b) => admin("invites", {
         code: b.code.trim() || undefined, max_uses: Number(b.max_uses),
         expires_in_days: Number(b.expires_in_days) || undefined, note: b.note,
-      }), { message: "signupCreated", done: refresh });
+        email: b.email.trim() || undefined,
+      }), { done: inviteSaved });
+    }
+    if (act === "invitePrev" || act === "inviteNext") {
+      const page = Math.max(1, invitePage + (act === "inviteNext" ? 1 : -1));
+      return await perform(button, () => render(page));
     }
     if (act === "copySignup")
       return await copyText(button, button.closest("tr").querySelector("code").textContent);
