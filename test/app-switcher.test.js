@@ -39,8 +39,9 @@ function fixture(env = {}) {
     assert.deepEqual(Object.keys(body).sort(), ["api_version", "switcher"]);
     assert.equal(body.api_version, "1");
     const s = body.switcher;
-    assert.deepEqual(Object.keys(s).sort(), ["current_app", "entitled_apps", "revision"]);
+    assert.deepEqual(Object.keys(s).sort(), ["apps", "current_app", "entitled_apps", "revision"]);
     assert.equal(s.current_app, "admin");
+    assert.deepEqual(s.apps.map(app => app.id), ids);
     assert.ok(Number.isSafeInteger(s.revision) && s.revision >= 0);
     return s;
   }
@@ -146,6 +147,20 @@ test("origin validation rejects credentials, placeholders and non-local HTTP", (
   assert.equal(switcherOrigin("https://TEAM.test:8443/path", false), "https://team.test:8443");
 });
 
+test("sibling origins fill unset URLs on the shared Blasto environments", async () => {
+  const { siblingOrigin, switcherApps } = await import("../src/app-switcher.ts");
+  assert.equal(siblingOrigin("command-center", "admin.dev.blasto.dev"), "https://command.dev.blasto.dev");
+  assert.equal(siblingOrigin("vibe", "admin.blasto.dev"), "https://vibe.blasto.dev");
+  assert.equal(siblingOrigin("core", "admin.team.test"), undefined);
+  const apps = switcherApps({}, new URL("https://admin.dev.blasto.dev/"));
+  assert.deepEqual(apps.map(app => app.web_url), [
+    "https://command.dev.blasto.dev", "https://core.dev.blasto.dev", "https://vibe.dev.blasto.dev",
+    "https://pulse.dev.blasto.dev", "https://bots.dev.blasto.dev", "https://admin.dev.blasto.dev",
+  ]);
+  const configured = switcherApps({ VIBE_URL: "https://vibe.team.test" }, new URL("https://admin.dev.blasto.dev/"));
+  assert.equal(configured[2].web_url, "https://vibe.team.test");
+});
+
 test("shared dispatch serves only bundled SVG tiles and allows same-origin images", async () => {
   const { dispatch } = await import("../src/index.ts");
   const request = (path, method = "GET") =>
@@ -171,7 +186,7 @@ test("both catalogs include all switcher labels", () => {
       assert.ok(catalog["switcher_" + key]?.trim());
 });
 
-test("dashboard collapses for zero or one app and never reuses a cache after 402", async () => {
+test("dashboard always shows the six-app switcher and never reuses a cache after 402", async () => {
   const elements = {}, cache = new Map();
   const document = {
     documentElement: {},
@@ -196,7 +211,10 @@ test("dashboard collapses for zero or one app and never reuses a cache after 402
     }) };
     await runInNewContext("refreshApps()", context);
     assert.match(elements["#apps"].innerHTML, /Blasto Admin/);
-    assert.doesNotMatch(elements["#apps"].innerHTML, /button|aria-haspopup|menu|dialog/);
+    assert.match(elements["#apps"].innerHTML, /aria-haspopup="menu"/);
+    assert.match(elements["#apps"].innerHTML, /aria-expanded="false"/);
+    assert.match(elements["#apps"].innerHTML, /aria-current="page"/);
+    for (const name of names) assert.match(elements["#apps"].innerHTML, new RegExp(name));
   };
   await runInNewContext(script, context);
   await refresh(200, entries.slice(-1));
@@ -266,7 +284,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   menu.onkeydown(key("ArrowDown", 5));
   assert.equal(focused, menu.children[0]);
   const click = (index, button = 0) => host.onauxclick({
-    button, target:{closest: () => ({dataset:{index}})},
+    button, target:{closest: () => ({dataset:{index}})}, preventDefault() { this.prevented = true; },
   });
   click(5);
   assert.equal(focused, trigger);
@@ -295,7 +313,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   assert.deepEqual(assigned, [entries[2].web_url]);
   assert.equal(focused, prior);
   runInNewContext("clearApps()", context);
-  assert.equal(events.keydown, undefined);
-  assert.equal(host.onclick, undefined);
-  assert.doesNotMatch(host.innerHTML, /button/);
+  assert.match(host.innerHTML, /aria-haspopup="menu"/);
+  assert.match(host.innerHTML, /Blasto Admin/);
+  assert.match(host.innerHTML, /aria-current="page"/);
 });

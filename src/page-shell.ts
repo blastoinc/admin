@@ -1,6 +1,8 @@
+import { appSwitcherStyles } from "./app-switcher-ui.ts";
 import { blastoUiStyles, themeHeadSnippet } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import type { Language } from "./languages.ts";
+import { topbarStyles } from "./topbar.ts";
 
 /** Attributes that give a page the Admin accent. The shared styles select on data-module. */
 const moduleAttributes = 'data-module="admin" data-blasto-module="admin"';
@@ -12,6 +14,9 @@ export function pageStart(language: Language, title: string, meta = "") {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">${meta}<title>${title}</title>
 <style>
 ${blastoUiStyles}
+${appSwitcherStyles}
+${topbarStyles}
+:root { --blasto-topbar-h: 56px; }
 body { display: flow-root; margin: 0; }</style>`;
 }
 

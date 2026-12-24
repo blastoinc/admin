@@ -16,7 +16,9 @@ small { display: block; font-size: var(--blasto-text-xs); }
 
 /* Top bar, navigation and account sheets */
 .topbar-nav { display: none; }
+.blasto-topbar .topbar-title { flex: 1 1 0; min-width: 0; }
 .topbar-title .title-module { color: var(--muted); font-weight: 500; }
+.blasto-topbar-end { margin-left: auto; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .sheet-section + .sheet-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .sheet-section .eyebrow { margin: 0 14px 6px; }
@@ -34,6 +36,7 @@ small { display: block; font-size: var(--blasto-text-xs); }
 @keyframes admin-account-in { from { transform: translateX(100%); } }
 @media (min-width: 1280px) {
   #menu, .topbar-title { display: none; }
+  .blasto-topbar .blasto-topbar-nav .topbar-title { display: none; }
   .blasto-topbar .topbar-nav {
     display: flex; flex: 1 1 0; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: thin;
   }
@@ -52,7 +55,7 @@ small { display: block; font-size: var(--blasto-text-xs); }
 @media (min-width: 1280px) and (max-width: 1599px) {
   :lang(es) .blasto-topbar .topbar-nav { display: none; }
   :lang(es) #menu { display: inline-grid; }
-  :lang(es) .topbar-title { display: block; }
+  :lang(es) .blasto-topbar .blasto-topbar-nav .topbar-title { display: block; }
 }
 
 /* Loading: visible as soon as a page is chosen */

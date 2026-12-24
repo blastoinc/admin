@@ -1,0 +1,323 @@
+// Canonical six-app catalog, origin policy, sibling hosts and menu-row decisions.
+
+export interface SwitcherCatalogApp {
+    id: string;
+    name: string;
+    icon_key: string;
+    uri_scheme: string;
+}
+
+export interface SwitcherApp {
+    id: string;
+    name: string;
+    icon_key: string;
+    web_url: string;
+    uri_scheme: string;
+    sso_handoff: boolean;
+}
+
+export interface SwitcherResolveIn {
+    command_center_url: string;
+    core_url: string;
+    vibe_url: string;
+    pulse_url: string;
+    bots_url: string;
+    admin_public_url: string;
+    origin: string;
+    hostname: string;
+    local: boolean;
+    sso_handoff: boolean;
+}
+
+export interface SwitcherEntitledIn {
+    command_center_url: string;
+    core_url: string;
+    vibe_url: string;
+    pulse_url: string;
+    bots_url: string;
+    admin_public_url: string;
+    origin: string;
+    hostname: string;
+    local: boolean;
+    sso_handoff: boolean;
+    products: string[];
+    instance_command_center: string;
+    instance_core: string;
+    instance_vibe: string;
+    instance_pulse: string;
+    instance_bots: string;
+}
+
+export interface SwitcherOriginIn {
+    value: string;
+    local: boolean;
+}
+
+export interface SwitcherSiblingIn {
+    id: string;
+    hostname: string;
+}
+
+export interface SwitcherMenuApp {
+    id: string;
+    name: string;
+    web_url: string;
+}
+
+export function switcherCatalog(): string {
+    const apps: SwitcherCatalogApp[] = [
+        { id: "command-center", name: "Command Center", icon_key: "command-center", uri_scheme: "blasto-command-center://" },
+        { id: "core", name: "Blasto Core", icon_key: "core", uri_scheme: "" },
+        { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", uri_scheme: "blasto-vibe://" },
+        { id: "pulse", name: "Blasto Pulse", icon_key: "pulse", uri_scheme: "blasto-pulse://" },
+        { id: "bots", name: "Blasto Bots", icon_key: "bots", uri_scheme: "blasto-bots://" },
+        { id: "admin", name: "Blasto Admin", icon_key: "admin", uri_scheme: "" },
+    ];
+    return JSON.stringify(apps);
+}
+
+export function firstIndex(text: string, chars: string): i64 {
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charAt(i) ?? "";
+        if (chars.includes(c)) { return i64(i); }
+    }
+    return -1;
+}
+
+export function hostLabel(label: string): boolean {
+    if (label.length < 1 || label.length > 63) { return false; }
+    const lower = label.toLowerCase();
+    const first = lower.charAt(0) ?? "";
+    const last = lower.charAt(lower.length - 1) ?? "";
+    if (!"abcdefghijklmnopqrstuvwxyz0123456789".includes(first)) { return false; }
+    if (!"abcdefghijklmnopqrstuvwxyz0123456789".includes(last)) { return false; }
+    for (let i = 0; i < lower.length; i++) {
+        const c = lower.charAt(i) ?? "";
+        if (!"abcdefghijklmnopqrstuvwxyz0123456789-".includes(c)) { return false; }
+    }
+    return true;
+}
+
+export function placeholderHost(host: string): boolean {
+    for (const part of host.split(".")) {
+        if (part === "example" || part === "placeholder" || part === "invalid") { return true; }
+    }
+    return false;
+}
+
+export function digits(text: string): boolean {
+    if (text.length < 1) { return false; }
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charAt(i) ?? "";
+        if (!"0123456789".includes(c)) { return false; }
+    }
+    return true;
+}
+
+/// Return a safe origin, or empty when the value cannot be used.
+export function switcherOrigin(value: string, local: boolean): string {
+    if (value.length < 8) { return ""; }
+    const lower = value.toLowerCase();
+    let protocol = "";
+    let rest = "";
+    if (lower.startsWith("https://")) {
+        protocol = "https:";
+        rest = value.slice(8, i64(value.length));
+    } else if (lower.startsWith("http://")) {
+        protocol = "http:";
+        rest = value.slice(7, i64(value.length));
+    } else {
+        return "";
+    }
+    if (rest.length < 1) { return ""; }
+    const first = rest.charAt(0) ?? "";
+    if (first === "/" || first === "\\" || first.trim() === "") { return ""; }
+    if (value.includes(" ") || value.includes("\t") || value.includes("\n") || value.includes("\r")) { return ""; }
+
+    const cut = firstIndex(rest, "/?#");
+    const authority = cut < 0 ? rest : rest.slice(0, cut);
+    if (authority.length < 1 || authority.includes("\\") || authority.includes("@")) { return ""; }
+
+    let hostname = "";
+    let port = "";
+    if (authority.startsWith("[")) {
+        const close = firstIndex(authority, "]");
+        if (close < 1) { return ""; }
+        hostname = authority.slice(0, close + 1).toLowerCase();
+        const after = authority.slice(close + 1, i64(authority.length));
+        if (after.length > 0) {
+            if (!after.startsWith(":") || !digits(after.slice(1, i64(after.length)))) { return ""; }
+            port = after.slice(1, i64(after.length));
+        }
+    } else {
+        const colon = firstIndex(authority, ":");
+        if (colon < 0) {
+            hostname = authority.toLowerCase();
+        } else {
+            hostname = authority.slice(0, colon).toLowerCase();
+            port = authority.slice(colon + 1, i64(authority.length));
+            if (!digits(port)) { return ""; }
+        }
+    }
+    if (hostname.endsWith(".")) { hostname = hostname.slice(0, i64(hostname.length) - 1); }
+    if (hostname.length < 1) { return ""; }
+    if (placeholderHost(hostname)) { return ""; }
+    if (!hostname.startsWith("[")) {
+        for (const label of hostname.split(".")) {
+            if (!hostLabel(label)) { return ""; }
+        }
+    }
+    if (protocol === "http:" && !(local && (hostname === "localhost" || hostname === "127.0.0.1"))) { return ""; }
+    if ((protocol === "https:" && port === "443") || (protocol === "http:" && port === "80")) { port = ""; }
+    return port.length > 0 ? `${protocol}//${hostname}:${port}` : `${protocol}//${hostname}`;
+}
+
+/// Sibling origin on the shared Blasto environment, or empty when the host is outside it.
+export function siblingOrigin(id: string, hostname: string): string {
+    let host = hostname.toLowerCase();
+    if (host.endsWith(".")) { host = host.slice(0, i64(host.length) - 1); }
+    let env = "";
+    if (host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev")) {
+        env = "dev.blasto.dev";
+    } else if (host === "blasto.dev" || (host.endsWith(".blasto.dev") && !host.endsWith(".dev.blasto.dev"))) {
+        env = "blasto.dev";
+    }
+    if (env === "") { return ""; }
+    const label = id === "command-center" ? "command" : id;
+    return `https://${label}.${env}`;
+}
+
+export function configuredUrl(input: SwitcherResolveIn, id: string): string {
+    if (id === "command-center") { return input.command_center_url; }
+    if (id === "core") { return input.core_url; }
+    if (id === "vibe") { return input.vibe_url; }
+    if (id === "pulse") { return input.pulse_url; }
+    if (id === "bots") { return input.bots_url; }
+    if (input.admin_public_url !== "") { return input.admin_public_url; }
+    return input.origin;
+}
+
+export function instanceUrl(input: SwitcherEntitledIn, id: string): string {
+    if (id === "command-center") { return input.instance_command_center; }
+    if (id === "core") { return input.instance_core; }
+    if (id === "vibe") { return input.instance_vibe; }
+    if (id === "pulse") { return input.instance_pulse; }
+    if (id === "bots") { return input.instance_bots; }
+    return "";
+}
+
+export function asResolve(input: SwitcherEntitledIn): SwitcherResolveIn {
+    const resolved: SwitcherResolveIn = {
+        command_center_url: input.command_center_url,
+        core_url: input.core_url,
+        vibe_url: input.vibe_url,
+        pulse_url: input.pulse_url,
+        bots_url: input.bots_url,
+        admin_public_url: input.admin_public_url,
+        origin: input.origin,
+        hostname: input.hostname,
+        local: input.local,
+        sso_handoff: input.sso_handoff,
+    };
+    return resolved;
+}
+
+export function resolvedUrl(input: SwitcherResolveIn, id: string): string {
+    const configured = switcherOrigin(configuredUrl(input, id), input.local);
+    if (configured !== "") { return configured; }
+    const sibling = siblingOrigin(id, input.hostname);
+    if (sibling !== "") { return sibling; }
+    if (id === "admin") { return switcherOrigin(input.origin, input.local); }
+    return "";
+}
+
+/// All six apps in canonical order, with configured URLs first and sibling origins next.
+export function switcherApps(input: SwitcherResolveIn): string {
+    const catalog: SwitcherCatalogApp[] = JSON.parse(switcherCatalog());
+    let apps: SwitcherApp[] = [];
+    for (const app of catalog) {
+        const row: SwitcherApp = {
+            id: app.id,
+            name: app.name,
+            icon_key: app.icon_key,
+            web_url: resolvedUrl(input, app.id),
+            uri_scheme: app.uri_scheme,
+            sso_handoff: input.sso_handoff,
+        };
+        apps.push(row);
+    }
+    return JSON.stringify(apps);
+}
+
+/// Entitled destinations use instance URLs, then configured origins, without sibling fallback.
+export function switcherEntitled(input: SwitcherEntitledIn): string {
+    const resolve = asResolve(input);
+    const catalog: SwitcherCatalogApp[] = JSON.parse(switcherCatalog());
+    let apps: SwitcherApp[] = [];
+    for (const app of catalog) {
+        if (app.id !== "admin" && !input.products.includes(app.id)) { continue; }
+        const instance = app.id === "admin" ? "" : switcherOrigin(instanceUrl(input, app.id), input.local);
+        const configured = switcherOrigin(configuredUrl(resolve, app.id), input.local);
+        const web_url = instance !== "" ? instance : configured;
+        if (web_url === "") { continue; }
+        const row: SwitcherApp = {
+            id: app.id,
+            name: app.name,
+            icon_key: app.icon_key,
+            web_url: web_url,
+            uri_scheme: app.uri_scheme,
+            sso_handoff: input.sso_handoff,
+        };
+        apps.push(row);
+    }
+    return JSON.stringify(apps);
+}
+
+/// Prefer a tenant instance URL over the already resolved switcher URL.
+export function switcherResolved(input: SwitcherEntitledIn): string {
+    const resolve = asResolve(input);
+    const resolved: SwitcherApp[] = JSON.parse(switcherApps(resolve));
+    let apps: SwitcherApp[] = [];
+    for (const app of resolved) {
+        const instance = app.id === "admin" ? "" : switcherOrigin(instanceUrl(input, app.id), input.local);
+        const row: SwitcherApp = {
+            id: app.id,
+            name: app.name,
+            icon_key: app.icon_key,
+            web_url: instance !== "" ? instance : app.web_url,
+            uri_scheme: app.uri_scheme,
+            sso_handoff: app.sso_handoff,
+        };
+        apps.push(row);
+    }
+    return JSON.stringify(apps);
+}
+
+export function menuApp(resolved: SwitcherMenuApp[], id: string): SwitcherMenuApp {
+    for (const app of resolved) {
+        if (app.id === id) { return app; }
+    }
+    const missing: SwitcherMenuApp = { id: id, name: "", web_url: "" };
+    return missing;
+}
+
+export function appIcon(id: string): string {
+    return `<img class="blasto-app-icon" src="/app-icons/${html.escape(id)}.svg" width="20" height="20" alt="" aria-hidden="true">`;
+}
+
+/// Render the six switcher rows, deciding href, current page and disabled state.
+export function switcherMenuRows(resolved: SwitcherMenuApp[]): string {
+    let html = "";
+    const catalogApps: SwitcherCatalogApp[] = JSON.parse(switcherCatalog());
+    for (const catalog of catalogApps) {
+        const found = menuApp(resolved, catalog.id);
+        const current = catalog.id === "admin";
+        const href = found.web_url !== "" ? ` href="${html.escape(found.web_url)}"` : "";
+        const tag = found.web_url !== "" || current ? "a" : "span";
+        const currentAttr = current ? " aria-current=\"page\"" : "";
+        const disabledAttr = found.web_url === "" && !current ? " aria-disabled=\"true\"" : "";
+        const check = current ? "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 8l4 4 8-8\"/></svg>" : "";
+        html = `${html}<${tag} class="app-row" role="menuitem" tabindex="-1"${href}${currentAttr}${disabledAttr}>${appIcon(catalog.id)}${html.escape(catalog.name)}${check}</${tag}>`;
+    }
+    return html;
+}

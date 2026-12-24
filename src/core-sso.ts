@@ -8,13 +8,23 @@ import { errorMessage, translate } from "./i18n.ts";
 import { DEFAULT_LANGUAGE, negotiatedLanguage } from "./languages.ts";
 import { decode, encode } from "./licensing.ts";
 import { checksum } from "./migrations.ts";
+import { switcherApps } from "./app-switcher.ts";
 import { authCardStyles, authErrorStyles, pageStart, themeScriptSource } from "./page-shell.ts";
+import { renderTopbar, topbarScript, topbarScriptSource } from "./topbar.ts";
 
 export interface SsoConfig {
   CORE_SSO_URL?: string;
   CORE_SSO_CLIENT_ID?: string;
   CORE_SSO_CLIENT_SECRET?: string;
   CORE?: Fetcher;
+  COMMAND_CENTER_URL?: string;
+  CORE_URL?: string;
+  BLASTO_CORE_URL?: string;
+  VIBE_URL?: string;
+  PULSE_URL?: string;
+  BOTS_URL?: string;
+  ADMIN_PUBLIC_URL?: string;
+  BLASTO_LOCAL_MODE?: string;
 }
 export type Run = <T>(fn: () => Promise<T>) => Promise<T>;
 const themes = ["system", "light", "dark"] as const;
@@ -269,7 +279,10 @@ async function problem(request: Request, env: SsoConfig, origin: string, error: 
     : [ssoPath + "login", translate(lang, "ssoRetry")];
   const body = `${pageStart(lang, "Blasto Admin", '<meta name="robots" content="noindex">')}
 <style>
-${authCardStyles}${authErrorStyles}</style></head><body><main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p class="auth-error-text">${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main></body></html>`;
+${authCardStyles}${authErrorStyles}</style></head><body>
+${renderTopbar(lang, switcherApps(env, new URL(request.url)))}
+<main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p class="auth-error-text">${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main>
+<script>${topbarScript}</script></body></html>`;
   return new Response(body, {
     status,
     headers: {
@@ -277,7 +290,7 @@ ${authCardStyles}${authErrorStyles}</style></head><body><main class="auth"><h1>$
       "Content-Language": lang,
       "Content-Type": "text/html;charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; script-src " + await themeScriptSource() +
+        "default-src 'none'; img-src 'self'; script-src " + await themeScriptSource() + " " + await topbarScriptSource() +
         "; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },
   });

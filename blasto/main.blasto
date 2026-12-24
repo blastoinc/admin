@@ -3,6 +3,7 @@ import { route, health, Discovery, capabilities } from "./routes.blasto";
 import { locale, slug, invite, email } from "./validation.blasto";
 import { page, PageQuery } from "./pagination.blasto";
 import { inviteMail, mailStatus, InviteMailIn, MailStatusIn } from "./invite.blasto";
+import { switcherCatalog, switcherOrigin, siblingOrigin, switcherApps, switcherEntitled, switcherResolved, switcherMenuRows, SwitcherResolveIn, SwitcherEntitledIn, SwitcherOriginIn, SwitcherSiblingIn, SwitcherMenuApp } from "./switcher.blasto";
 
 function example(tier: string, seats: i64, annual: boolean, packs: i64, setup: string): Line {
     const team = tier === "team";
@@ -113,6 +114,43 @@ test(mailStatus(statusExample("en", true, "failed")).email_error === "The invite
 test(mailStatus(statusExample("es", true, "outbox")).email_error === "La invitación se guardó, pero no se pudo enviar el correo.");
 test(mailStatus(statusExample("en", false, "")).email_sent === false);
 test(mailStatus(statusExample("en", false, "")).email_error === "");
+function resolveExample(hostname: string, origin: string, vibe: string, local: boolean, sso: boolean): SwitcherResolveIn {
+    const input: SwitcherResolveIn = {
+        command_center_url: "", core_url: "", vibe_url: vibe, pulse_url: "", bots_url: "",
+        admin_public_url: "", origin: origin, hostname: hostname, local: local, sso_handoff: sso
+    };
+    return input;
+}
+function entitledExample(products: string[], vibe: string, instance_vibe: string): SwitcherEntitledIn {
+    const input: SwitcherEntitledIn = {
+        command_center_url: "", core_url: "", vibe_url: vibe, pulse_url: "", bots_url: "",
+        admin_public_url: "", origin: "https://admin.team.test", hostname: "admin.team.test",
+        local: false, sso_handoff: false, products: products,
+        instance_command_center: "", instance_core: "", instance_vibe: instance_vibe,
+        instance_pulse: "", instance_bots: ""
+    };
+    return input;
+}
+function catalogJson(): string { return switcherCatalog(); }
+test(catalogJson().includes("command-center") === true);
+test(catalogJson().includes("Blasto Admin") === true);
+test(switcherOrigin("https://TEAM.test:8443/path", false) === "https://team.test:8443");
+test(switcherOrigin("https://user@team.test", true) === "");
+test(switcherOrigin("https://app.example", true) === "");
+test(switcherOrigin("http://localhost:9000/app", true) === "http://localhost:9000");
+test(switcherOrigin("http://localhost:9000", false) === "");
+test(siblingOrigin("command-center", "admin.dev.blasto.dev") === "https://command.dev.blasto.dev");
+test(siblingOrigin("vibe", "admin.blasto.dev") === "https://vibe.blasto.dev");
+test(siblingOrigin("core", "admin.team.test") === "");
+test(switcherApps(resolveExample("admin.dev.blasto.dev", "https://admin.dev.blasto.dev", "", false, false)).includes("command.dev.blasto.dev") === true);
+test(switcherApps(resolveExample("admin.dev.blasto.dev", "https://admin.dev.blasto.dev", "https://vibe.team.test", false, false)).includes("vibe.team.test") === true);
+test(switcherApps(resolveExample("admin.team.test", "https://admin.team.test", "", false, true)).includes("\"sso_handoff\":true") === true);
+test(switcherEntitled(entitledExample(["vibe"], "https://vibe.team.test", "")).includes("vibe.team.test") === true);
+test(switcherEntitled(entitledExample(["vibe"], "https://vibe.team.test", "https://vibe.other.test/path")).includes("vibe.other.test") === true);
+test(switcherResolved(entitledExample(["vibe"], "", "https://vibe.other.test")).includes("vibe.other.test") === true);
+test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("aria-disabled=\"true\"") === true);
+test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("href=\"https://core.team.test\"") === true);
+test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("aria-current=\"page\"") === true);
 
 
 function main(op: string, input: string): void {
@@ -141,5 +179,30 @@ function main(op: string, input: string): void {
     if (op === "quote") {
         const q: Quote = JSON.parse(input);
         console.log(JSON.stringify(quote(q)));
+    }
+    if (op === "switcherCatalog") { console.log(switcherCatalog()); }
+    if (op === "switcherOrigin") {
+        const origin: SwitcherOriginIn = JSON.parse(input);
+        console.log(switcherOrigin(origin.value, origin.local));
+    }
+    if (op === "siblingOrigin") {
+        const sibling: SwitcherSiblingIn = JSON.parse(input);
+        console.log(siblingOrigin(sibling.id, sibling.hostname));
+    }
+    if (op === "switcherApps") {
+        const resolved: SwitcherResolveIn = JSON.parse(input);
+        console.log(switcherApps(resolved));
+    }
+    if (op === "switcherEntitled") {
+        const entitled: SwitcherEntitledIn = JSON.parse(input);
+        console.log(switcherEntitled(entitled));
+    }
+    if (op === "switcherResolved") {
+        const resolved: SwitcherEntitledIn = JSON.parse(input);
+        console.log(switcherResolved(resolved));
+    }
+    if (op === "switcherMenuRows") {
+        const rows: SwitcherMenuApp[] = JSON.parse(input);
+        console.log(switcherMenuRows(rows));
     }
 }

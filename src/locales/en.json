@@ -165,7 +165,7 @@
   "noEvents": "No events.",
   "disable": "Disable 2FA",
   "configure": "Set up 2FA",
-  "logout": "Log out",
+  "logout": "Sign out",
   "dashboard": "Dashboard",
   "recipient": "Recipient email (for delivery)",
   "tenantEmail": "Tenant email",

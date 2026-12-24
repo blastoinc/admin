@@ -1,4 +1,5 @@
 import { appIcons } from "./app-icons.ts";
+import { apps } from "./app-switcher.ts";
 
 export const appSwitcherStyles = String.raw`
 #apps { position:relative; min-width:0; max-width:240px }
@@ -62,10 +63,10 @@ export const appSwitcherStyles = String.raw`
 @media(min-width:768px) {
   #apps small { display:flex }
 }
+#apps .app-mark .app-chevron { font-size:12px; line-height:1; color:var(--muted) }
+#apps .app-row { text-decoration:none }
 @media(max-width:479px) {
-  /* The title of the bar already names Admin */
-  #apps .app-mark > span, .blasto-app-brand > span { display:none }
-  .blasto-app-brand { min-width:36px }
+  #apps { max-width:min(240px, 52vw) }
 }
 @media (prefers-reduced-motion: no-preference) {
   #blasto-app-switcher-menu {
@@ -97,16 +98,29 @@ const appIds = ${JSON.stringify([...appIcons.keys()])};
 function appIcon(id) {
   return '<img class="blasto-app-icon" src="/app-icons/' + id + '.svg" width="20" height="20" alt="" aria-hidden="true">';
 }
-const appMark = appIcon("admin") + '<span>Blasto Admin</span>';
+const appMark = appIcon("admin") + '<span>Blasto Admin</span><span class="app-chevron" aria-hidden="true">▾</span>';
+const catalogApps = ${JSON.stringify(apps.map(([id, name]) => ({ id, name, icon_key: id })))};
+function canonicalApps(list) {
+  const byId = new Map((Array.isArray(list) ? list : []).filter(safeApp).map(app => [app.id, app]));
+  const boot = new Map((Array.isArray(bootApps) ? bootApps : []).filter(safeApp).map(app => [app.id, app]));
+  return catalogApps.map(app => {
+    const found = byId.get(app.id) ?? boot.get(app.id);
+    const web_url = found?.web_url ||
+      (app.id === "admin" && globalThis.location?.origin) || "";
+    return { ...app, web_url, uri_scheme: found?.uri_scheme ?? null, sso_handoff: !!found?.sso_handoff };
+  });
+}
 // The navigation sheet lists the same apps as plain links, so a phone can open them in a new tab.
 function drawSheetApps(apps) {
   const host = $("#sheet-apps");
   if (host) host.innerHTML = apps.map(app => app.id === "admin"
-    ? '<button type="button" class="nav-item" aria-current="true">' + appIcon("admin") + esc(app.name) + '</button>'
-    : '<a class="nav-item" href="' + esc(app.web_url) + '">' + appIcon(app.icon_key) + esc(app.name) + '</a>').join("");
+    ? '<button type="button" class="nav-item" aria-current="page">' + appIcon("admin") + esc(app.name) + '</button>'
+    : app.web_url
+      ? '<a class="nav-item" href="' + esc(app.web_url) + '">' + appIcon(app.icon_key) + esc(app.name) + '</a>'
+      : '<span class="nav-item">' + appIcon(app.icon_key) + esc(app.name) + '</span>').join("");
 }
-const adminOnly = [{ id: "admin", name: "Blasto Admin" }];
-const staticMark = '<div class="blasto-app-brand">' + appMark + '</div>';
+const staticMark = '<button type="button" class="app-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu">' +
+  appMark + "</button>";
 let appKey, appState, appEvents, appRequest, lastAppFetch = 0;
 
 function clearApps() {
@@ -114,9 +128,7 @@ function clearApps() {
   appEvents?.abort();
   try { if (appKey) sessionStorage.removeItem(appKey); } catch {}
   appKey = appState = undefined;
-  const host = $("#apps");
-  if (host) host.innerHTML = staticMark;
-  drawSheetApps(adminOnly);
+  drawApps();
 }
 
 function mountApps() {
@@ -148,7 +160,7 @@ async function refreshApps() {
     try { state ??= JSON.parse(sessionStorage.getItem(appKey)); } catch {}
   }
   if (signal?.aborted) return;
-  if (!Array.isArray(state?.entitled_apps) || state.current_app !== "admin") state = undefined;
+  if ((!Array.isArray(state?.apps) && !Array.isArray(state?.entitled_apps)) || state.current_app !== "admin") state = undefined;
   try {
     if (state) sessionStorage.setItem(appKey, JSON.stringify(state));
     else sessionStorage.removeItem(appKey);
@@ -176,19 +188,14 @@ function drawApps() {
   appEvents?.abort();
   const host = $("#apps");
   if (!host) return;
-  const apps = appState?.entitled_apps.filter(safeApp) ?? [];
-  drawSheetApps(apps.length ? apps : adminOnly);
-  if (apps.length <= 1) {
-    host.innerHTML = staticMark;
-    return;
-  }
-  appEvents = new AbortController();
-  const { signal } = appEvents;
+  const apps = canonicalApps(appState?.apps ?? appState?.entitled_apps ?? bootApps);
+  drawSheetApps(apps);
+  appEvents = globalThis.AbortController && new AbortController();
+  const signal = appEvents?.signal;
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
   host.innerHTML =
     '<button type="button" class="app-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' +
-    t("switcher_aria_label") + '">' + appMark +
-    '<svg width="14" height="14" aria-hidden="true"><path d="M2 5l5 5 5-5" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+    t("switcher_aria_label") + '">' + appMark + "</button>" +
     '<div hidden role="menu" id="blasto-app-switcher-menu" aria-label="' + t("switcher_menu_label") + '">' +
     '<div class="app-heading" aria-hidden="true">' + t("switcher_menu_label") + '</div>' +
     apps.map((app,i) => row(app,i,false)).join("") +
@@ -198,10 +205,11 @@ function drawApps() {
     '<input autofocus role="combobox" aria-expanded="true" aria-controls="jump-list" aria-autocomplete="list" aria-label="' +
     t("switcher_aria_label") + '" placeholder="' + t("switcher_search_placeholder") + '"><kbd>Esc</kbd></div>' +
     '<div id="jump-list" role="listbox" aria-label="' + t("switcher_menu_label") + '"></div><div role="status" aria-live="polite"></div></dialog>';
-  const trigger = host.querySelector("button"), menu = $("#blasto-app-switcher-menu");
-  const dialog = host.querySelector("dialog"), input = dialog.querySelector("input");
-  const list = $("#jump-list"), status = dialog.querySelector('[role="status"]');
-  const rows = menu.querySelectorAll(".app-row");
+  const trigger = host.querySelector?.("button"), menu = $("#blasto-app-switcher-menu");
+  const dialog = host.querySelector?.("dialog"), input = dialog?.querySelector?.("input");
+  const list = $("#jump-list"), status = dialog?.querySelector?.('[role="status"]');
+  const rows = menu?.querySelectorAll?.(".app-row");
+  if (!trigger || !menu || !dialog || !input || !rows) return;
   let matches, selected, previousFocus;
 
   function row(app, i, jump) {
@@ -209,9 +217,11 @@ function drawApps() {
     const role = jump
       ? 'role="option" id="jump-' + i + '" aria-selected="' + (i === selected) + '"'
       : 'role="menuitemradio" aria-checked="' + current + '"';
-    return '<button type="button" tabindex="-1" class="app-row" data-index="' + i + '" ' +
-      role + (current ? ' aria-current="page"' : '') + '>' + appIcon(app.icon_key) + esc(app.name) +
-      (current ? '<svg aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4 4 8-8"/></svg>' : '') + '</button>';
+    const href = !jump && app.web_url && !current ? ' href="' + esc(app.web_url) + '"' : "";
+    const tag = href ? "a" : "button";
+    return "<" + tag + (tag === "button" ? ' type="button"' : "") + ' tabindex="-1" class="app-row" data-index="' + i + '" ' +
+      role + (current ? ' aria-current="page"' : "") + href + ">" + appIcon(app.icon_key) + esc(app.name) +
+      (current ? '<svg aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4 4 8-8"/></svg>' : "") + "</" + tag + ">";
   }
   function closeApps() {
     if (dialog.open) {
@@ -226,7 +236,7 @@ function drawApps() {
   }
   function activate(app, event) {
     closeApps();
-    if (!safeApp(app) || app.id === "admin") return;
+    if (!app?.web_url || app.id === "admin") return;
     if (event.ctrlKey || event.metaKey || event.button === 1)
       window.open(app.web_url, "_blank", "noopener,noreferrer");
     else location.assign(app.web_url);
@@ -248,13 +258,17 @@ function drawApps() {
   };
   function chooseRow(e) {
     const item = e.target.closest(".app-row");
-    if (item && e.button <= 1) activate((dialog.open ? matches : apps)[item.dataset.index], e);
+    if (item && e.button <= 1) {
+      e.preventDefault?.();
+      activate((dialog.open ? matches : apps)[item.dataset.index], e);
+    }
   }
-  host.addEventListener("click", chooseRow, {signal});
-  host.addEventListener("auxclick", chooseRow, {signal});
-  document.addEventListener("click", e => {
-    if (!menu.hidden && !host.contains(e.target)) closeApps();
-  }, {signal, capture:true});
+  const listen = signal ? { signal } : undefined;
+  host.addEventListener?.("click", chooseRow, listen);
+  host.addEventListener?.("auxclick", chooseRow, listen);
+  document.addEventListener?.("click", e => {
+    if (!menu.hidden && !host.contains?.(e.target)) closeApps();
+  }, signal ? { signal, capture: true } : true);
   function selectMatch(i) {
     selected = i;
     list.innerHTML = matches.map((app,j) => row(app,j,true)).join("");
@@ -287,7 +301,7 @@ function drawApps() {
       }
     }
   };
-  document.addEventListener("keydown", e => {
+  document.addEventListener?.("keydown", e => {
     if (modal.open || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return;
     e.preventDefault();
     if (dialog.open) return input.focus();
@@ -297,6 +311,6 @@ function drawApps() {
     dialog.showModal();
     input.oninput();
     input.focus();
-  }, {signal});
+  }, listen);
 }
 `;

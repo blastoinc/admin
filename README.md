@@ -38,7 +38,7 @@ For a manual deployment, `npm run setup` writes them. Existing installations kee
 
 The Worker and Node server run the same checked-in `generated/blasto/program.wasm`. Ordinary installs, tests and Docker builds need no Blasto or Rust toolchain. Wrangler imports the module directly. Node reads the binary once at startup. Each invocation gets fresh WASI memory and arguments.
 
-For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, `blasto/validation.blasto` for input rules, `blasto/pagination.blasto` for invite list pages, or `blasto/invite.blasto` for invite email copy and delivery status. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
+For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, `blasto/validation.blasto` for input rules, `blasto/pagination.blasto` for invite list pages, `blasto/invite.blasto` for invite email copy and delivery status, or `blasto/switcher.blasto` for the six-app catalog, origin policy, sibling hosts and switcher row decisions. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, promotions and proration.
 
 Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
 
@@ -66,7 +66,7 @@ For invites, set the redemption limit and optional code expiry separately from t
 
 See [service contract](spec/service.blastospec). Use JSON for writes. Public discovery, verification and redemption are available under /api. Operator requests require a session cookie from /api/auth/setup or /api/auth/login, or from [Blasto Core sign-in](docs/SETUP.md#optional-sign-in-with-blasto-core) when it is on.
 
-Operators can call `GET /api/app-switcher` with an optional `?tenant_id=...`. The dashboard uses the sole tenant automatically. With several tenants it shows only deployment URLs for products on at least one eligible current license. Optional fallbacks are `COMMAND_CENTER_URL`, `CORE_URL` (or `BLASTO_CORE_URL`), `VIBE_URL`, `PULSE_URL` and `BOTS_URL`. Admin uses `ADMIN_PUBLIC_URL` or the request origin. Use HTTPS. Local mode permits HTTP on localhost and 127.0.0.1. Press Cmd/Ctrl+K to search when multiple apps are available.
+Operators can call `GET /api/app-switcher` with an optional `?tenant_id=...`. The dashboard uses the sole tenant automatically. With several tenants it shows only deployment URLs for products on at least one eligible current license. Optional fallbacks are `COMMAND_CENTER_URL`, `CORE_URL` (or `BLASTO_CORE_URL`), `VIBE_URL`, `PULSE_URL` and `BOTS_URL`. Admin uses `ADMIN_PUBLIC_URL` or the request origin. Use HTTPS. Local mode permits HTTP on localhost and 127.0.0.1. On `*.dev.blasto.dev` or `*.blasto.dev`, missing URLs fall back to sibling origins on the same environment. Every Admin page shows the unified top bar with the six-app switcher. Press Cmd/Ctrl+K to search by name.
 
 Example POST body for /api/admin/licenses
 
