@@ -36,7 +36,7 @@ Team covers 2 to 100 users. Add the platform fee, the seats and any worker packs
 | Complete seat | $49 | $470.40 |
 | Extra pack of 5 workers | $25 | $240 |
 
-Each seat includes 2 workers. The catalog also lists 2 workers with the platform fee. Quotes count seat and pack workers only in `included_workers`. Complete costs $294 a month for 5 seats, $539 for 10 and $1,029 for 20.
+Each seat includes 2 workers. The catalog also lists 2 workers with the platform fee. Quotes count seat and pack workers only in `included_workers`. The `total_included_workers` field adds the platform workers to that count. Complete costs $294 a month for 5 seats, $539 for 10 and $1,029 for 20.
 
 ## Enterprise
 

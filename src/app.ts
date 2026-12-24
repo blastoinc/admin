@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { signupRoute, signup } from "./signup.ts";
@@ -359,28 +360,9 @@ async function route(
   if (action === "GET /api/health" && recovery)
     return { data: recovery.health() };
   if (action === "GET /api/capabilities")
-    return {
-      data: {
-        invite_codes: true,
-        waitlist: true,
-        invite_only_signup: true,
-        capabilities: [
-          "billing.catalog",
-          "licenses.verify",
-          "licenses.checkin",
-          "licenses.redeem",
-          "licenses.offline",
-          ...version.capabilities,
-          "trust_guardrails.client",
-          "invite_codes",
-          "waitlist",
-          "invite_only_signup",
-          "installer.sign_in",
-        ],
-        plans,
-        products,
-      },
-    };
+    return { data: JSON.parse(invoke("capabilities", JSON.stringify({
+      plans, products, migrations: version.capabilities,
+    }))) };
   if (action === "GET /api/billing/catalog") return { data: catalog(billing) };
   const checkin = action === "POST /api/v1/licenses/checkin";
   if (checkin || action === "POST /api/licenses/verify") {

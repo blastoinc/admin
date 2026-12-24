@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 12,
+  "revision": 13,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -33,7 +33,7 @@
     ]
   },
   "architecture": {
-    "native_liveness": {"method": "GET", "path": "/healthz", "auth": "public", "status": 200},
+    "native_liveness": {"method": "GET", "path": "/healthz", "auth": "public", "status": 200, "runtimes": ["cloudflare-worker", "node"], "response": {"ok": true, "service": "blasto-admin"}},
     "boundaries": [
       "AdminDO or the serialized native backend owns persistent state.",
       "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
@@ -336,6 +336,12 @@
         {"method": "DELETE", "path": "/api/v1/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {
           "method": "GET",
+          "path": "/healthz",
+          "auth": "public",
+          "response": ["ok", "service"]
+        },
+        {
+          "method": "GET",
           "path": "/api/capabilities",
           "auth": "public"
         },
@@ -538,7 +544,7 @@
           "optional": ["tier", "sku", "products", "bundle_id", "interval", "seats", "extra_worker_packs", "setup_tier", "setup_cents", "deal_code", "override_stacking", "proration"],
           "tiers": ["solo", "team", "enterprise"],
           "response": ["ok", "api_version", "tier", "interval", "subtotal_cents", "discount_cents", "total_cents", "trial_days", "proration_cents"],
-          "team_response": ["seats", "included_workers", "extra_worker_packs", "platform_fee_cents", "seat_unit_cents", "seats_total_cents", "worker_packs_cents", "setup_cents"],
+          "team_response": ["seats", "included_workers", "total_included_workers", "extra_worker_packs", "platform_fee_cents", "seat_unit_cents", "seats_total_cents", "worker_packs_cents", "setup_cents"],
           "enterprise_response": ["seats", "billed_seats", "volume_discount_pct", "included_workers", "extra_worker_packs", "seat_unit_cents", "seats_total_cents", "worker_packs_cents", "setup_tier", "setup_cents", "first_year_total_cents"]
         },
         {

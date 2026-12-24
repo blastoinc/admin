@@ -1,0 +1,81 @@
+// Prices are cents. Product and bundle rates reflect the owner's catalog.
+export interface Rate { monthly: i64; discount: i64; }
+
+export interface Setup { tier: string; standard: i64; custom: i64; }
+
+export interface Quote {
+    tier: string;
+    annual: boolean;
+    discount: i64;
+    rates: Rate[];
+    bundleDiscount: i64;
+    enterpriseUnit: i64;
+    seats: i64;
+    minimum: i64;
+    floor: i64;
+    platform: i64;
+    baseWorkers: i64;
+    perSeat: i64;
+    packs: i64;
+    packSize: i64;
+    packPrice: i64;
+    setup: Setup;
+}
+
+export function period(monthly: i64, annual: boolean, discount: i64): i64 {
+    return annual ? (monthly * 12 * (100 - discount) + 50) / 100 : monthly;
+}
+
+export function volume(seats: i64): i64 {
+    if (seats > 500) { return 20; }
+    if (seats > 250) { return 15; }
+    return seats > 100 ? 10 : 0;
+}
+
+export interface Line {
+    seat_unit_cents: i64;
+    subtotal_cents: i64;
+    billed_seats: i64;
+    volume_discount_pct: i64;
+    included_workers: i64;
+    total_included_workers: i64;
+    platform_fee_cents: i64;
+    seats_total_cents: i64;
+    worker_packs_cents: i64;
+    setup_cents: i64;
+    first_year_total_cents: i64;
+}
+
+export function quote(q: Quote): Line {
+    const enterprise = q.tier === "enterprise";
+    const seats = enterprise && q.seats < q.minimum ? q.minimum : q.seats;
+    const pct = enterprise ? volume(seats) : 0;
+    let sum: i64 = 0;
+    for (const rate of q.rates) {
+        sum += period(rate.monthly, q.annual, rate.discount);
+    }
+    const unit = enterprise ? q.enterpriseUnit : (sum * (100 - q.bundleDiscount) + 50) / 100;
+    const cost = (unit * seats * (100 - pct) + 50) / 100;
+    const seatCost = cost < q.floor ? q.floor : cost;
+    const fee = period(q.platform, q.annual, q.discount);
+    const packs = q.packs * period(q.packPrice, q.annual, q.discount);
+    const workers = seats * q.perSeat + q.packs * q.packSize;
+    const total = seatCost + fee + packs;
+    let setup: i64 = 0;
+    if (enterprise && q.setup.tier === "standard") { setup = q.setup.standard; }
+    if (enterprise && q.setup.tier === "custom") { setup = q.setup.custom; }
+    const line: Line = {
+        seat_unit_cents: unit,
+        subtotal_cents: total,
+        billed_seats: seats,
+        volume_discount_pct: pct,
+        included_workers: workers,
+        total_included_workers: workers + q.baseWorkers,
+        platform_fee_cents: fee,
+        seats_total_cents: seatCost,
+        worker_packs_cents: packs,
+        setup_cents: setup,
+        first_year_total_cents: (q.annual ? total : total * 12) + setup
+    };
+    return line;
+}

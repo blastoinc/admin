@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { check, choice, date, email, Failure, num, str, type Body } from "./input.ts";
 import { normalizeLanguage, type Language } from "./languages.ts";
@@ -115,10 +116,12 @@ function applySignup(
   function create(options: Body, waitlist_id?: string) {
     const random = Array.from(crypto.getRandomValues(new Uint8Array(8)),
       (byte) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[byte % 32]).join("");
-    const code = options.code === undefined
+    const rawCode = options.code === undefined
       ? "BLASTO-" + random.slice(0, 4) + "-" + random.slice(4)
       : str(options.code, 1, 65536).toUpperCase();
-    check(code.length >= 6 && code.length <= 64 && /^[A-Z0-9][A-Z0-9_-]*$/.test(code));
+    check(rawCode.length <= 64 && !rawCode.includes("\0"));
+    const code = invoke("invite", rawCode);
+    check(code);
     check(!find(code), "INVITE_EXISTS", 409);
     const invite: SignupInvite = {
       id: crypto.randomUUID(), code, waitlist_id, created_at: now,

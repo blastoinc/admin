@@ -1242,8 +1242,8 @@ function calcResults(body, q, monthly) {
     seats = q.billed_seats ?? q.seats ?? billing.tiers.solo.max_users,
     workers = q.included_workers ?? billing.tiers.solo.included_workers,
     setup = q.setup_cents ?? 0,
-    yearOne = setup +
-      (annual ? q.total_cents : recurring * (once ? 12 - Math.min(12, deal.value) : 12));
+    yearOne = q.first_year_total_cents ?? (setup +
+      (annual ? q.total_cents : recurring * (once ? 12 - Math.min(12, deal.value) : 12)));
   const items = [];
   if (team) items.push([t("tiers.platformFee"), per(q.platform_fee_cents)]);
   if (team || enterprise) {
@@ -1265,7 +1265,7 @@ function calcResults(body, q, monthly) {
   items.push(
     [
       t("calc.workers"), workers,
-      team && t("calc.workersHelp", { n: billing.tiers.team.platform_included_workers }),
+      team && t("calc.workersHelp", { n: billing.tiers.team.platform_included_workers, total: q.total_included_workers }),
     ],
     [t("calc.effective"), t("price.seatMonthly", { price: money(equivalent / seats) })],
     [t("calc.recurring"), per(recurring), "", true],
