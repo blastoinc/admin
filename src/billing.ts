@@ -1,5 +1,5 @@
 import { invoke } from "./blasto-runtime.ts";
-import { call, encoded, flag, millis, read, recall, rule } from "./rules.ts";
+import { call, flag, millis, read, recall, rule } from "./rules.ts";
 import {
   type Body,
   bool,
@@ -322,32 +322,33 @@ export function change(
 }
 type Rated = { id: string; monthly_cents: number; effective_annual_discount_pct: number };
 type Priced = { monthly_cents: number; annual_cents: number; bundle_discount_pct: number };
-/** Computes annual product prices and all bundle prices. One Blasto call covers a usual catalog. */
+// Products per Blasto call. Each call returns or reads at most this many list items,
+// far below the 1,024 items a list holds, and stays within the input and output byte limits.
+const priceBatch = 500;
+const lines = (rows: string[][]) => rows.map((row) => row.join("\t")).join("\n");
+/** Computes annual product prices and all bundle prices in batches of products. */
 function priced(c: Billing, rows: Rated[], fixed: "monthly_cents" | "team_monthly_cents") {
-  const products = rows.map((p) => ({
-    id: p.id, monthly: p.monthly_cents, discount: p.effective_annual_discount_pct,
-  }));
-  let annual: number[] = [];
-  const bundles: Priced[] = [];
-  // Each bundle repeats its product IDs. Small batches keep a large catalog within the 1 MiB input
-  // and 1,024 list items that a Blasto call accepts. The first call also prices the products.
-  for (let i = 0; i === 0 || i < c.bundles.length; i += 5) {
-    const book = {
-      discount: c.policy.annual_discount_pct,
-      products,
-      bundles: c.bundles.slice(i, i + 5).map((b) => ({
-        products: b.products, fixed: b[fixed] != null, monthly: b[fixed] ?? 0,
-        discount: b.bundle_discount_pct,
-      })),
-    };
-    // One annual price per product, then three values per bundle.
-    const prices = read<number[]>("billing.prices", fixed === "team_monthly_cents", encoded(book));
-    annual = prices.slice(0, rows.length);
-    for (let at = rows.length; at < prices.length; at += 3) {
-      const [monthly_cents, annual_cents, bundle_discount_pct] = prices.slice(at, at + 3);
-      bundles.push({ bundle_discount_pct, monthly_cents, annual_cents });
-    }
+  const team = fixed === "team_monthly_cents";
+  const annual: number[] = [];
+  for (let i = 0; i < rows.length; i += priceBatch) {
+    const batch = rows.slice(i, i + priceBatch);
+    annual.push(...read<number[]>("billing.annuals",
+      lines(batch.map((p) => [String(p.monthly_cents), String(p.effective_annual_discount_pct)]))));
   }
+  const bundles: Priced[] = c.bundles.map((b) => {
+    // Sum the bundle members batch by batch, then price the bundle from the sums.
+    let sums = [0, 0];
+    for (let i = 0; i < rows.length; i += priceBatch) {
+      const batch = rows.slice(i, i + priceBatch).map((p, j) => [
+        b.products.includes(p.id) ? "1" : "0", String(p.monthly_cents), String(annual[i + j]),
+      ]);
+      sums = read<number[]>("billing.bundleSums", lines(batch), sums[0], sums[1]);
+    }
+    const [monthly_cents, annual_cents, bundle_discount_pct] = read<number[]>("billing.bundlePrice",
+      sums[0], sums[1], b[fixed] != null, b[fixed] ?? 0, b.bundle_discount_pct,
+      c.policy.annual_discount_pct, team);
+    return { bundle_discount_pct, monthly_cents, annual_cents };
+  });
   return { annual, bundles };
 }
 export function catalog(c: Billing, admin = false) {

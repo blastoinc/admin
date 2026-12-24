@@ -221,7 +221,7 @@ test("a question mark is an ordinary command result", () => {
 
 test("large catalogs stay within the limits of a Blasto call", () => {
   const long = (prefix, i) => (prefix + i + "-").padEnd(64, "x");
-  for (const [size, groups] of [[3, 0], [100, 10], [500, 50], [1000, 11]]) {
+  for (const [size, groups] of [[3, 0], [100, 10], [500, 50], [1000, 11], [1016, 3], [1025, 0], [2500, 40]]) {
     const billing = initialBilling();
     billing.products = Array.from({ length: size }, (_, i) => ({
       id: long("p", i), name: "Product " + i, description: "",

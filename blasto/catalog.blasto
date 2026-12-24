@@ -1,44 +1,62 @@
 import { need, refuse, flag, int, rounded, unhandled, answer, Answer } from "./command.blasto";
 import { integerError, invalidField } from "./validation.blasto";
 import { period } from "./billing.blasto";
-
-/// A product price. The discount applies to annual billing.
-export interface PriceRow { id: string; monthly: i64; discount: i64; }
-
-/// A bundle to price. A fixed price replaces the one computed from its products.
-export interface BundleRow {
-    products: string[];
-    fixed: boolean;
-    monthly: i64;
-    discount: i64;
-}
-
-export interface PriceBook { discount: i64; products: PriceRow[]; bundles: BundleRow[]; }
-
 export function less(amount: i64, percent: i64): i64 { return rounded(amount * (100 - percent), 100); }
 
-/// Compute the annual price of each product, then the monthly price, annual price and discount
-/// of each bundle, as one list in the order of the book. Repeating the records of the book
-/// could exceed the output limit of one call. The Team book also reports what a bundle saves.
-export function priceBook(book: PriceBook, team: boolean): string {
+/// Annual prices of products given as lines of monthly price and discount, in the same order.
+/// One call takes a batch of products that stays far below the 1,024 item list limit.
+export function annualPrices(text: string): string {
     let prices: i64[] = [];
-    for (const row of book.products) { prices.push(period(row.monthly, true, row.discount)); }
-    for (const bundle of book.bundles) {
-        let monthly: i64 = 0;
-        let annual: i64 = 0;
-        for (let i: u32 = 0; i < book.products.length; i++) {
-            if (bundle.products.includes(book.products[i].id)) {
-                monthly += book.products[i].monthly;
-                annual += prices[i];
-            }
-        }
-        const price = bundle.fixed ? bundle.monthly : less(monthly, bundle.discount);
-        const total = bundle.fixed ? period(bundle.monthly, true, book.discount) : less(annual, bundle.discount);
-        const saved = team && monthly > 0 ? rounded((monthly - price) * 100, monthly) : bundle.discount;
-        prices.push(price);
-        prices.push(total);
-        prices.push(saved);
+    let monthly = "";
+    let discount = "";
+    let second = false;
+    for (let i: u32 = 0; i <= text.length; i++) {
+        const c = text.charAt(i) ?? "\n";
+        if (c === "\n") {
+            if (monthly.length > 0) { prices.push(period(i64(monthly), true, i64(discount))); }
+            monthly = "";
+            discount = "";
+            second = false;
+        } else if (c === "\t") { second = true; }
+        else if (second) { discount += c; } else { monthly += c; }
     }
+    return JSON.stringify(prices);
+}
+
+/// Add the monthly list price and annual price of the bundle members in a batch of products,
+/// given as lines of member flag, monthly price and annual price, to the sums of earlier batches.
+export function bundleSums(text: string, monthly: i64, annual: i64): string {
+    let monthlySum = monthly;
+    let annualSum = annual;
+    let field = "";
+    let member = false;
+    let column: i64 = 0;
+    let rowMonthly: i64 = 0;
+    for (let i: u32 = 0; i <= text.length; i++) {
+        const c = text.charAt(i) ?? "\n";
+        if (c === "\t" || c === "\n") {
+            if (column === 0) { member = field === "1"; }
+            if (column === 1) { rowMonthly = i64(field); }
+            if (column === 2 && member) {
+                monthlySum += rowMonthly;
+                annualSum += i64(field);
+            }
+            field = "";
+            column = c === "\n" ? 0 : column + 1;
+        } else { field += c; }
+    }
+    let sums: i64[] = [monthlySum, annualSum];
+    return JSON.stringify(sums);
+}
+
+/// The monthly price, annual price and discount of a bundle from its members' monthly list
+/// price and annual price. A fixed price replaces the one computed from its products.
+/// The Team book also reports what a bundle saves.
+export function bundlePrice(monthly: i64, annual: i64, fixed: boolean, price: i64, discount: i64, policy: i64, team: boolean): string {
+    const resolved = fixed ? price : less(monthly, discount);
+    const total = fixed ? period(price, true, policy) : less(annual, discount);
+    const saved = team && monthly > 0 ? rounded((monthly - resolved) * 100, monthly) : discount;
+    let prices: i64[] = [resolved, total, saved];
     return JSON.stringify(prices);
 }
 
@@ -175,9 +193,10 @@ export function defaultCatalog(): string {
 export function billingCommand(op: string, a: string[]): Answer {
     if (op === "billing.defaults") { return answer(defaultCatalog()); }
     if (op === "billing.annual") { return answer(period(int(a, 0), true, int(a, 1)).toString()); }
-    if (op === "billing.prices") {
-        const book: PriceBook = JSON.parse(a[1]);
-        return answer(priceBook(book, flag(a, 0)));
+    if (op === "billing.annuals") { return answer(annualPrices(a[0])); }
+    if (op === "billing.bundleSums") { return answer(bundleSums(a[0], int(a, 1), int(a, 2))); }
+    if (op === "billing.bundlePrice") {
+        return answer(bundlePrice(int(a, 0), int(a, 1), flag(a, 2), int(a, 3), int(a, 4), int(a, 5), flag(a, 6)));
     }
     if (op === "billing.available") { return answer(availability(int(a, 0), a.slice(1, a.length))); }
     if (op === "billing.field") { return answer(billingField(a[0], a[1], flag(a, 2), int(a, 3))); }
