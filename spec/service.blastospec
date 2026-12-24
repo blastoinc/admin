@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 9,
+  "revision": 10,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -92,6 +92,20 @@
         "session": {"seconds": 43200, "recheck_seconds": 15, "ended_or_demoted": 401, "core_unreachable": 503},
         "replaces": ["/api/auth/setup", "/api/auth/totp/setup", "/api/auth/totp/enable", "/api/auth/totp/disable"],
         "errors": {"400": ["SSO_EXPIRED", "SSO_FAILED"], "401": ["SSO_FAILED"], "409": ["SSO_MANAGED"], "503": ["SSO_UNAVAILABLE"]}
+      },
+      "turnstile": {
+        "optional": true,
+        "disabled_when": "TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY unset and TURNSTILE_REQUIRED is not true",
+        "enabled_when": "both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or TURNSTILE_REQUIRED=true",
+        "partial_config": "fail closed",
+        "config": {"TURNSTILE_SITE_KEY": "public site key", "TURNSTILE_SECRET_KEY": "secret", "TURNSTILE_REQUIRED": "optional true"},
+        "browser_forms": ["POST /api/auth/login", "POST /api/auth/setup", "POST /api/v1/installer/device/code", "POST /api/v1/installer/device/approve"],
+        "token_field": "cf-turnstile-response",
+        "actions": {"login": "login", "setup": "setup", "device_code": "device_code", "device_approve": "device_approve"},
+        "siteverify": "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        "checks": ["success === true", "hostname", "action"],
+        "unaffected": ["waitlist", "invites/validate", "invites/redeem", "Core OIDC/PKCE", "installer bearer APIs"],
+        "errors": {"400": ["TURNSTILE_REQUIRED"], "403": ["TURNSTILE_FAILED", "TURNSTILE_MISCONFIGURED"]}
       }
     }
   },
@@ -115,6 +129,11 @@
     {
       "id": "owner-only",
       "rule": "All admin endpoints require an authenticated owner. With CORE_SSO_URL set, only Core users with Admin operator permission qualify and local owner sessions are refused.",
+      "severity": "must"
+    },
+    {
+      "id": "optional-turnstile",
+      "rule": "Turnstile stays off when neither key is set and TURNSTILE_REQUIRED is not true. When both keys are set, or TURNSTILE_REQUIRED is true, verify browser login, setup and installer device email actions fail closed. Do not require a Turnstile token on waitlist, invite or bearer APIs.",
       "severity": "must"
     },
     {
@@ -223,9 +242,9 @@
           "device/approve and device/decline": {"seconds": 600, "per_ip": 30}
         },
         "errors": {
-          "400": ["authorization_pending", "slow_down", "access_denied", "expired_token", "INSTALLER_CODE_INVALID"],
+          "400": ["authorization_pending", "slow_down", "access_denied", "expired_token", "INSTALLER_CODE_INVALID", "TURNSTILE_REQUIRED"],
           "401": ["Sign in required"],
-          "403": ["access_pending", "no_license", "plan_incomplete", "INSTALLER_LINK_INVALID"],
+          "403": ["access_pending", "no_license", "plan_incomplete", "INSTALLER_LINK_INVALID", "TURNSTILE_FAILED", "TURNSTILE_MISCONFIGURED"],
           "404": ["INSTALLER_UNAVAILABLE"],
           "410": ["INSTALLER_LINK_INVALID"],
           "429": ["RATE_LIMITED"],
@@ -236,8 +255,8 @@
       "endpoints": [
         {"method": "POST", "path": "/api/v1/installer/device", "auth": "public", "required": ["client"], "optional": ["language"], "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/installer/device/token", "auth": "device_code", "required": ["device_code"], "response": ["ok", "api_version", "data"]},
-        {"method": "POST", "path": "/api/v1/installer/device/code", "auth": "user_code", "required": ["user_code", "email"], "response": ["ok", "api_version", "data"]},
-        {"method": "POST", "path": "/api/v1/installer/device/approve", "auth": "user_code", "required": ["user_code", "code"], "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/device/code", "auth": "user_code", "required": ["user_code", "email"], "optional": ["cf-turnstile-response"], "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/device/approve", "auth": "user_code", "required": ["user_code", "code"], "optional": ["cf-turnstile-response"], "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/installer/device/decline", "auth": "user_code", "required": ["user_code"], "response": ["ok", "api_version", "data"]},
         {"method": "GET", "path": "/api/v1/installer/grant", "auth": "installer_bearer", "query": {"target": ["cloudflare", "on-premise"]}, "response": ["ok", "api_version", "data"]},
         {"method": "GET", "path": "/api/v1/installer/packages/:file", "auth": "signed_link", "content_type": "application/gzip"},
@@ -337,12 +356,14 @@
         {
           "method": "POST",
           "path": "/api/auth/setup",
-          "auth": "first_visit"
+          "auth": "first_visit",
+          "optional": ["cf-turnstile-response"]
         },
         {
           "method": "POST",
           "path": "/api/auth/login",
-          "auth": "credentials"
+          "auth": "credentials",
+          "optional": ["cf-turnstile-response"]
         },
         {
           "method": "POST",

@@ -23,6 +23,8 @@ These steps are for Blasto Inc staff. Every setting is required. If one is missi
 
 Keep the edge rate limits on `/api/v1/installer/`. The limits in Admin count per address and per email.
 
+Optional Cloudflare Turnstile can protect the `/device` email and code forms. Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep those forms working without a token. See [Setup](SETUP.md#optional-cloudflare-turnstile).
+
 ## Publish a release
 
 1. Run **Build stack packages** in the stack installer repository and download the result.

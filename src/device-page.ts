@@ -5,7 +5,7 @@ const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 /** The page that the stack installer opens in the browser of the customer. */
-export function renderDevice(language: Language, requested: string) {
+export function renderDevice(language: Language, requested: string, siteKey = "") {
   const code = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(requested) ? requested : "";
   const t = (key: keyof typeof catalogs.en) => escape(translate(language, key));
   const languages = (Object.keys(catalogs) as Language[]).map((lang) => lang === language
@@ -40,9 +40,10 @@ a { color: var(--accent); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 #error { color: var(--bad); font-weight: 600; }
 #error:empty { display: none; }
+.cf-turnstile { margin: 0 0 14px; }
 #address { color: var(--ink); overflow-wrap: anywhere; }
 footer { display: flex; justify-content: center; gap: 16px; margin-top: 16px; font-size: 14px; }
-</style></head><body><main>
+</style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}</head><body><main>
 <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>Blasto</div>
 <section id="active"${code ? "" : " hidden"}>
 <h1>${t("installer.title")}</h1>
@@ -51,10 +52,12 @@ footer { display: flex; justify-content: center; gap: 16px; margin-top: 16px; fo
 <p>${t("installer.warning")}</p>
 <form id="email-form"><label for="email">${t("installer.email")}</label>
 <input id="email" type="email" autocomplete="email" maxlength="254" required>
+${siteKey ? `<div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-action="device_code"></div>` : ""}
 <button class="primary" id="send">${t("installer.sendCode")}</button></form>
 <form id="code-form" hidden><p>${t("installer.sent")} <strong id="address"></strong></p>
 <label for="code">${t("installer.code")}</label>
 <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required>
+${siteKey ? `<div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-action="device_approve"></div>` : ""}
 <button class="primary" id="connect">${t("installer.connect")}</button>
 <button class="link" type="button" id="again">${t("installer.again")}</button></form>
 <p id="error" role="alert"></p>
@@ -69,13 +72,22 @@ ${result("expired", t("installer.expired"), t("installer.expiredHint"), !code)}
 const $ = (id) => document.getElementById(id);
 const failed = ${JSON.stringify(translate(language, "requestFailed")).replaceAll("<", "\\u003c")};
 const buttons = ["send", "connect", "again", "decline"].map($);
-async function send(action, body) {
+function turnstileToken(form) {
+  return form?.querySelector?.('[name="cf-turnstile-response"]')?.value || "";
+}
+function resetTurnstile(form) {
+  const widget = form?.querySelector?.(".cf-turnstile");
+  if (widget && globalThis.turnstile) globalThis.turnstile.reset(widget);
+}
+async function send(action, body, form) {
   $("error").textContent = "";
   for (const button of buttons) button.disabled = true;
   try {
+    const token = turnstileToken(form);
     const response = await fetch("/api/v1/installer/device/" + action, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_code: "${code}", locale: "${language}", ...body }),
+      body: JSON.stringify({ user_code: "${code}", locale: "${language}", ...body,
+        ...(token ? { "cf-turnstile-response": token } : {}) }),
     });
     const result = await response.json();
     if (response.ok) return true;
@@ -84,6 +96,7 @@ async function send(action, body) {
   } catch {
     $("error").textContent = failed;
   } finally {
+    resetTurnstile(form);
     for (const button of buttons) button.disabled = false;
   }
   return false;
@@ -102,17 +115,17 @@ function step(entering) {
 }
 $("email-form").onsubmit = async (event) => {
   event.preventDefault();
-  if (!await send("code", { email: $("email").value })) return;
+  if (!await send("code", { email: $("email").value }, $("email-form"))) return;
   $("address").textContent = $("email").value;
   step(true);
 };
 $("code-form").onsubmit = async (event) => {
   event.preventDefault();
-  if (await send("approve", { code: $("code").value })) finish("connected");
+  if (await send("approve", { code: $("code").value }, $("code-form"))) finish("connected");
 };
 $("again").onclick = () => step(false);
 $("decline").onclick = async () => {
-  if (await send("decline")) finish("declined");
+  if (await send("decline", {}, null)) finish("declined");
 };
 </script></body></html>`;
 }

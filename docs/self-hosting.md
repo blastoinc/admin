@@ -34,6 +34,10 @@ The image copies only the minified application bundle into a fresh Node runtime.
 * OBJECT_STORAGE_BACKEND selects local or s3. Local keys are hashed into filenames. Configure an existing bucket, path-style regional endpoint origin, matching region and AWS credentials for S3 or MinIO. Include AWS_SESSION_TOKEN for temporary credentials. The application exposes these adapters internally. Existing records and recovery snapshots remain in the database. No public object routes are added.
 * For SMTP set EMAIL_FROM and SMTP_HOST. Default transport uses implicit TLS on port 465. Set both SMTP_USER and SMTP_PASS for AUTH PLAIN. Plaintext mode is for a trusted unauthenticated relay only. STARTTLS is unsupported. Without mail configuration or on delivery failure, inspect the owner outbox.
 
+## Optional Cloudflare Turnstile
+
+Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. To enable Turnstile, set both keys in `.env`. The site key is public. Keep the secret out of logs and the image. Set `TURNSTILE_REQUIRED=true` only when you intend to require the check. If that flag is on, or if only one key is set, login, setup and installer device email actions fail closed until both keys are present.
+
 ## Sign-in with Blasto Core
 
 Set CORE_SSO_URL and CORE_SSO_CLIENT_SECRET in .env to replace the owner account with Core accounts that have operator permission. ADMIN_PUBLIC_URL must match the redirect address registered in Core. See [Core sign-in](SETUP.md#optional-sign-in-with-blasto-core).

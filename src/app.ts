@@ -50,6 +50,7 @@ import {
   type Billing,
 } from "./billing.ts";
 import { deliver, type Config } from "./email.ts";
+import { verifyTurnstile } from "./turnstile.ts";
 import { trustRequest, type CoreConfig } from "./trust.ts";
 import {
   Failure,
@@ -212,6 +213,20 @@ export async function handle(
         }
       }
       locale = normalizeLanguage(b.locale) ?? locale;
+      const turnstileAction = ({
+        "POST /api/auth/login": "login",
+        "POST /api/auth/setup": "setup",
+        "POST /api/v1/installer/device/code": "device_code",
+        "POST /api/v1/installer/device/approve": "device_approve",
+      } as Record<string, string>)[action];
+      if (turnstileAction)
+        await verifyTurnstile(
+          b["cf-turnstile-response"],
+          env,
+          request.headers.get("CF-Connecting-IP") || "unknown",
+          turnstileAction,
+          url.hostname,
+        );
       if (env.CORE_SSO_URL && action === "POST /api/auth/login")
         return finish(await passwordLogin(b.username, b.password, s, env, !local, run));
       if (env.CORE_SSO_URL && action === "POST /api/auth/logout")
