@@ -338,9 +338,11 @@ function priced(c: Billing, rows: Rated[], fixed: "monthly_cents" | "team_monthl
   const bundles: Priced[] = c.bundles.map((b) => {
     // Sum the bundle members batch by batch, then price the bundle from the sums.
     let sums = [0, 0];
-    for (let i = 0; i < rows.length; i += priceBatch) {
-      const batch = rows.slice(i, i + priceBatch).map((p, j) => [
-        b.products.includes(p.id) ? "1" : "0", String(p.monthly_cents), String(annual[i + j]),
+    // Only the bundle members are summed, so the work follows the bundle, not the whole catalog.
+    const members = rows.flatMap((p, j) => b.products.includes(p.id) ? [[p, annual[j]] as const] : []);
+    for (let i = 0; i < members.length; i += priceBatch) {
+      const batch = members.slice(i, i + priceBatch).map(([p, yearly]) => [
+        "1", String(p.monthly_cents), String(yearly),
       ]);
       sums = read<number[]>("billing.bundleSums", lines(batch), sums[0], sums[1]);
     }

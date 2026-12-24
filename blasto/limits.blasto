@@ -45,6 +45,8 @@ export function limitCommand(op: string, a: string[]): Answer {
     if (op === "limit.window") { return answer(JSON.stringify(rateWindow(int(a, 0), a[1], a[2]))); }
     if (op === "limit.retry") { return answer(retryAfter(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
     if (op === "limit.ended") { return answer(ended(a[0], int(a, 1)).toString()); }
+    // Milliseconds a password-attempt record stays valid.
+    if (op === "limit.attemptLifetime") { return answer("60000"); }
     if (op === "limit.bucket") { return answer(attemptBucket(int(a, 0))); }
     if (op === "limit.attempt") { return answer(attemptCount(int(a, 0), int(a, 1), int(a, 2)).toString()); }
     return unhandled();

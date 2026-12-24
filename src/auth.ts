@@ -78,7 +78,7 @@ export function attempt(store: KeyValues) {
   const last = store.get<{ until: number; count: number }>(bucket);
   const count = Number(call("limit.attempt", last?.until ?? 0, last?.count ?? 0, now));
   if (!count) return;
-  store.put(bucket, { until: now + 60000, count });
+  store.put(bucket, { until: now + Number(call("limit.attemptLifetime")), count });
   return bucket;
 }
 export async function authenticate(
