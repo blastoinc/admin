@@ -74,6 +74,7 @@ type Result = {
   cookie?: string;
   alert?: [string, string];
   mail?: [string, string, string];
+  inviteMail?: boolean;
   // Sent in the background. The answer must not reveal whether there was a message.
   notice?: [to: string, subject: string, text: string, record: string];
 };
@@ -277,6 +278,16 @@ export async function handle(
       const delivery = result.mail
         ? await deliver(env, outbox, ...result.mail)
         : undefined;
+      if (result.inviteMail) {
+        const payload = (result.data as { data: Record<string, unknown> }).data;
+        const status = JSON.parse(invoke("mailStatus", JSON.stringify({
+          language: locale,
+          attempted: Boolean(result.mail),
+          delivery: delivery ?? "",
+        }))) as { email_sent: boolean; email_error: string };
+        payload.email_sent = status.email_sent;
+        if (status.email_error) payload.email_error = status.email_error;
+      }
       const headers = new Headers({ "Cache-Control": "no-store" });
       if (result.blocked)
         return finish(Response.json({

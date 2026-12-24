@@ -539,7 +539,8 @@ let current = 0,
   tenants = [],
   codes = [],
   timer,
-  query = "";
+  query = "",
+  invitePage = 1;
 function toast(s) {
   $("#toast").textContent = s;
   clearTimeout(timer);
@@ -841,7 +842,14 @@ async function render() {
     );
   } else if (tab === 6) {
     buttons = btn(t("newInvite"), "newInvite", true);
-    const { invites } = (await admin("invites")).data;
+    const listed = (await admin("invites?page=" + invitePage + "&page_size=25")).data;
+    const invites = listed.invites;
+    const pagination = listed.pagination;
+    if (pagination.total_pages && invitePage > pagination.total_pages) {
+      invitePage = pagination.total_pages;
+      return render();
+    }
+    const pages = Math.max(pagination.total_pages, 1);
     content = table(
       [t("code"), t("uses"), t("expires"), t("status"), t("actions")],
       invites.map(c => {
@@ -849,13 +857,21 @@ async function render() {
           : Date.parse(c.expires_at) <= Date.now() ? "expired"
           : c.uses_count >= c.max_uses ? "exhausted" : "active";
         return [
-          "<code>" + esc(c.code) + "</code><small>" + esc(c.note) + "</small>",
+          "<code>" + esc(c.code) + "</code><small>" + esc(c.email || "") +
+            (c.email && c.note ? " · " : "") + esc(c.note) + "</small>",
           c.uses_count + " / " + c.max_uses, date(c.expires_at), badge(status),
           btn(t("copy"), "copySignup") +
             (c.revoked_at ? "" : btn(t("revoke"), "revokeSignup:" + c.id)),
         ];
       }), t("noInvites"),
-    );
+    ) + '<div class="row spread pad"><span class="muted">' +
+      t("invitePage", { page: pagination.page, pages }) + " · " +
+      t("inviteTotal", { total: pagination.total }) +
+      '</span><div class="row">' +
+      '<button type="button" data-act="invitePrev"' + (pagination.has_prev ? "" : " disabled") + ">" +
+      t("previous") + "</button>" +
+      '<button type="button" data-act="inviteNext"' + (pagination.has_next ? "" : " disabled") + ">" +
+      t("next") + "</button></div></div>";
   } else if (tab === 7) {
     const { requests } = (await admin("waitlist")).data;
     content = table(
@@ -1582,25 +1598,40 @@ document.onclick = async (e) => {
     if (act === "newInvite") {
       show(t("newInvite"), form(
         field(t("customInvite"), "code", "text", 'maxlength="128"') +
+        field(t("inviteEmail"), "email", "email", "") +
         field(t("maxUses"), "max_uses", "number", 'required min="1" value="1"') +
         field(t("expiryDays"), "expires_in_days", "number", 'min="1" max="36500"') +
         field(t("notes"), "note", "text", ""), t("newInvite")));
       return submit(async b => {
-        await admin("invites", {
+        const created = await admin("invites", {
           code: b.code.trim() || undefined, max_uses: Number(b.max_uses),
           expires_in_days: Number(b.expires_in_days) || undefined, note: b.note,
+          email: b.email.trim() || undefined,
         });
         modal.close();
+        invitePage = 1;
         await render();
+        toast(b.email.trim()
+          ? (created.data.email_sent ? t("signupMailSent") : t("signupMailFailed"))
+          : t("signupCreated"));
       });
     }
     if (act === "copySignup") {
       await navigator.clipboard.writeText(e.target.closest("tr").querySelector("code").textContent);
       return toast(t("copied"));
     }
+    if (act === "invitePrev" || act === "inviteNext") {
+      invitePage += act === "inviteNext" ? 1 : -1;
+      if (invitePage < 1) invitePage = 1;
+      return await render();
+    }
     if (act === "revokeSignup" || act === "approveSignup" || act === "declineSignup") {
       if (act === "revokeSignup") await admin("invites/" + id + "/revoke", {});
-      else if (act === "approveSignup") await admin("waitlist/" + id + "/approve", {});
+      else if (act === "approveSignup") {
+        const approved = await admin("waitlist/" + id + "/approve", {});
+        await render();
+        return toast(approved.data.email_sent ? t("signupMailSent") : t("signupMailFailed"));
+      }
       else await admin("waitlist/" + id, { status: "declined" }, "PATCH");
       return await render();
     }

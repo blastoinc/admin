@@ -3,6 +3,7 @@ import type { KeyValues } from "./adapters/storage.ts";
 import { check, choice, date, email, Failure, num, str, type Body } from "./input.ts";
 import { normalizeLanguage, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
+import { formatDateTime } from "./datetime.ts";
 import { day } from "./licensing.ts";
 
 export const signupRoute = /^\/api\/(?:v1\/)?(?:waitlist|invites\/(?:validate|redeem))$/;
@@ -15,6 +16,7 @@ type SignupInvite = {
   expires_at: string | null;
   revoked_at?: string;
   note: string;
+  email?: string;
   waitlist_id?: string;
   created_at: string;
   redemptions: {
@@ -88,7 +90,12 @@ export function signup(
   audit: (id: string, event: string) => void,
   atomic: <T>(fn: () => T) => T,
   ip: string,
-): { data: { data: object }; alert?: [string, string] } {
+): {
+  data: { data: object };
+  alert?: [string, string];
+  mail?: [string, string, string];
+  inviteMail?: boolean;
+} {
   if (method === "POST" && signupRoute.test(url.pathname)) {
     if (url.pathname.endsWith("/waitlist")) {
       throttle(s, atomic, "wait:" + ip, 10, 60);
@@ -113,6 +120,24 @@ function applySignup(
     const id = s.get<string>("signup-code:" + code);
     return id ? s.get<SignupInvite>("invite:" + id) : undefined;
   }
+  function recipient(value: unknown) {
+    if (value === undefined || value === null || value === "") return undefined;
+    return email(value);
+  }
+  function inviteMail(invite: SignupInvite, language: Language): [string, string, string] {
+    const expiry = invite.expires_at
+      ? formatDateTime(invite.expires_at, language, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "UTC",
+      })
+      : "";
+    const mail = JSON.parse(invoke("inviteMail", JSON.stringify({
+      language, to: invite.email ?? "", code: invite.code, url: "https://blasto.dev", expiry,
+    }))) as { ok: boolean; to: string; subject: string; text: string };
+    check(mail.ok);
+    return [mail.to, mail.subject, mail.text];
+  }
   function create(options: Body, waitlist_id?: string) {
     const random = Array.from(crypto.getRandomValues(new Uint8Array(8)),
       (byte) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[byte % 32]).join("");
@@ -123,16 +148,36 @@ function applySignup(
     const code = invoke("invite", rawCode);
     check(code);
     check(!find(code), "INVITE_EXISTS", 409);
+    const address = recipient(options.email);
     const invite: SignupInvite = {
       id: crypto.randomUUID(), code, waitlist_id, created_at: now,
       max_uses: options.max_uses === undefined ? 1 : num(options.max_uses, 1),
       uses_count: 0, redemptions: [], expires_at: expiry(options),
       note: optional(options.note) ?? "",
+      ...(address ? { email: address } : {}),
     };
     s.put("invite:" + invite.id, invite);
     s.put("signup-code:" + code, invite.id);
     audit(invite.id, "signupCreated");
     return invite;
+  }
+  function pageInvites() {
+    const invites = all<SignupInvite>("invite:");
+    const parsed = JSON.parse(invoke("page", JSON.stringify({
+      page: url.searchParams.get("page") ?? "",
+      page_size: url.searchParams.get("page_size") ?? "",
+      limit: url.searchParams.get("limit") ?? "",
+      total: String(invites.length),
+    }))) as {
+      ok: boolean; page: number; page_size: number; total: number;
+      total_pages: number; has_prev: boolean; has_next: boolean; offset: number; end: number;
+    };
+    check(parsed.ok);
+    const { page, page_size, total, total_pages, has_prev, has_next, offset, end } = parsed;
+    return {
+      invites: invites.slice(offset, end),
+      pagination: { page, page_size, total, total_pages, has_prev, has_next },
+    };
   }
 
   if (signupRoute.test(path)) {
@@ -200,8 +245,15 @@ function applySignup(
   check(match, "Not found", 404);
   const [, collection, id, action] = match;
   if (collection === "invites") {
-    if (!id && method === "GET") return result({ invites: all<SignupInvite>("invite:") });
-    if (!id && method === "POST") return result({ invite: create(b, optional(b.waitlist_id)) });
+    if (!id && method === "GET") return result(pageInvites());
+    if (!id && method === "POST") {
+      const invite = create(b, optional(b.waitlist_id));
+      return {
+        ...result({ invite, email_sent: false }),
+        inviteMail: true,
+        mail: invite.email ? inviteMail(invite, locale) : undefined,
+      };
+    }
     const invite = s.get<SignupInvite>("invite:" + id);
     check(invite, "INVITE_INVALID", 404);
     if ((method === "POST" && action === "revoke") || (method === "DELETE" && !action))
@@ -235,8 +287,13 @@ function applySignup(
   if (method === "POST" && action === "approve") {
     invite = request.invite_id
       ? s.get<SignupInvite>("invite:" + request.invite_id)
-      : create({ max_uses: b.max_uses, expires_in_days: b.expires_in_days }, id);
+      : create({
+        max_uses: b.max_uses,
+        expires_in_days: b.expires_in_days,
+        email: request.email,
+      }, id);
     check(invite, "INVITE_INVALID", 404);
+    if (!invite.email) invite.email = request.email;
     request.status = "approved";
     request.invite_code = invite.code;
     request.invite_id = invite.id;
@@ -250,6 +307,13 @@ function applySignup(
   else if (pendingId === id) s.delete(pendingKey);
   request.updated_at = now;
   s.put(key, request);
+  if (invite?.email) s.put("invite:" + invite.id, invite);
   audit(id, "waitChanged");
+  if (method === "POST" && action === "approve")
+    return {
+      ...result({ request, invite, email_sent: false }),
+      inviteMail: true,
+      mail: inviteMail(invite!, request.language),
+    };
   return result({ request, invite });
 }

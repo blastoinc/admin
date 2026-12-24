@@ -1047,6 +1047,8 @@ test("waitlist alerts once per address and approval is idempotent", async () => 
   assert.equal(approval.request.invite_code, approval.invite.code);
   assert.equal(approval.invite.waitlist_id, request.id);
   assert.equal(approval.invite.max_uses, 1);
+  assert.equal(approval.email_sent, false);
+  assert.equal(approval.email_error, "The invite was saved, but the email could not be sent.");
   assert.match(approval.invite.code, /^BLASTO-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   assert.equal((await api(path + "/approve", {})).data.invite.id, approval.invite.id);
   assert.equal((await api("admin/waitlist?status=pending")).data.requests.length, 0);
@@ -1055,10 +1057,10 @@ test("waitlist alerts once per address and approval is idempotent", async () => 
   await api(path, undefined, 200, "DELETE");
   assert.deepEqual((await api("admin/waitlist")).data.requests, []);
   const fresh = (await api("waitlist", body)).data.request;
-  assert.equal((await api("admin/outbox")).outbox.length, 2);
+  assert.equal((await api("admin/outbox")).outbox.filter((mail) => mail.to === "hello@blasto.dev").length, 2);
   await api("admin/waitlist/" + fresh.id + "/approve", {});
   await api("waitlist", body);
-  assert.equal((await api("admin/outbox")).outbox.length, 2);
+  assert.equal((await api("admin/outbox")).outbox.filter((mail) => mail.to === "hello@blasto.dev").length, 2);
 });
 
 test("waitlist sends live alerts and preserves failed sends", async () => {
@@ -1077,4 +1079,122 @@ test("waitlist sends live alerts and preserves failed sends", async () => {
   const [failed] = (await api("admin/outbox")).outbox;
   assert.equal(failed.to, env.WAITLIST_ALERT_EMAIL);
   assert.equal(failed.status, "failed");
+});
+
+test("signup invite emails send the code and keep the invite if mail fails", async () => {
+  const unconfigured = client();
+  await unconfigured.setup();
+  await unconfigured.api("admin/invites", { email: "bad" }, 400);
+  const created = (await unconfigured.api("admin/invites", {
+    email: " Guest@Example.org ",
+    expires_in_days: 7,
+  })).data;
+  assert.equal(created.invite.email, "guest@example.org");
+  assert.equal(created.email_sent, false);
+  assert.equal(created.email_error, "The invite was saved, but the email could not be sent.");
+  const queued = (await unconfigured.api("admin/outbox")).outbox.find((mail) => mail.to === "guest@example.org");
+  assert.equal(queued.status, "outbox");
+  assert.ok(queued.text.includes(created.invite.code));
+  assert.ok(queued.text.includes("https://blasto.dev"));
+  assert.ok(queued.text.includes("This invite expires on"));
+  const silent = (await unconfigured.api("admin/invites", { code: "NOMAIL1" })).data;
+  assert.equal(silent.email_sent, false);
+  assert.equal(silent.email_error, undefined);
+  assert.equal(silent.invite.email, undefined);
+
+  const sent = [];
+  const live = client({
+    EMAIL_FROM: "admin@blasto.dev",
+    EMAIL: { async send(message) { sent.push(message); } },
+  });
+  await live.setup();
+  const mailed = (await live.api("admin/invites", { email: "live@example.org" })).data;
+  assert.equal(mailed.email_sent, true);
+  assert.equal(mailed.email_error, undefined);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "live@example.org");
+  assert.equal(sent[0].subject, "Your Blasto invite code");
+  assert.ok(sent[0].text.includes(mailed.invite.code));
+  assert.ok(sent[0].text.includes("https://blasto.dev"));
+  assert.equal((await live.api("admin/outbox")).outbox.length, 0);
+
+  const failing = client({
+    EMAIL_FROM: "admin@blasto.dev",
+    EMAIL: { async send() { throw new Error("smtp secret=do-not-leak"); } },
+  });
+  await failing.setup();
+  const kept = (await failing.api("admin/invites", { email: "fail@example.org" })).data;
+  assert.equal(kept.invite.email, "fail@example.org");
+  assert.equal(kept.email_sent, false);
+  assert.equal(kept.email_error, "The invite was saved, but the email could not be sent.");
+  assert.doesNotMatch(JSON.stringify(kept), /smtp secret|do-not-leak/);
+  const failed = (await failing.api("admin/outbox")).outbox.find((mail) => mail.to === "fail@example.org");
+  assert.equal(failed.status, "failed");
+  assert.ok(failed.text.includes(kept.invite.code));
+  assert.equal((await failing.api("admin/invites")).data.invites[0].id, kept.invite.id);
+});
+
+test("waitlist approval emails the invite in the requester language", async () => {
+  const sent = [];
+  const env = {
+    EMAIL_FROM: "admin@blasto.dev",
+    EMAIL: { async send(message) { sent.push(message); } },
+  };
+  const { api, setup } = client(env, "en");
+  await setup();
+  const { request } = (await api("waitlist", {
+    name: "Visitor", email: "wait@example.org", language: "es",
+  })).data;
+  const approval = (await api("admin/waitlist/" + request.id + "/approve", {})).data;
+  assert.equal(approval.email_sent, true);
+  assert.equal(approval.invite.email, "wait@example.org");
+  const inviteMail = sent.find((mail) => mail.to === "wait@example.org");
+  assert.equal(inviteMail.subject, "Su código de invitación de Blasto");
+  assert.ok(inviteMail.text.includes(approval.invite.code));
+  assert.ok(inviteMail.text.includes("https://blasto.dev"));
+  assert.ok(inviteMail.text.includes("Abra"));
+
+  const queued = client();
+  await queued.setup();
+  const pending = (await queued.api("waitlist", {
+    name: "Visitor", email: "queue@example.org", language: "en",
+  })).data.request;
+  const saved = (await queued.api("admin/waitlist/" + pending.id + "/approve", {})).data;
+  assert.equal(saved.request.status, "approved");
+  assert.equal(saved.email_sent, false);
+  assert.equal(saved.email_error, "The invite was saved, but the email could not be sent.");
+  const outbox = (await queued.api("admin/outbox")).outbox.find((mail) => mail.to === "queue@example.org");
+  assert.ok(outbox.text.includes(saved.invite.code));
+});
+
+test("signup invite list paginates newest first with validated bounds", async () => {
+  const { api, setup } = client();
+  await setup();
+  const created = [];
+  for (let i = 1; i <= 26; i++) {
+    created.push((await api("admin/invites", { code: "PAGE" + String(i).padStart(2, "0") })).data.invite);
+  }
+  const first = (await api("admin/invites")).data;
+  assert.equal(first.invites.length, 25);
+  assert.deepEqual(first.pagination, {
+    page: 1, page_size: 25, total: 26, total_pages: 2, has_prev: false, has_next: true,
+  });
+  assert.equal(first.invites[0].id, created[25].id);
+  assert.equal(first.invites[24].id, created[1].id);
+  const second = (await api("admin/invites?page=2&page_size=25")).data;
+  assert.equal(second.invites.length, 1);
+  assert.equal(second.invites[0].id, created[0].id);
+  assert.deepEqual(second.pagination, {
+    page: 2, page_size: 25, total: 26, total_pages: 2, has_prev: true, has_next: false,
+  });
+  const limited = (await api("v1/admin/invites?page=2&limit=10")).data;
+  assert.equal(limited.pagination.page_size, 10);
+  assert.equal(limited.invites.length, 10);
+  assert.equal(limited.invites[0].id, created[15].id);
+  assert.equal((await api("admin/invites?page_size=10&limit=10")).data.pagination.page_size, 10);
+  for (const query of [
+    "page=0", "page=01", "page=x", "page=1.5", "page_size=0", "page_size=101",
+    "limit=0", "page_size=10&limit=20",
+  ])
+    await api("admin/invites?" + query, undefined, 400);
 });
