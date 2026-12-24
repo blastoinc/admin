@@ -1,3 +1,4 @@
+import { AccessFacts, RenewalFacts, accessState, renewal, LicenseRow, licenseStates, licenseCommand } from "./licensing.blasto";
 import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blasto";
 import { route, health, Discovery, capabilities, routeCommand } from "./routes.blasto";
 import { locale, slug, invite, email, fieldCommand } from "./validation.blasto";
@@ -11,13 +12,33 @@ import { authCommand } from "./auth.blasto";
 import { ssoCommand } from "./sso.blasto";
 import { turnstileCommand } from "./turnstile.blasto";
 import { requestCommand } from "./request.blasto";
-import { LicenseRow, licenseStates, licenseCommand } from "./licensing.blasto";
 import { signupCommand } from "./signup.blasto";
 import { installerCommand } from "./installer.blasto";
 import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
 import { trustCommand } from "./trust.blasto";
 import { billingCommand } from "./catalog.blasto";
+
+function accessExample(issued: i64, expiry: i64, due: i64): string {
+    const facts: AccessFacts = {
+        access: "active", state: "active", now: 4000000, issued: issued,
+        due: due, graceHours: 1, hasExpiry: true, expiry: expiry, validTimes: true
+    };
+    return accessState(facts);
+}
+test(accessExample(4300000, 5000000, 4500000) === "active");
+test(accessExample(4300001, 5000000, 4500000) === "suspended_unpaid");
+test(accessExample(4300000, 4000000, 4500000) === "suspended_unpaid");
+test(accessExample(0, 5000000, 400001) === "grace");
+test(accessExample(0, 5000000, 400000) === "suspended_unpaid");
+
+function renewalExample(status: string, expiry: i64): string {
+    const facts: RenewalFacts = { status: status, supplied: true, validDate: true, now: 100, expiry: expiry };
+    return renewal(facts);
+}
+test(renewalExample("active", 101) === "update_expiry_only");
+test(renewalExample("active", 100) === "invalid");
+test(renewalExample("suspended", 101) === "unchanged");
 
 function example(tier: string, seats: i64, annual: boolean, packs: i64, setup: string): Line {
     const team = tier === "team";
@@ -344,17 +365,17 @@ function stateExample(plan: string, status: string, tenant: string, expires: i64
     const row: LicenseRow = { plan: plan, status: status, tenant_status: tenant, expiring: expires > 0, expires: expires, now: 100 };
     return licenseStates([row]);
 }
-test(stateExample("trial", "active", "trial", 101) === "[{\"status\":\"active\",\"valid\":true,\"trial_days\":1,\"grace\":false}]");
-test(stateExample("trial", "active", "trial", 100) === "[{\"status\":\"expired\",\"valid\":false,\"trial_days\":0,\"grace\":false}]");
-test(stateExample("team", "active", "active", 50) === "[{\"status\":\"expired\",\"valid\":false,\"trial_days\":-1,\"grace\":true}]");
-test(stateExample("team", "active", "suspended_unpaid", 500) === "[{\"status\":\"suspended_unpaid\",\"valid\":false,\"trial_days\":-1,\"grace\":false}]");
-test(stateExample("solo", "suspended", "revoked", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"trial_days\":-1,\"grace\":false}]");
-test(stateExample("solo", "active", "", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"trial_days\":-1,\"grace\":false}]");
+test(stateExample("trial", "active", "trial", 101) === "[{\"status\":\"active\",\"valid\":true,\"is_trial\":true,\"is_comped\":false,\"trial_days\":1,\"grace\":false}]");
+test(stateExample("trial", "active", "trial", 100) === "[{\"status\":\"expired\",\"valid\":false,\"is_trial\":true,\"is_comped\":false,\"trial_days\":0,\"grace\":false}]");
+test(stateExample("team", "active", "active", 50) === "[{\"status\":\"expired\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":true}]");
+test(stateExample("team", "active", "suspended_unpaid", 500) === "[{\"status\":\"suspended_unpaid\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
+test(stateExample("solo", "suspended", "revoked", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
+test(stateExample("solo", "active", "", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
 test(command("license.entitlements", ["solo", "core"]) === "{\"products\":[\"core\"],\"max_users\":1,\"max_workers\":2,\"max_bots\":1,\"max_projects\":5,\"storage_gb\":10,\"shared_spaces\":false,\"ai_features\":true}");
-test(command("license.access", ["active", "active", "0", "false", "0", "10", "20", "9"]) === "active");
-test(command("license.access", ["active", "active", "0", "false", "0", "10", "20", "10"]) === "grace");
-test(command("license.access", ["active", "active", "0", "false", "0", "10", "20", "20"]) === "suspended_unpaid");
-test(command("license.access", ["active", "active", "0", "true", "9", "10", "20", "9"]) === "suspended_unpaid");
+test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "9", "true"]) === "active");
+test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "10", "true"]) === "grace");
+test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "3600010", "true"]) === "suspended_unpaid");
+test(command("license.access", ["active", "active", "0", "true", "9", "10", "1", "9", "true"]) === "suspended_unpaid");
 test(command("license.tenant", ["suspended_unpaid"]) === no("LICENSE_SUSPENDED", 402));
 test(command("license.tenant", ["revoked"]) === no("Tenant blocked", 403));
 test(command("license.tenant", [""]) === yes());
@@ -485,8 +506,9 @@ test(command("language.intl", ["en"]) === "en-US");
 test(command("language.intl", ["es"]) === "es-ES");
 test(command("language.timeWord", ["en"]) === "at");
 test(command("language.timeWord", ["es"]) === "a las");
-test(command("license.manifest", ["active"]) === "active");
-test(command("license.manifest", ["suspended"]) === "suspended_unpaid");
+test(command("license.manifest", ["active", "true", "false", "1"]) === "{\"access\":\"active\",\"state\":\"active\",\"is_trial\":true,\"is_comped\":false,\"trial_days_remaining\":1}");
+test(command("license.manifest", ["suspended", "false", "true", "-1"]) === "{\"access\":\"suspended_unpaid\",\"state\":\"suspended_unpaid\",\"is_trial\":false,\"is_comped\":true,\"trial_days_remaining\":null}");
+test(command("license.renewal", ["active", "true", "true", "101", "100"]) === "update_expiry_only");
 test(command("license.tenantActive", ["active"]) === "true");
 test(command("license.tenantActive", ["suspended"]) === "false");
 test(command("mail.sender", [""]) === "admin@blasto.dev");

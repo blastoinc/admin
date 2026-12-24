@@ -33,6 +33,7 @@ import {
   products,
   day,
   describe,
+  licensePolicy,
   issue,
   licenseStates,
   limits,
@@ -362,6 +363,7 @@ async function route(
     let l: License | undefined;
     if (b.license_key !== undefined) {
       const info = await verifyOffline(str(b.license_key), secret());
+      // The HMAC authenticates the ID. A renewal can outlive the key's embedded expiry.
       if (info) l = s.get<License>("license:" + info.license_id);
       if (l?.license_key !== b.license_key) l = undefined;
     } else {
@@ -372,7 +374,7 @@ async function route(
       check(l && (b.tenant_id === undefined || b.tenant_id === l.tenant_id), "Invalid input", 403);
       const { LICENSE_ED25519_PRIVATE_KEY: priv, LICENSE_ED25519_PUBLIC_KEY: pub } = env;
       check(priv && pub, "Internal error", 503);
-      const info = summary(l);
+      const [info] = licenseStates([[l, s.get<Tenant>("tenant:" + l.tenant_id)?.status ?? ""]]);
       const hours = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72);
       rule("license.offline", Number.isSafeInteger(hours), hours);
       const manifest: Manifest = {
@@ -380,8 +382,7 @@ async function route(
         tenant_id: l.tenant_id,
         plan: l.plan,
         entitlements: l.entitlements,
-        access: info.valid ? "active" : "suspended_unpaid",
-        state: call("license.manifest", info.status) as Manifest["state"],
+        ...licensePolicy(info),
         issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
         offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
       };
@@ -670,12 +671,11 @@ async function route(
         b.status === "restore"
           ? "active"
           : choice(b.status, ["active", "suspended", "suspended_unpaid", "revoked"] as const);
-      if (l.status === "active" && b.expires_at !== undefined) {
-        const expiry = date(b.expires_at);
-        check(expiry && Date.parse(expiry) > Date.now(), "Invalid date");
-        l.expires_at = expiry;
-        l.license_key = (await issue(l, secret())).license_key;
-      }
+      const expiry = typeof b.expires_at === "string" ? Date.parse(b.expires_at.trim()) : NaN;
+      const action = call("license.renewal", l.status, b.expires_at !== undefined,
+        Number.isFinite(expiry), expiry, Date.now());
+      check(action !== "invalid", "Invalid date");
+      if (action === "update_expiry_only") l.expires_at = date(b.expires_at);
     } else {
       rule("license.extend", summary(l).status, l.plan, l.status);
       l.expires_at = after(

@@ -45,7 +45,7 @@
       "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation, and the field.* checks for text, integers, choices, lists, passwords and dates.",
       "language": "blasto/language.blasto negotiates Accept-Language, maps errors to catalog keys, and chooses Intl locales, calendar instants and relative time units.",
       "access": "blasto/auth.blasto, blasto/sso.blasto, blasto/turnstile.blasto and blasto/limits.blasto decide owner sign-in, codes and cookies, Core operator access, bot checks and fixed-window rate limits.",
-      "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. blasto/recovery.blasto decides component health, rollout status and rollback.",
+      "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. It computes signed check-in metadata, allows five minutes of issue-time skew with strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key. blasto/recovery.blasto decides component health, rollout status and rollback.",
       "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
       "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",
@@ -394,7 +394,7 @@
           "path": "/api/v1/licenses/checkin",
           "auth": "public",
           "required": ["license_key"],
-          "response": ["signed", "state", "access", "plan", "entitlements", "issuedAt", "nextCheckInAt", "offlineGraceHours", "renewUrl", "license_id", "tenant_id", "expires_at"],
+          "response": ["signed", "state", "access", "plan", "is_trial", "is_comped", "trial_days_remaining", "entitlements", "issuedAt", "nextCheckInAt", "offlineGraceHours", "renewUrl", "license_id", "tenant_id", "expires_at"],
           "states": ["active", "grace", "suspended_unpaid", "revoked", "expired"],
           "signature": "Ed25519 over base64url JSON, dot, base64url signature",
           "offline_grace_default_hours": 72,
@@ -528,7 +528,7 @@
           "method": "POST",
           "path": "/api/admin/licenses/:id/status",
           "status_values": ["active", "restore", "suspended", "suspended_unpaid", "revoked"],
-          "renewal": "Optional future expires_at with active or restore replaces the key.",
+          "renewal": "Optional future expires_at with active or restore updates the stored expiry and preserves the key. Check-in uses the stored expiry.",
           "auth": "owner"
         },
         {

@@ -93,7 +93,13 @@ export async function signLicense(payload: Payload, secret: string) {
     )
   );
 }
-type LicenseState = { status: License["status"] | "expired"; valid: boolean; trial_days: number; grace: boolean };
+type TrialMetadata = {
+  is_trial: boolean;
+  is_comped: boolean;
+  trial_days_remaining: number | null;
+};
+
+type LicenseState = Pick<TrialMetadata, "is_trial" | "is_comped"> & { status: License["status"] | "expired"; valid: boolean; trial_days: number; grace: boolean };
 /** Evaluates licenses with the status of their tenant, which is empty when the tenant is gone. */
 export function licenseStates(
   rows: (readonly [license: Pick<License, "plan" | "status" | "expires_at">, tenant: string])[],
@@ -107,6 +113,11 @@ export function licenseStates(
     }))))));
   return states;
 }
+export function licensePolicy(state: LicenseState) {
+  return read<TrialMetadata & Pick<Manifest, "access" | "state">>(
+    "license.manifest", state.status, state.is_trial, state.is_comped, state.trial_days,
+  );
+}
 export function describe(p: Payload, state: LicenseState) {
   return {
     ok: true,
@@ -114,8 +125,8 @@ export function describe(p: Payload, state: LicenseState) {
     valid: state.valid,
     status: state.status,
     plan: p.plan,
-    is_comped: p.plan === "free_comp",
-    is_trial: p.plan === "trial",
+    is_comped: state.is_comped,
+    is_trial: state.is_trial,
     trial_days_remaining: state.trial_days < 0 ? null : state.trial_days,
     expires_at: p.expires_at,
     entitlements: p.entitlements,
@@ -229,7 +240,7 @@ function validUrl(value: string) {
   }
 }
 
-export type Manifest = {
+export type Manifest = TrialMetadata & {
   access: "active" | "suspended_unpaid";
   plan: Plan;
   entitlements: Entitlements;
@@ -266,8 +277,7 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
 export function accessState(m: Manifest, now = Date.now()) {
   const due = Date.parse(m.nextCheckInAt), issued = Date.parse(m.issuedAt);
   const expires = m.expires_at === null ? 0 : Date.parse(m.expires_at);
-  const deadline = due + m.offlineGraceHours * 3600000;
-  if ([due, issued, expires, deadline].some(Number.isNaN)) return "suspended_unpaid";
-  return call("license.access", m.access, m.state, issued, m.expires_at !== null, expires, due, deadline, now) as
-    "active" | "grace" | "suspended_unpaid";
+  const validTimes = [due, issued, expires, m.offlineGraceHours, now].every(Number.isSafeInteger);
+  return call("license.access", m.access, m.state, issued, m.expires_at !== null, expires, due,
+    m.offlineGraceHours, now, validTimes) as "active" | "grace" | "suspended_unpaid";
 }

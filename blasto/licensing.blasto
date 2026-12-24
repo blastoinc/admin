@@ -40,6 +40,8 @@ export interface LicenseRow {
 export interface LicenseState {
     status: string;
     valid: boolean;
+    is_trial: boolean;
+    is_comped: boolean;
     trial_days: i64;
     grace: boolean;
 }
@@ -50,16 +52,22 @@ export function combinedStatus(tenant: string, license: string): string {
     return tenant === "suspended" || tenant === "suspended_unpaid" ? tenant : license;
 }
 
+export function effectiveStatus(row: LicenseRow): string {
+    const combined = combinedStatus(row.tenant_status, row.status);
+    return combined === "active" && row.expiring && row.expires <= row.now ? "expired" : combined;
+}
+
 /// trial_days is -1 when the license has no trial countdown.
 export function licenseState(row: LicenseRow): LicenseState {
-    const combined = combinedStatus(row.tenant_status, row.status);
     const remaining = row.expires - row.now;
-    const status = combined === "active" && row.expiring && remaining <= 0 ? "expired" : combined;
+    const status = effectiveStatus(row);
     const days: i64 = remaining > 0 ? (remaining + 86399999) / 86400000 : 0;
     const paid = ["solo", "team", "enterprise", "pro"].includes(row.plan);
     return {
         status: status,
         valid: status === "active",
+        is_trial: row.plan === "trial",
+        is_comped: row.plan === "free_comp",
         trial_days: row.plan === "trial" && row.expiring ? days : -1,
         grace: row.expiring && paid && (status === "active" || status === "expired")
     };
@@ -76,17 +84,57 @@ export function manifestState(status: string): string {
     return status === "suspended" ? "suspended_unpaid" : status;
 }
 
+export function licensePolicy(status: string, trial: boolean, comped: boolean, days: i64): string {
+    const access = status === "active" ? "active" : "suspended_unpaid";
+    const state = manifestState(status);
+    const count = days < 0 ? "null" : `${days}`;
+    const metadata = `"is_trial":${trial},"is_comped":${comped},"trial_days_remaining":${count}`;
+    return `{"access":"${access}","state":${JSON.stringify(state)},${metadata}}`;
+}
+
 export function offlineHours(whole: boolean, hours: i64): string {
     return need(whole && hours >= 0 && hours <= 8760, "Internal error", 503);
 }
 
 /// Evaluate a verified manifest. Grace starts when a check-in is due and ends at the deadline.
-export function accessState(
+export function accessAtDeadline(
     access: string, state: string, issued: i64, expiring: boolean, expires: i64, due: i64, deadline: i64, now: i64
 ): string {
     const live = access === "active" && (state === "active" || state === "grace");
-    if (!live || issued > now || (expiring && now >= expires) || now >= deadline) { return "suspended_unpaid"; }
+    if (!live || issued > now + 300000 || (expiring && now >= expires) || now >= deadline) { return "suspended_unpaid"; }
     return now < due ? state : "grace";
+}
+
+export interface AccessFacts {
+    access: string;
+    state: string;
+    now: i64;
+    issued: i64;
+    due: i64;
+    graceHours: i64;
+    hasExpiry: boolean;
+    expiry: i64;
+    validTimes: boolean;
+}
+
+export function accessState(m: AccessFacts): string {
+    if (!m.validTimes) { return "suspended_unpaid"; }
+    return accessAtDeadline(m.access, m.state, m.issued, m.hasExpiry, m.expiry, m.due, m.due + m.graceHours * 3600000, m.now);
+}
+
+export interface RenewalFacts {
+    status: string;
+    supplied: boolean;
+    validDate: boolean;
+    expiry: i64;
+    now: i64;
+}
+
+export function renewal(r: RenewalFacts): string {
+    if (r.status !== "active" || !r.supplied) { return "unchanged"; }
+    if (!r.validDate || r.expiry <= r.now) { return "invalid"; }
+    // The deployed HMAC key continues to identify the stored license.
+    return "update_expiry_only";
 }
 
 /// Whether a license may be issued to this tenant. A new tenant has an empty status.
@@ -124,10 +172,20 @@ export function switcherGrant(valid: boolean, status: string): string {
 
 export function licenseCommand(op: string, a: string[]): Answer {
     if (op === "license.entitlements") { return answer(entitlements(a[0], a.slice(1, a.length))); }
-    if (op === "license.manifest") { return answer(manifestState(a[0])); }
+    if (op === "license.manifest") { return answer(licensePolicy(a[0], flag(a, 1), flag(a, 2), int(a, 3))); }
     if (op === "license.offline") { return answer(offlineHours(flag(a, 0), int(a, 1))); }
     if (op === "license.access") {
-        return answer(accessState(a[0], a[1], int(a, 2), flag(a, 3), int(a, 4), int(a, 5), int(a, 6), int(a, 7)));
+        const facts: AccessFacts = {
+            access: a[0], state: a[1], issued: int(a, 2), hasExpiry: flag(a, 3), expiry: int(a, 4),
+            due: int(a, 5), graceHours: int(a, 6), now: int(a, 7), validTimes: flag(a, 8)
+        };
+        return answer(accessState(facts));
+    }
+    if (op === "license.renewal") {
+        const request: RenewalFacts = {
+            status: a[0], supplied: flag(a, 1), validDate: flag(a, 2), expiry: int(a, 3), now: int(a, 4)
+        };
+        return answer(renewal(request));
     }
     if (op === "license.tenant") { return answer(tenantVerdict(a[0])); }
     if (op === "license.tenantStatus") { return answer(tenantStatus(a[0], a[1])); }
