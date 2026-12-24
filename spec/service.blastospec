@@ -387,7 +387,7 @@
           "path": "/api/v1/licenses/checkin",
           "auth": "public",
           "required": ["license_key"],
-          "response": ["signed", "state", "access", "plan", "entitlements", "issuedAt", "nextCheckInAt", "offlineGraceHours", "renewUrl", "license_id", "tenant_id", "expires_at"],
+          "response": ["signed", "state", "access", "plan", "is_trial", "is_comped", "trial_days_remaining", "entitlements", "issuedAt", "nextCheckInAt", "offlineGraceHours", "renewUrl", "license_id", "tenant_id", "expires_at"],
           "states": ["active", "grace", "suspended_unpaid", "revoked", "expired"],
           "signature": "Ed25519 over base64url JSON, dot, base64url signature",
           "offline_grace_default_hours": 72,
@@ -521,7 +521,7 @@
           "method": "POST",
           "path": "/api/admin/licenses/:id/status",
           "status_values": ["active", "restore", "suspended", "suspended_unpaid", "revoked"],
-          "renewal": "Optional future expires_at with active or restore replaces the key.",
+          "renewal": "Optional future expires_at with active or restore updates the stored expiry and preserves the key. Check-in uses the stored expiry.",
           "auth": "owner"
         },
         {

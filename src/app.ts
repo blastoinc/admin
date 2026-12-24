@@ -384,6 +384,7 @@ async function route(
     let l: License | undefined;
     if (b.license_key !== undefined) {
       const info = await verifyOffline(str(b.license_key), secret());
+      // The HMAC authenticates the ID. A renewal can outlive the key's embedded expiry.
       if (info) l = s.get<License>("license:" + info.license_id);
       if (l?.license_key !== b.license_key) l = undefined;
     } else {
@@ -402,6 +403,9 @@ async function route(
         tenant_id: l.tenant_id,
         plan: l.plan,
         entitlements: l.entitlements,
+        is_trial: info.is_trial,
+        is_comped: info.is_comped,
+        trial_days_remaining: info.trial_days_remaining,
         access: info.valid ? "active" : "suspended_unpaid",
         state: info.status === "suspended" ? "suspended_unpaid" : info.status,
         issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
@@ -742,7 +746,6 @@ async function route(
         const expiry = date(b.expires_at);
         check(expiry && Date.parse(expiry) > Date.now(), "Invalid date");
         l.expires_at = expiry;
-        l.license_key = (await issue(l, secret())).license_key;
       }
     } else {
       check(summary(l).status !== "suspended_unpaid", "LICENSE_SUSPENDED", 402);

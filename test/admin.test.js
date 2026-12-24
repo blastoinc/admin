@@ -805,6 +805,13 @@ test("signed check-in enforces payment, revocation, expiry and offline deadlines
     api("v1/licenses/checkin", { license_key: license.license_key }, status);
   const active = await verifyManifest((await checkin()).signed, pub);
   assert.equal(active.state, "active");
+  assert.equal(active.is_trial, true);
+  assert.equal(active.is_comped, false);
+  assert.equal(active.trial_days_remaining, 14);
+  const issued = Date.parse(active.issuedAt);
+  assert.equal(accessState(active, issued - 300_000), "active");
+  assert.equal(accessState(active, issued - 300_001), "suspended_unpaid");
+  assert.equal(accessState({ ...active, expires_at: active.issuedAt }, issued), "suspended_unpaid");
   assert.equal(active.renewUrl, "https://admin.blasto.dev");
   assert.equal(active.offlineGraceHours, 72);
   assert.equal(await verifyManifest("A" + (await checkin()).signed, pub), null);
@@ -836,10 +843,22 @@ test("signed check-in enforces payment, revocation, expiry and offline deadlines
   });
   const endpoint = "v1/licenses/checkin";
   assert.equal((await api(endpoint, {license_key: expired.license_key}, 402)).state, "expired");
+  const expires_at = new Date(Date.now() + day).toISOString();
   const renewed = await api("admin/licenses/" + expired.id + "/status", {
-    status: "restore", expires_at: new Date(Date.now() + day).toISOString(),
+    status: "restore", expires_at,
   });
-  assert.equal((await api(endpoint, {license_key: renewed.license.license_key})).state, "active");
+  assert.ok(renewed.license.license_key === expired.license_key);
+  const result = await api(endpoint, { license_key: expired.license_key }, 200);
+  const restored = await verifyManifest(result.signed, pub);
+  assert.equal(restored.state, "active");
+  assert.equal(restored.expires_at, expires_at);
+  assert.equal(result.expires_at, expires_at);
+
+  const { license: comp } = await api("admin/licenses", { plan: "free_comp", email });
+  const comped = await verifyManifest((await api(endpoint, { license_key: comp.license_key })).signed, pub);
+  assert.equal(comped.is_trial, false);
+  assert.equal(comped.is_comped, true);
+  assert.equal(comped.trial_days_remaining, null);
 });
 
 test("local CORS requires opt-in and loopback on both sides", async () => {

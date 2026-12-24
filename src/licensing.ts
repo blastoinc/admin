@@ -231,6 +231,9 @@ function validUrl(value: string) {
 
 export type Manifest = {
   access: "active" | "suspended_unpaid";
+  is_trial: boolean;
+  is_comped: boolean;
+  trial_days_remaining: number | null;
   plan: Plan;
   entitlements: Entitlements;
   license_id: string;
@@ -266,7 +269,7 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
 export function accessState(m: Manifest, now = Date.now()) {
   const due = Date.parse(m.nextCheckInAt);
   if (m.access !== "active" || (m.state !== "active" && m.state !== "grace") ||
-      !(Date.parse(m.issuedAt) <= now) ||
+      !(Date.parse(m.issuedAt) <= now + 300_000) ||
       !(m.expires_at === null || now < Date.parse(m.expires_at)) ||
       !(now < due + m.offlineGraceHours * 3600000)) return "suspended_unpaid";
   return now < due ? m.state : "grace";
