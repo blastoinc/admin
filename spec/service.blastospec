@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 10,
+  "revision": 11,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -134,6 +134,11 @@
     {
       "id": "optional-turnstile",
       "rule": "Turnstile stays off when neither key is set and TURNSTILE_REQUIRED is not true. When both keys are set, or TURNSTILE_REQUIRED is true, verify browser login, setup and installer device email actions fail closed. Do not require a Turnstile token on waitlist, invite or bearer APIs.",
+      "severity": "must"
+    },
+    {
+      "id": "login-error-banner",
+      "rule": "Failed owner login, setup, TOTP, Turnstile, Core SSO and installer device sign-in show a high-contrast red alert banner on the login card with role alert and assertive live updates. Keep the message localized and free of internal details.",
       "severity": "must"
     },
     {

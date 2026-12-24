@@ -259,7 +259,11 @@ test("the device page signs in with the real service in the language of the inst
     assert.match(response.headers.get("Content-Security-Policy"), /default-src 'none'/);
     const html = await response.text();
     const elements = {};
-    const $ = (id) => elements[id] ??= { value: "", textContent: "", focus() {}, hidden: html.includes(`id="${id}" hidden`) };
+    const $ = (id) => elements[id] ??= {
+      value: "", textContent: "", hidden: new RegExp(`id="${id}"[^>]*\\bhidden\\b`).test(html),
+      focus() { this.focused = true; },
+      scrollIntoView() { this.scrolled = true; },
+    };
     await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
       document: { getElementById: $ },
       fetch: (path, init) => admin.app.fetch(new Request(origin + path, init)),
@@ -271,6 +275,9 @@ test("the device page signs in with the real service in the language of the inst
   const { html, $ } = await open(verification_uri_complete);
   assert.match(html, /<html lang="es"/);
   assert.ok(html.includes(es["installer.warning"]));
+  assert.match(html, /id="error"[^>]*class="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/);
+  assert.match(html, /\.auth-error \{[^}]*background: #b91c1c/);
+  assert.equal($("error").hidden, true);
   $("email").value = customer;
   await $("email-form").onsubmit(submit);
   assert.equal($("code-form").hidden, false);
@@ -279,7 +286,9 @@ test("the device page signs in with the real service in the language of the inst
   assert.equal(admin.sent[0].subject, es["installer.mailSubject"]);
   $("code").value = "1";
   await $("code-form").onsubmit(submit);
-  assert.equal($("error").textContent, es.INSTALLER_CODE_INVALID);
+  assert.equal($("error").hidden, false);
+  assert.equal($("error-text").textContent, es.INSTALLER_CODE_INVALID);
+  assert.equal($("error").focused, true);
   assert.equal($("connected").hidden, true);
   $("code").value = admin.sent[0].text.match(/\d{4} \d{4}/)[0];
   await $("code-form").onsubmit(submit);

@@ -266,10 +266,20 @@ function problem(request: Request, env: SsoConfig, origin: string, error: unknow
   const body = `<!doctype html>
 <html lang="${lang}" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Blasto Admin</title>
 <style>
-:root { color-scheme: light dark; }
-body { max-width: 440px; margin: 12vh auto; padding: 0 16px; font: 16px/1.5 system-ui, sans-serif; }
-h1 { font-size: 24px; }
-</style></head><body><main><h1>${translate(lang, "ssoProblem")}</h1><p>${errorMessage(lang, message)}</p><p><a href="${href}">${label}</a></p></main></body></html>`;
+:root { color-scheme: light dark; --bg: #f7f6f2; --card: #fffefa; --ink: #272420; --line: #e3dfd6; --accent: #ad4828; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1f1e1d; --card: #282725; --ink: #f7f6f2; --line: #44413d; --accent: #f29a75; }
+}
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { width: min(440px, 92vw); margin: 12vh auto; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 15px; }
+h1 { font-size: 28px; margin: 0 0 8px; }
+.auth-error { display: flex; align-items: flex-start; gap: 12px; margin: 18px 0; padding: 16px 18px; border: 3px solid #7f1d1d; border-radius: 12px; background: #b91c1c; color: #fff; font-size: 18px; font-weight: 700; line-height: 1.35; box-shadow: 0 0 0 3px #fecaca; }
+.auth-error svg { width: 28px; height: 28px; flex: 0 0 28px; }
+.auth-error strong, .auth-error p { color: #fff; }
+.auth-error strong { display: block; font-size: 18px; font-weight: 800; }
+.auth-error p { margin: 6px 0 0; font-size: 16px; font-weight: 700; }
+a { color: var(--accent); font-weight: 700; }
+</style></head><body><main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p>${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main></body></html>`;
   return new Response(body, {
     status,
     headers: {
