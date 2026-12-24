@@ -126,6 +126,67 @@ const initialTiers = {
     },
   },
 };
+type Tiers = typeof initialTiers;
+// Applies the supplied integer fields and rejects any field that is not editable.
+function integers<T extends object>(
+  old: T,
+  input: Body,
+  ranges: Partial<Record<keyof T, [min: number, max?: number]>>,
+): T {
+  const next = { ...old };
+  for (const [name, value] of Object.entries(input)) {
+    const key = name as keyof T,
+      range = Object.hasOwn(ranges, name) ? ranges[key] : undefined;
+    check(range);
+    next[key] = num(value, ...range) as T[keyof T];
+  }
+  return next;
+}
+const ordered = (min: number, max: number) => check(min <= max, "The minimum cannot exceed the maximum");
+export function updateTiers(old: Tiers, b: Body): Tiers {
+  check(b.team !== undefined || b.enterprise !== undefined);
+  const team = integers(old.team, object(b.team ?? {}), {
+    min_seats: [1, 100000],
+    max_seats: [1, 100000],
+    platform_fee_monthly_cents: [0],
+    platform_included_workers: [0, 1000],
+    included_workers_per_seat: [0, 1000],
+    worker_pack_size: [1, 1000],
+    worker_pack_monthly_cents: [0],
+  });
+  ordered(team.min_seats, team.max_seats);
+  const { setup_fees, monthly_equivalent_cents, ...fields } = object(b.enterprise ?? {});
+  // Both names describe one price. The annual amount is what customers pay.
+  if (monthly_equivalent_cents !== undefined) {
+    const annual = num(monthly_equivalent_cents) * 12;
+    fields.annual_seat_cents ??= annual;
+    check(
+      Math.round(num(fields.annual_seat_cents, 0, 120000000) / 12) === monthly_equivalent_cents,
+      "The monthly and annual seat prices do not match",
+    );
+  }
+  const enterprise = integers(old.enterprise, fields, {
+    annual_seat_cents: [0, 120000000],
+    min_seats: [1, 100000],
+    min_annual_cents: [0, 1000000000],
+    included_workers_per_seat: [0, 1000],
+    worker_pack_size: [1, 1000],
+  });
+  if (fields.annual_seat_cents !== undefined)
+    enterprise.monthly_equivalent_cents = Math.round(enterprise.annual_seat_cents / 12);
+  const { standard, custom, ...unknown } = object(setup_fees ?? {}),
+    fees = old.enterprise.setup_fees;
+  check(!Object.keys(unknown).length);
+  enterprise.setup_fees = {
+    standard: integers(fees.standard, object(standard ?? {}), { cents: [0, 1000000000] }),
+    custom: integers(fees.custom, object(custom ?? {}), {
+      min_cents: [0, 1000000000],
+      max_cents: [0, 1000000000],
+    }),
+  };
+  ordered(enterprise.setup_fees.custom.min_cents, enterprise.setup_fees.custom.max_cents);
+  return { ...old, team, enterprise };
+}
 export function available(
   d: Pick<
     Deal,
@@ -170,7 +231,7 @@ export function initialBilling() {
       },
       {
         id: "complete",
-        name: "Complete bundle",
+        name: "Complete Bundle",
         products: ["pulse", "vibe", "bots", "core"],
         monthly_cents: 6900,
         team_monthly_cents: 4900,
@@ -347,6 +408,11 @@ export function change(
   }
   return key;
 }
+// Whole percent saved by the Team bundle seat price versus the included Team seat prices.
+const teamBundleDiscount = (b: Bundle, monthly_cents: number, rows: Priced[]) => {
+  const list = rows.filter((x) => b.products.includes(x.id)).reduce((n, x) => n + x.monthly_cents, 0);
+  return list > 0 ? Math.round(((list - monthly_cents) / list) * 100) : b.bundle_discount_pct;
+};
 const discounted = (n: number, p: number) => Math.round((n * (100 - p)) / 100);
 export function catalog(c: Billing, admin = false) {
   const annual = (monthly: number, pct = c.policy.annual_discount_pct) => discounted(monthly * 12, pct);
@@ -368,7 +434,15 @@ export function catalog(c: Billing, admin = false) {
       annual_cents: annual(p.monthly_cents, pct),
     };
   });
-  const bundles = c.bundles.map((b) => ({ ...b, ...price(b, b.monthly_cents, products) }));
+  // monthly_cents is the resolved price. fixed_monthly_cents is the stored one, null when computed.
+  // Stored records that still hold the old default name show the capitalized one.
+  const bundleName = (name: string) => (name === "Complete bundle" ? "Complete Bundle" : name);
+  const bundles = c.bundles.map((b) => ({
+    ...b,
+    name: bundleName(b.name),
+    fixed_monthly_cents: b.monthly_cents,
+    ...price(b, b.monthly_cents, products),
+  }));
   // Products without a Team price use their Solo price per seat.
   const teamProducts = products.map((p) => {
     const monthly_cents = p.team_monthly_cents ?? p.monthly_cents;
@@ -392,13 +466,17 @@ export function catalog(c: Billing, admin = false) {
         platform_fee_annual_cents: annual(team.platform_fee_monthly_cents),
         worker_pack_annual_cents,
         products: teamProducts,
-        bundles: c.bundles.map((b) => ({
-          id: b.id,
-          name: b.name,
-          products: b.products,
-          bundle_discount_pct: b.bundle_discount_pct,
-          ...price(b, b.team_monthly_cents, teamProducts),
-        })),
+        bundles: c.bundles.map((b) => {
+          const priced = price(b, b.team_monthly_cents, teamProducts);
+          return {
+            id: b.id,
+            name: bundleName(b.name),
+            products: b.products,
+            // Team bundles report their own discount against the Team seat list price.
+            bundle_discount_pct: teamBundleDiscount(b, priced.monthly_cents, teamProducts),
+            ...priced,
+          };
+        }),
       },
       enterprise: { ...enterprise, worker_pack_annual_cents },
     },

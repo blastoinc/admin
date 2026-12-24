@@ -64,7 +64,24 @@ For example, 25 seats with standard setup cost $25,200 in the first year.
 
 ## Custom bundles
 
-Set `monthly_cents` for a fixed Solo price and `team_monthly_cents` for a fixed Team seat price. Null computes the price: sum the product prices for the interval, apply `bundle_discount_pct` and round again. Saving `bundle_discount_pct` without a price returns that price to null. The dashboard's bundle form always sends the percentage, so saving it replaces fixed prices with computed ones. A product without a Team price uses its Solo price per seat.
+Set `monthly_cents` for a fixed Solo price and `team_monthly_cents` for a fixed Team seat price. Null computes the price: sum the product prices for the interval, apply `bundle_discount_pct` and round again. Saving `bundle_discount_pct` without a price returns that price to null. A product without a Team price uses its Solo price per seat.
+
+In the catalog, a bundle's `monthly_cents` is the price customers pay and `fixed_monthly_cents` is the stored Solo price, or null when the price is computed. The dashboard's bundle form shows both fixed prices and always sends them. Saving without changes keeps them. Clear a price field to return that price to the computed one. A fixed price takes precedence over the bundle discount.
+
+## Change Team and Enterprise terms
+
+Choose **Edit Team & Enterprise** in Billing & Bundles, or PUT a partial update to `/api/admin/billing/tiers` with an owner session. Fields you leave out keep their value.
+
+```json
+{"team":{"platform_fee_monthly_cents":5900},"enterprise":{"min_seats":30,"setup_fees":{"standard":{"cents":800000}}}}
+```
+
+| Group | Editable fields |
+| --- | --- |
+| team | `min_seats`, `max_seats`, `platform_fee_monthly_cents`, `platform_included_workers`, `included_workers_per_seat`, `worker_pack_size`, `worker_pack_monthly_cents` |
+| enterprise | `annual_seat_cents`, `min_seats`, `min_annual_cents`, `included_workers_per_seat`, `worker_pack_size`, `setup_fees.standard.cents`, `setup_fees.custom.min_cents`, `setup_fees.custom.max_cents` |
+
+You can send `monthly_equivalent_cents` instead of `annual_seat_cents` for Enterprise. Admin keeps the two in step and rejects amounts that do not match. Annual Team amounts and the Enterprise worker pack price follow the Team monthly prices and the annual discount. Volume discounts and setup descriptions are read-only. Any other field inside `team` or `enterprise` returns 400 and nothing is saved. Changes persist across restarts and appear in the audit log. Seat prices belong to products and bundles.
 
 ## Quotes
 
@@ -99,6 +116,8 @@ Promotions do not stack on a bundle billed annually or on Enterprise. Such quote
 - `allow_promo_stacking_on_bundle_annual: true` in the policy
 
 Promotions still apply to monthly bundles and to products billed annually without a bundle.
+
+The pricing calculator in Billing & Bundles uses this API and updates as you type. For monthly billing it shows 12 payments as the first-year total and assumes that a promotion applies to every payment. Free months are deducted once.
 
 Quotes have no side effects. Update a deal's redemptions_count when recording actual use. License invites use a separate counter incremented atomically at redemption. This service does not collect payments, issue refunds or run a subscription scheduler.
 

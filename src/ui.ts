@@ -397,6 +397,79 @@ nav button {
   font-weight: 700;
 }
 .auth form output { display: none; }
+.seat-price {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 750;
+}
+.prices td,
+.prices th {
+  padding: 14px 10px;
+}
+.prices td:first-child,
+.prices th:first-child {
+  padding-left: 23px;
+}
+.prices th,
+.prices td:first-child {
+  white-space: normal;
+}
+.prices .seat-price {
+  padding: 4px 8px;
+  font-size: 14px;
+}
+.pad.split {
+  padding-top: 0;
+}
+.split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+.lines {
+  margin: 8px 0 0;
+}
+.lines div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.lines dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+.lines .total {
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 750;
+}
+#calculator label:first-child {
+  margin-top: 0;
+}
+#calculator [hidden] {
+  display: none;
+}
+.calc-error {
+  color: var(--accent);
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+}
 ${trustStyles}
 ${appSwitcherStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
@@ -891,6 +964,7 @@ async function render() {
     (tab ? '<section class="panel">' + content + "</section>" : content) +
     "</main>";
   mountApps();
+  if (tab === 2) mountCalculator();
   if (tab === 8 && trustFlags) await refreshTrust();
   if (!tab) {
     rows();
@@ -959,6 +1033,286 @@ const money = (n) =>
     ? "-"
     : new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(n / 100);
 
+const seatPrice = (key, cents) => '<span class="seat-price">' + t(key, { price: money(cents) }) + "</span>";
+// Each line is [label, value, note, emphasized]. Values are escaped by the caller.
+const lines = (items) =>
+  '<dl class="lines">' +
+  items
+    .map(
+      ([label, value, note, total]) =>
+        "<div" + (total ? ' class="total"' : "") + "><dt>" + label + (note ? "<small>" + note + "</small>" : "") +
+        "</dt><dd>" + value + "</dd></div>",
+    )
+    .join("") +
+  "</dl>";
+const perMonth = (cents) => t("price.monthly", { price: money(cents) });
+const perYear = (cents) => t("price.annual", { price: money(cents) });
+function tierSummary() {
+  const { team, enterprise } = billing.tiers,
+    { standard, custom } = enterprise.setup_fees;
+  return (
+    '<div class="pad row spread"><h2>' + t("tiers.title") + "</h2>" + btn(t("tiers.edit"), "tiers") +
+    '</div><div class="pad split"><div class="box"><h2>' + t("team") + "</h2>" +
+    lines([
+      [t("tiers.platformFee"), perMonth(team.platform_fee_monthly_cents) + " (" + perYear(team.platform_fee_annual_cents) + ")"],
+      [t("tiers.platformWorkers"), team.platform_included_workers],
+      [t("tiers.seatWorkers"), team.included_workers_per_seat],
+      [
+        t("tiers.packs", { n: team.worker_pack_size }),
+        perMonth(team.worker_pack_monthly_cents) + " (" + perYear(team.worker_pack_annual_cents) + ")",
+      ],
+      [t("tiers.seats"), t("tiers.range", { min: team.min_seats, max: team.max_seats })],
+    ]) +
+    '</div><div class="box"><h2>' + t("enterprise") + "</h2>" +
+    lines([
+      [
+        t("tiers.seatPrice"),
+        t("price.seatMonthly", { price: money(enterprise.monthly_equivalent_cents) }) +
+          " (" + t("price.seatAnnual", { price: money(enterprise.annual_seat_cents) }) + ")",
+        t("tiers.annualOnly"),
+      ],
+      [
+        t("tiers.minimum"),
+        t("tiers.minimumValue", { seats: enterprise.min_seats, amount: money(enterprise.min_annual_cents) }),
+      ],
+      [t("tiers.billedSeatWorkers"), enterprise.included_workers_per_seat],
+      [t("tiers.packs", { n: enterprise.worker_pack_size }), perYear(enterprise.worker_pack_annual_cents)],
+      [
+        t("tiers.volume"),
+        enterprise.volume_tiers
+          .map((v) =>
+            t(v.max_seats === null ? "tiers.volumeOpen" : "tiers.volumeRange", {
+              min: v.min_seats, max: v.max_seats, pct: v.discount_pct,
+            }),
+          )
+          .join("<br>"),
+      ],
+      [t("tiers.setupStandard"), money(standard.cents), esc(catalogLabel(standard.description))],
+      [
+        t("tiers.setupCustom"),
+        t("tiers.range", { min: money(custom.min_cents), max: money(custom.max_cents) }),
+        esc(catalogLabel(custom.description)),
+      ],
+    ]) +
+    "</div></div>"
+  );
+}
+// Calculator inputs survive page renders, price edits and language changes.
+const calc = {
+  tier: "team", seats: { team: 5, enterprise: 25 }, bundle_id: "complete", products: [], interval: "monthly",
+  packs: 0, setup_tier: "none", setup_amount: "", deal_code: "", override: false,
+};
+let calcTimer, calcRun = 0;
+function calcSeats() {
+  const { min_seats, max_seats = 100000 } = billing.tiers[calc.tier];
+  return Math.min(max_seats, Math.max(min_seats, Math.trunc(Number(calc.seats[calc.tier])) || min_seats));
+}
+const picker = (label, name, options, value) =>
+  "<label>" + label + '<select name="' + name + '">' +
+  options
+    .map(
+      ([id, text, disabled]) =>
+        '<option value="' + esc(id) + '"' + (id === value ? " selected" : "") + (disabled ? " disabled" : "") + ">" +
+        text + "</option>",
+    )
+    .join("") +
+  "</select></label>";
+function calcFields() {
+  const enterprise = calc.tier === "enterprise",
+    solo = calc.tier === "solo",
+    plan = billing.tiers[calc.tier];
+  if (!billing.bundles.some((x) => x.id === calc.bundle_id)) calc.bundle_id = "";
+  let fields = "";
+  if (!solo)
+    fields += input(
+      t("tiers.seats"), "seats", calcSeats(), "number",
+      'required min="' + plan.min_seats + '" max="' + (plan.max_seats ?? 100000) + '"',
+    );
+  if (enterprise) fields += "<p>" + t("calc.enterpriseBundle") + "</p>";
+  else
+    fields +=
+      picker(
+        t("calc.bundle"), "bundle_id",
+        [...billing.bundles.map((x) => [x.id, esc(catalogLabel(x.name))]), ["", t("calc.individual")]],
+        calc.bundle_id,
+      ) +
+      '<div id="calc-products"' + (calc.bundle_id ? " hidden" : "") + ">" +
+      choices(t("products"), "products", billing.products.map((x) => x.id), calc.products) + "</div>";
+  fields += picker(
+    t("interval"), "interval",
+    [
+      ["monthly", t("monthly"), enterprise],
+      ["annual", enterprise ? t("tiers.annualOnly") : t("calc.annual", { pct: billing.policy.annual_discount_pct })],
+    ],
+    enterprise ? "annual" : calc.interval,
+  );
+  if (!solo) fields += number(t("tiers.packs", { n: plan.worker_pack_size }), "packs", calc.packs, false);
+  if (enterprise) {
+    const { standard, custom } = plan.setup_fees,
+      min = custom.min_cents / 100,
+      max = custom.max_cents / 100;
+    fields +=
+      picker(
+        t("calc.setup"), "setup_tier",
+        [
+          ["none", t("calc.none")],
+          ["standard", t("calc.standard", { price: money(standard.cents) })],
+          ["custom", t("calc.custom", { min: money(custom.min_cents), max: money(custom.max_cents) })],
+        ],
+        calc.setup_tier,
+      ) +
+      '<div id="calc-setup"' + (calc.setup_tier === "custom" ? "" : " hidden") + ">" +
+      input(
+        t("calc.setupAmount"), "setup_amount", calc.setup_amount || min, "number",
+        'step="0.01" min="' + min + '" max="' + max + '"',
+      ) + "</div>";
+  }
+  return (
+    fields + input(t("calc.promo"), "deal_code", calc.deal_code, "text", 'maxlength="80" autocomplete="off"') +
+    toggle(t("calc.override"), "override", calc.override)
+  );
+}
+function calculator() {
+  return (
+    '<div class="pad"><h2>' + t("calc.title") + "</h2><p>" + t("calc.help") +
+    '</p></div><div class="pad split"><form id="calculator" class="box" novalidate>' +
+    picker(t("calc.tier"), "tier", ["solo", "team", "enterprise"].map((x) => [x, names[x]]), calc.tier) +
+    '<div id="calc-fields">' + calcFields() +
+    '</div></form><div class="box"><h2>' + t("quote") +
+    '</h2><p id="calc-error" class="calc-error" role="alert"></p><div id="calc-results" aria-live="polite"></div></div></div>'
+  );
+}
+function readCalculator(form) {
+  const data = new FormData(form),
+    tier = data.get("tier");
+  if (tier !== calc.tier) {
+    calc.tier = tier;
+    $("#calc-fields").innerHTML = calcFields();
+    return;
+  }
+  if (data.has("seats")) calc.seats[tier] = data.get("seats");
+  for (const k of ["packs", "setup_tier", "setup_amount", "deal_code"]) if (data.has(k)) calc[k] = data.get(k);
+  calc.override = data.has("override");
+  if (tier === "enterprise") $("#calc-setup").hidden = calc.setup_tier !== "custom";
+  else {
+    calc.interval = data.get("interval");
+    calc.bundle_id = data.get("bundle_id");
+    calc.products = data.getAll("products");
+    $("#calc-products").hidden = !!calc.bundle_id;
+  }
+}
+function calcRequest() {
+  const { tier } = calc,
+    enterprise = tier === "enterprise",
+    body = { tier, interval: enterprise ? "annual" : calc.interval };
+  if (!enterprise) {
+    if (calc.bundle_id) body.bundle_id = calc.bundle_id;
+    else body.products = calc.products;
+  }
+  if (tier !== "solo") {
+    body.seats = calcSeats();
+    body.extra_worker_packs = Number(calc.packs);
+  }
+  if (enterprise) {
+    body.setup_tier = calc.setup_tier;
+    if (calc.setup_tier === "custom") {
+      const { min_cents, max_cents } = billing.tiers.enterprise.setup_fees.custom;
+      body.setup_cents = calc.setup_amount === "" ? min_cents : Math.round(Number(calc.setup_amount) * 100);
+      if (!(body.setup_cents >= min_cents && body.setup_cents <= max_cents))
+        throw new ApiError(t("calc.setupRange", { min: money(min_cents), max: money(max_cents) }));
+    }
+  }
+  if (calc.deal_code.trim()) {
+    body.deal_code = calc.deal_code.trim();
+    body.override_stacking = calc.override;
+  }
+  return body;
+}
+// monthly is the same quote billed monthly without a promo. It shows what annual billing saves.
+function calcResults(body, q, monthly) {
+  const annual = q.interval === "annual",
+    team = q.tier === "team",
+    enterprise = q.tier === "enterprise",
+    per = annual ? perYear : perMonth,
+    deal = body.deal_code && billing.deals.find((x) => x.code === body.deal_code.toUpperCase()),
+    // Free months are used up once, so they never lower the recurring price.
+    once = deal?.type === "free_months",
+    recurring = once ? q.subtotal_cents : q.total_cents,
+    equivalent = annual ? recurring / 12 : recurring,
+    seats = q.billed_seats ?? q.seats ?? billing.tiers.solo.max_users,
+    workers = q.included_workers ?? billing.tiers.solo.included_workers,
+    setup = q.setup_cents ?? 0,
+    yearOne = setup +
+      (annual ? q.total_cents : recurring * (once ? 12 - Math.min(12, deal.value) : 12));
+  const items = [];
+  if (team) items.push([t("tiers.platformFee"), per(q.platform_fee_cents)]);
+  if (team || enterprise) {
+    items.push([
+      t("tiers.seatPrice"),
+      t(annual ? "price.seatAnnual" : "price.seatMonthly", { price: money(q.seat_unit_cents) }),
+    ]);
+    if (enterprise) items.push([t("tiers.volume"), percent(q.volume_discount_pct)]);
+    items.push(
+      [t("calc.billedSeats"), seats],
+      [t("calc.seatsTotal", { n: seats }), per(q.seats_total_cents)],
+      [t("calc.packsTotal", { n: q.extra_worker_packs }), per(q.worker_packs_cents)],
+    );
+  } else items.push([t("calc.flat"), per(q.subtotal_cents)]);
+  items.push([t("calc.setupFee"), money(setup)]);
+  if (monthly) items.push([t("calc.annualSavings"), perYear(monthly.subtotal_cents * 12 - q.subtotal_cents)]);
+  items.push([t("calc.promoSavings"), money(q.discount_cents)]);
+  if (deal?.type === "trial_extension") items.push([t("calc.trialDays"), q.trial_days]);
+  items.push(
+    [
+      t("calc.workers"), workers,
+      team && t("calc.workersHelp", { n: billing.tiers.team.platform_included_workers }),
+    ],
+    [t("calc.effective"), t("price.seatMonthly", { price: money(equivalent / seats) })],
+    [t("calc.recurring"), per(recurring), "", true],
+    [t("calc.equivalent"), perMonth(equivalent)],
+    [
+      t(annual ? "calc.yearAnnual" : "calc.yearMonthly"), money(yearOne),
+      once ? t("calc.promoOnce") : !annual && q.discount_cents ? t("calc.promoRepeats") : "", true,
+    ],
+  );
+  return lines(items);
+}
+async function updateCalculator() {
+  const run = ++calcRun,
+    results = $("#calc-results"),
+    message = $("#calc-error");
+  let html = "", error = "";
+  try {
+    const body = calcRequest(),
+      compare = body.interval === "annual" && body.tier !== "enterprise";
+    const [q, monthly] = await Promise.all([
+      admin("billing/quote", body),
+      compare && admin("billing/quote", { ...body, interval: "monthly", deal_code: undefined }),
+    ]);
+    html = calcResults(body, q, monthly);
+  } catch (e) {
+    error = errorText(e);
+  }
+  // A newer change already asked for another quote.
+  if (run !== calcRun) return;
+  results.innerHTML = html;
+  message.textContent = error;
+}
+function mountCalculator() {
+  const form = $("#calculator");
+  form.oninput = () => {
+    readCalculator(form);
+    calcRun++;
+    if (calcTimer) clearTimeout(calcTimer);
+    calcTimer = setTimeout(updateCalculator, 250);
+  };
+  // Correct the visible seat count once typing ends.
+  form.onchange = (e) => {
+    if (e.target.name === "seats") e.target.value = calcSeats();
+  };
+  form.onsubmit = (e) => e.preventDefault();
+  return updateCalculator();
+}
 function billingPage() {
   const p = billing.policy;
   return (
@@ -966,20 +1320,27 @@ function billingPage() {
     btn(t("policy"), "policy") +
     btn(t("quote"), "quote", true) +
     "</div></div>" +
+    tierSummary() +
     Object.keys(labels)
       .map((kind) => {
-        const deal = kind === "deals";
+        const deal = kind === "deals",
+          team = billing.tiers.team[kind];
         return (
+          (deal ? calculator() : "") +
           '<div class="pad row spread"><h2>' +
           labels[kind] +
           "</h2>" +
           btn("＋ " + t("add." + kind), "edit:" + kind) +
-          "</div>" +
+          '</div><div class="' + (deal ? "" : "prices") + '">' +
           table(
             deal
               ? [t("code"), t("offer"), t("uses"), t("expires"), t("status"), t("actions")]
-              : [t("name"), t("sku"), t("monthly"), t("annual"), t("discount"), t("actions")],
+              : [
+                  t("name"), t("sku"), t("price.soloMonthly"), t("price.soloAnnual"),
+                  t("price.teamMonthly"), t("price.teamAnnual"), t("discount"), t("actions"),
+                ],
             billing[kind].map((x) => {
+              const seat = team?.find((row) => row.id === x.id);
               const actions =
                 btn(t("edit"), "edit:" + kind + ":" + x.id) + btn(t("delete"), "remove:" + kind + ":" + x.id);
               return deal
@@ -996,13 +1357,15 @@ function billingPage() {
                     esc(x.products?.join(" + ") || x.id),
                     money(x.monthly_cents),
                     money(x.annual_cents),
+                    seatPrice("price.seatMonthly", seat.monthly_cents),
+                    seatPrice("price.seatAnnual", seat.annual_cents),
                     (x.bundle_discount_pct ?? x.effective_annual_discount_pct) +
                       (x.products ? t("bundlePct") : t("annualPct")),
                     actions,
                   ];
             }),
             t("empty." + kind),
-          )
+          ) + "</div>"
         );
       })
       .join("")
@@ -1061,7 +1424,30 @@ function billingDialog(act, kind, id) {
   const x = billing[kind]?.find((item) => item.id === id) || {};
   let fields = "",
     title = "";
-  if (act === "policy") {
+  if (act === "tiers") {
+    const { team, enterprise } = billing.tiers,
+      { standard, custom } = enterprise.setup_fees;
+    title = t("tiers.edit");
+    // Field names are paths in the request body.
+    fields =
+      "<p>" + t("tiers.editHelp") + "</p><h3>" + t("team") + "</h3>" +
+      number(t("tiers.platformFeeCents"), "team.platform_fee_monthly_cents", team.platform_fee_monthly_cents) +
+      number(t("tiers.platformWorkers"), "team.platform_included_workers", team.platform_included_workers) +
+      number(t("tiers.seatWorkers"), "team.included_workers_per_seat", team.included_workers_per_seat) +
+      number(t("tiers.packSize"), "team.worker_pack_size", team.worker_pack_size) +
+      number(t("tiers.packCents"), "team.worker_pack_monthly_cents", team.worker_pack_monthly_cents) +
+      number(t("tiers.minSeats"), "team.min_seats", team.min_seats) +
+      number(t("tiers.maxSeats"), "team.max_seats", team.max_seats) +
+      "<h3>" + t("enterprise") + "</h3>" +
+      number(t("tiers.annualSeatCents"), "enterprise.annual_seat_cents", enterprise.annual_seat_cents) +
+      number(t("tiers.minSeats"), "enterprise.min_seats", enterprise.min_seats) +
+      number(t("tiers.floorCents"), "enterprise.min_annual_cents", enterprise.min_annual_cents) +
+      number(t("tiers.billedSeatWorkers"), "enterprise.included_workers_per_seat", enterprise.included_workers_per_seat) +
+      number(t("tiers.packSize"), "enterprise.worker_pack_size", enterprise.worker_pack_size) +
+      number(t("tiers.setupStandardCents"), "enterprise.setup_fees.standard.cents", standard.cents) +
+      number(t("tiers.setupMinCents"), "enterprise.setup_fees.custom.min_cents", custom.min_cents) +
+      number(t("tiers.setupMaxCents"), "enterprise.setup_fees.custom.max_cents", custom.max_cents);
+  } else if (act === "policy") {
     title = t("policy");
     fields =
       number(t("trialDays"), "default_trial_days", p.default_trial_days) +
@@ -1097,6 +1483,7 @@ function billingDialog(act, kind, id) {
       fields +=
         input(t("description"), "description", x.description, "text", "") +
         number(t("price"), "monthly_cents", x.monthly_cents) +
+        number(t("price.teamSeat"), "team_monthly_cents", x.team_monthly_cents, false) +
         number(
           t("inherit"),
           "annual_discount_pct",
@@ -1106,7 +1493,11 @@ function billingDialog(act, kind, id) {
     if (kind === "bundles")
       fields +=
         choices(t("included"), "products", [...skus, "core"], x.products) +
-        number(t("bundleDiscount"), "bundle_discount_pct", x.bundle_discount_pct);
+        number(t("bundleDiscount"), "bundle_discount_pct", x.bundle_discount_pct) +
+        // Both prices are always sent, so an unchanged save keeps them and a blank one is computed again.
+        number(t("price.fixedSolo"), "monthly_cents", x.fixed_monthly_cents, false) +
+        number(t("price.fixedTeam"), "team_monthly_cents", x.team_monthly_cents, false) +
+        "<p>" + t("price.fixedHelp") + "</p>";
     if (kind === "deals")
       fields =
         input(t("code"), "code", x.code) +
@@ -1154,7 +1545,15 @@ function billingDialog(act, kind, id) {
       return;
     }
     if (kind === "deals" && b.expires_at) b.expires_at = new Date(b.expires_at).toISOString();
-    if (act === "policy") {
+    if (act === "tiers") {
+      const body = {};
+      for (const [name, value] of Object.entries(b)) {
+        const path = name.split("."),
+          key = path.pop();
+        path.reduce((group, part) => (group[part] ??= {}), body)[key] = value;
+      }
+      await admin("billing/tiers", body, "PUT");
+    } else if (act === "policy") {
       const { per_seat_cents, per_worker_cents, cancel_at_period_end, new_annual_refund_days, ...base } =
         b;
       await admin(
@@ -1264,7 +1663,7 @@ document.onclick = async (e) => {
       const { logout_url } = await api("auth/logout", {});
       return logout_url ? location.assign(logout_url) : location.reload();
     }
-    if (["edit", "policy", "quote"].includes(act)) return billingDialog(act, id, item);
+    if (["edit", "policy", "quote", "tiers"].includes(act)) return billingDialog(act, id, item);
     if (act === "remove") {
       if (!confirm(t("confirmItem"))) return;
       await admin("billing/" + id + "/" + item, undefined, "DELETE");

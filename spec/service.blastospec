@@ -284,7 +284,7 @@
           "volume_discount_pct": {"101-250": 10, "251-500": 15, "501+": 20},
           "setup_cents": {"none": 0, "standard": 750000, "custom": [1500000, 2500000]}
         },
-        "bundle_price": "A stored monthly_cents or team_monthly_cents is the price. Null computes it from product prices and bundle_discount_pct. Writing bundle_discount_pct without a price resets that price to null.",
+        "bundle_price": "A stored monthly_cents or team_monthly_cents is the price. Null computes it from product prices and bundle_discount_pct. Writing bundle_discount_pct without a price resets that price to null. Catalog bundles report the resolved Solo price in monthly_cents and the stored one in fixed_monthly_cents. The dashboard sends both prices explicitly, so an unchanged save keeps them and a blank field sends null.",
         "promo_stacking": {
           "blocked": "deal_code with annual billing on a bundle or the enterprise tier", "status": 400,
           "allowed_by": ["quote override_stacking", "deal allow_stacking", "policy allow_promo_stacking_on_bundle_annual"]
@@ -519,6 +519,17 @@
           "method": "PUT",
           "path": "/api/admin/billing/policy",
           "auth": "owner"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/admin/billing/tiers",
+          "auth": "owner",
+          "body": "Partial update with team, enterprise or both. Omitted fields keep their stored value. Other fields inside team or enterprise return 400.",
+          "team": ["min_seats", "max_seats", "platform_fee_monthly_cents", "platform_included_workers", "included_workers_per_seat", "worker_pack_size", "worker_pack_monthly_cents"],
+          "enterprise": ["annual_seat_cents", "monthly_equivalent_cents", "min_seats", "min_annual_cents", "included_workers_per_seat", "worker_pack_size", "setup_fees.standard.cents", "setup_fees.custom.min_cents", "setup_fees.custom.max_cents"],
+          "read_only": ["enterprise.volume_tiers", "enterprise.setup_fees descriptions", "amounts derived from annual_discount_pct"],
+          "response": "The admin catalog with id tiers",
+          "audit": "PUT /api/admin/billing/tiers"
         },
         {
           "method": "POST",
