@@ -23,7 +23,12 @@ export function bool(v: unknown) {
   return v as boolean;
 }
 export function choice<T extends string>(v: unknown, options: readonly T[]): T {
-  rule("field.choice", typeof v === "string", typeof v === "string" ? v : "", ...options);
+  const text = typeof v === "string" ? v : "";
+  // Options travel as one line-separated text, so long dynamic lists (every product or bundle
+  // ID) stay within the 1,024 list items a Blasto call accepts.
+  if (options.length > 100)
+    rule("field.choiceText", typeof v === "string", text, options.join("\n"));
+  else rule("field.choice", typeof v === "string", text, ...options);
   return v as T;
 }
 export function list(v: unknown) {

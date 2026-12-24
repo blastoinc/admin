@@ -54,6 +54,17 @@ export function choiceError(isText: boolean, value: string, options: string[]): 
     return isText && options.includes(value) ? "" : "Expected " + options.join(", ");
 }
 
+/// Same check as choiceError, with the options as one line-separated text so a catalog of any
+/// size never passes more than 1,024 list items to a call. An unknown value reports the options
+/// it could have named, shortened when listing them all would exceed the output limit of a call.
+export function choiceTextError(isText: boolean, value: string, options: string): string {
+    if (isText && ("\n" + options + "\n").includes("\n" + value + "\n")) { return ""; }
+    const listed = options.replaceAll("\n", ", ");
+    if (listed.bytes() <= 60000) { return "Expected " + listed; }
+    const kept = listed.slice(0, 60000);
+    return "Expected " + kept + ", ...";
+}
+
 export function listError(isList: boolean, length: i64, distinct: i64): string {
     return isList && length <= 100 && distinct === length ? "" : "Expected unique list";
 }
@@ -74,6 +85,7 @@ export function fieldCommand(op: string, a: string[]): Answer {
     if (op === "field.integer") { return answer(invalidField(integerError(flag(a, 0), int(a, 1), int(a, 2), int(a, 3)))); }
     if (op === "field.boolean") { return answer(need(flag(a, 0), "Expected boolean", 400)); }
     if (op === "field.choice") { return answer(invalidField(choiceError(flag(a, 0), a[1], a.slice(2, a.length)))); }
+    if (op === "field.choiceText") { return answer(invalidField(choiceTextError(flag(a, 0), a[1], a[2]))); }
     if (op === "field.list") { return answer(invalidField(listError(flag(a, 0), int(a, 1), int(a, 2)))); }
     if (op === "field.password") { return answer(invalidField(passwordError(flag(a, 0), int(a, 1)))); }
     if (op === "field.dated") { return answer(need(dated(a[0]), "Invalid date", 400)); }

@@ -8,7 +8,7 @@ const { invoke } = await import("../src/blasto-runtime.ts");
 const { default: worker, AdminDO } = await import("../src/index.ts");
 const { call, Failure, rule } = await import("../src/rules.ts");
 const { licenseStates } = await import("../src/licensing.ts");
-const { availability, catalog, initialBilling } = await import("../src/billing.ts");
+const { availability, catalog, change, initialBilling } = await import("../src/billing.ts");
 const { negotiatedLanguage } = await import("../src/languages.ts");
 
 test("WASI runs isolated commands, normalizes inputs and rejects malformed arguments", () => {
@@ -217,6 +217,32 @@ test("a question mark is an ordinary command result", () => {
   const billing = initialBilling();
   billing.bundles[0].name = "?";
   assert.equal(catalog(billing).bundles[0].name, "?");
+});
+
+test("large catalogs accept bundle and deal changes", () => {
+  const long = (prefix, i) => (prefix + i + "-").padEnd(64, "x");
+  for (const size of [101, 1022, 1500]) {
+    const billing = initialBilling();
+    billing.products = Array.from({ length: size }, (_, i) => ({
+      id: long("p", i), name: "Product " + i, description: "",
+      monthly_cents: 1000 + i, team_monthly_cents: null, annual_discount_pct: null,
+    }));
+    const ids = billing.products.map((p) => p.id);
+    const bundled = structuredClone(billing);
+    change(bundled, "bundles", undefined, "POST", { id: "pair", name: "Pair", products: ids.slice(0, 2), bundle_discount_pct: 10 });
+    assert.equal(bundled.bundles.at(-1).products.length, 2);
+    const dealt = structuredClone(billing);
+    change(dealt, "deals", undefined, "POST", { code: "SAVE", type: "percent_off", value: 10, applicable_skus: ids.slice(0, 1) });
+    assert.deepEqual(dealt.deals.at(-1).applicable_skus, ids.slice(0, 1));
+    // An unknown product is still refused as an invalid choice.
+    assert.throws(() => change(structuredClone(billing), "bundles", undefined, "POST",
+      { id: "pair", name: "Pair", products: ["nope", ids[0]], bundle_discount_pct: 10 }),
+      (error) => error.status === 400 && error.message.startsWith("Expected "));
+    assert.throws(() => change(structuredClone(billing), "deals", undefined, "POST",
+      { code: "SAVE", type: "percent_off", value: 10, applicable_skus: ["nope"] }),
+      (error) => error.status === 400 && error.message.startsWith("Expected "));
+    assert.equal(catalog(bundled).products.length, size);
+  }
 });
 
 test("large catalogs stay within the limits of a Blasto call", () => {
