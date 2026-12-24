@@ -87,6 +87,20 @@ Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same se
 
 Only Blasto Inc needs this. It lets customers sign in from the [Blasto stack installer](https://github.com/blastoinc/stack-installer) and download their release. It stays off until it is configured. See [Installer sign-in](INSTALLER.md).
 
+### Optional Cloudflare Turnstile
+
+Turnstile stays off unless you configure it. Leave both keys unset if you do not want a bot check on the owner login, owner setup and installer device pages.
+
+This part is for developers. Create a Turnstile widget for the Admin hostname, then set both keys. The site key is public. Store the secret with Wrangler and never commit it.
+
+| Setting | Value |
+| --- | --- |
+| `TURNSTILE_SITE_KEY` | Public site key. Put it in Wrangler vars or `.dev.vars`. |
+| `TURNSTILE_SECRET_KEY` | Secret key. Store it with `wrangler secret put TURNSTILE_SECRET_KEY`. |
+| `TURNSTILE_REQUIRED` | Optional. Set `"true"` to require Turnstile even before both keys are present. Partial configuration then fails closed. |
+
+When both keys are set, Admin shows the widget on `/` login and setup and on `/device` email and code forms. The server checks `cf-turnstile-response` with Cloudflare before those actions. Waitlist, invite validation, invite redemption, Core sign-in and bearer installer calls stay unchanged.
+
 ## Optional sign-in with Blasto Core
 
 Admin can use the accounts of your Blasto Core instead of its own owner account. Everyone who opens Admin then signs in with Blasto Core, and signing out of Admin signs them out of the other Blasto apps too. Only operators get in: Core owners, and users whose Core account has the admin or operator role for Admin.

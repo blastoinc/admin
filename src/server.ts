@@ -76,7 +76,7 @@ const server = createServer(async (req,res) => {
       size += chunk.length;
     }
     const request = new Request(url.href, {method:req.method, headers, body:size ? body.slice(0,size) : undefined});
-    const response = await dispatch(request, () => api(request));
+    const response = await dispatch(request, () => api(request), config);
     const data = new Uint8Array(await response.arrayBuffer());
     const output: Record<string,string | string[]> = {};
     response.headers.forEach((value,key) => {

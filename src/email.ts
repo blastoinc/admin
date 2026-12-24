@@ -12,6 +12,9 @@ export interface Config {
   ADMIN_PUBLIC_URL?: string;
   BLASTO_LOCAL_MODE?: string;
   LICENSE_SIGNING_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  TURNSTILE_REQUIRED?: string;
 }
 /** Pass `record` when the outbox must not keep `value`, for example a sign-in code. */
 export async function deliver(

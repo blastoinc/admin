@@ -4,7 +4,7 @@ import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
 
-export function renderHtml(language: Language, negotiated: boolean) {
+export function renderHtml(language: Language, negotiated: boolean, siteKey = "") {
   return String.raw`<!doctype html>
 <html lang="${language}" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blasto Admin</title>
 <style>
@@ -355,8 +355,9 @@ nav button {
 #language { width: auto; margin: 0; cursor: pointer; }
 .auth #language { margin: 12px 0; }
 #estimate:empty { display: none; }
+.cf-turnstile { margin: 12px 0; }
 ${trustStyles}
-</style></head><body>
+</style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
 <div id="root"></div><dialog id="modal"></dialog><div role="status" id="toast"></div>
 <script>
 const $ = (s) => document.querySelector(s),
@@ -463,6 +464,26 @@ function errorText(error) {
   if (error instanceof ApiError) return error.message;
   return error instanceof SyntaxError ? t("Invalid JSON") : t("requestFailed");
 }
+const turnstileSiteKey = ${JSON.stringify(siteKey)};
+let turnstileId;
+function resetTurnstile() {
+  try {
+    if (turnstileId !== undefined && window.turnstile) window.turnstile.reset(turnstileId);
+  } catch {}
+}
+function mountTurnstile(form, action) {
+  if (!turnstileSiteKey) return;
+  const host = document.createElement("div");
+  host.className = "cf-turnstile";
+  host.dataset.sitekey = turnstileSiteKey;
+  host.dataset.action = action;
+  form.insertBefore(host, form.querySelector("button.primary"));
+  const render = () => {
+    turnstileId = window.turnstile.render(host, { sitekey: turnstileSiteKey, action });
+  };
+  if (window.turnstile) render();
+  else document.querySelector('script[src*="turnstile"]').addEventListener("load", render, { once: true });
+}
 function submit(fn) {
   const f = modal.open ? modal.querySelector("form") : $("form");
   f.onsubmit = async (e) => {
@@ -473,6 +494,7 @@ function submit(fn) {
       await fn(Object.fromEntries(new FormData(f)));
     } catch (error) {
       f.querySelector("output").textContent = errorText(error);
+      resetTurnstile();
     } finally {
       button.disabled = false;
     }
@@ -521,6 +543,7 @@ async function display() {
         setup ? t("createOwner") : t("login"),
       ) +
       "</section>";
+    mountTurnstile($("form"), setup ? "setup" : "login");
     submit(async (b) => {
       b.totp = b.code;
       await api("auth/" + (setup ? "setup" : "login"), b);

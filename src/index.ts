@@ -11,6 +11,7 @@ import { translate } from "./i18n.ts";
 import { Failure } from "./input.ts";
 import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
+import { turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts";
 export interface Env extends Config, CoreConfig, SsoConfig {
   BUCKET?: R2Bucket;
   BLASTO_DATABASE?: string;
@@ -63,7 +64,8 @@ export class AdminDO {
     );
   }
 }
-function html(body: string, language: Language, headers: Record<string, string> = {}) {
+function html(body: string, language: Language, headers: Record<string, string> = {}, siteKey = "") {
+  const turnstile = siteKey ? " https://challenges.cloudflare.com" : "";
   return new Response(body, {
     headers: {
       ...headers,
@@ -71,21 +73,25 @@ function html(body: string, language: Language, headers: Record<string, string> 
       "Content-Language": language,
       "Content-Type": "text/html;charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" + turnstile +
+        "; connect-src 'self'" + turnstile +
+        (siteKey ? "; frame-src https://challenges.cloudflare.com" : "") +
+        "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     },
   });
 }
-export function dispatch(request: Request, api: () => Promise<Response>) {
+export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig = {}) {
   const { pathname: path, searchParams } = new URL(request.url);
   const negotiated = negotiatedLanguage(request);
   const language = negotiated ?? DEFAULT_LANGUAGE;
+  const siteKey = turnstileSiteKey(env);
   if (path === "/" && request.method === "GET")
-    return html(renderHtml(language, !!negotiated), language);
+    return html(renderHtml(language, !!negotiated, siteKey), language, {}, siteKey);
   if (path === "/device" && request.method === "GET") {
     // The link carries the language of the installer that opened it.
     const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;
-    return html(renderDevice(chosen, searchParams.get("code") ?? ""), chosen,
-      { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    return html(renderDevice(chosen, searchParams.get("code") ?? "", siteKey), chosen,
+      { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }, siteKey);
   }
   if (!path.startsWith("/api/"))
     return new Response(translate(language, "Not found"), { status: 404 });
@@ -93,6 +99,6 @@ export function dispatch(request: Request, api: () => Promise<Response>) {
 }
 export default {
   fetch(request: Request, env: Env) {
-    return dispatch(request, () => env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request));
+    return dispatch(request, () => env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request), env);
   },
 };
