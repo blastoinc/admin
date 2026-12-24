@@ -40,7 +40,7 @@ The Worker and Node server run the same checked-in `generated/blasto/program.was
 
 For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, or `blasto/validation.blasto` for input rules. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
 
-Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script checks `BLASTO_BIN`, then `/tmp/blasto-worker-port-compiler/target/release/blasto`, then `blasto` on PATH.
+Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
