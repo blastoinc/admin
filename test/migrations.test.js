@@ -193,7 +193,7 @@ if (DatabaseSync) {
       engine = new Recovery(storage),
       kv = storage.kv;
     await engine.boot();
-    const included = ["tenant:a", "license:a", "code:a", "billing", "audit:a"],
+    const included = ["tenant:a", "license:a", "invoice:a", "code:a", "billing", "audit:a"],
       excluded = ["owner", "secret", "session:a", "outbox:a"];
     for (const k of [...included, ...excluded]) kv.put(k, { deals: [1] });
     const { snapshot_id } = await engine.route(snap, { label: "Baseline" });

@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 17,
+  "revision": 18,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -49,6 +49,7 @@
       "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
       "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",
+      "invoices": "blasto/invoices.blasto validates annual commercial invoices, Net terms, transitions, duplicate grants and license changes. src/invoices.ts persists invoice:, license: and audit: atomically through shared KV. Recovery snapshots include invoices and accept older states without them.",
       "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line. blasto/catalog.blasto holds the default catalog and decides bundle prices, editable ranges, deals, stacking and proration.",
       "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
       "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch, and fails when a rule called from TypeScript is missing or a Blasto rule is no longer called."
@@ -218,6 +219,7 @@
         "component_auto_updates",
         "versioned_migrations",
         "crash_recovery_rollback",
+        "billing.invoices",
         "trust_guardrails.client",
         "invite_codes",
         "waitlist",
@@ -300,6 +302,17 @@
           "503": ["INSTALLER_RELEASE_UNAVAILABLE"]
         },
         "storage": "Only SHA-256 hashes of device codes, email codes and access tokens. Never in the outbox, audit history or logs."
+      },
+      "commercial_invoices": {
+        "policy_doc": "docs/BILLING_POLICY.md",
+        "contract_term": "annual", "days": 365, "currency": "usd",
+        "payment_method": ["stripe_invoice", "wire", "ach", "po", "check"],
+        "net_terms": ["net_15", "net_30", "net_45", "net_60"],
+        "activation_mode": ["on_payment", "on_contract_start"],
+        "status": ["draft", "open", "paid", "past_due", "void", "uncollectible"],
+        "defaults": "Open, net_30, on_payment. Generate INV-YYYY-XXXXXX and derive due_at from issued_at plus days_until_due.",
+        "license": "Apply one annual term per invoice from the later of now and expiry, retaining the deployed key. Never restore revoked licenses. Suspend unpaid on uncollectible or void of a granted term without another paid invoice.",
+        "stripe": "Upsert by stripe_invoice_id. Ignore regressive events and preserve terminal states."
       },
       "billing": {
         "policy_doc": "docs/BILLING_POLICY.md",
@@ -556,6 +569,13 @@
           "path": "/api/admin/outbox",
           "auth": "owner"
         },
+        {"method": "GET", "path": "/api/admin/invoices", "auth": "owner", "response": ["invoices"], "optional": ["tenant_id", "status", "stripe_invoice_id"]},
+        {"method": "POST", "path": "/api/admin/invoices", "auth": "owner", "response": ["invoice"], "audit": "invoice.create", "required": ["tenant_id", "payment_method", "amount_cents"], "optional": ["license_id", "invoice_number", "contract_term", "activation_mode", "po_number", "stripe_invoice_id", "stripe_subscription_id", "hosted_invoice_url", "net_terms", "days_until_due", "currency", "issued_at", "due_at", "paid_at", "status", "payment_reference", "notes"]},
+        {"method": "GET", "path": "/api/admin/invoices/:id", "auth": "owner", "response": ["invoice"]},
+        {"method": "POST", "path": "/api/admin/invoices/:id/mark-paid", "auth": "owner", "response": ["invoice"], "audit": "invoice.mark-paid", "optional": ["paid_at", "payment_reference", "notes"]},
+        {"method": "POST", "path": "/api/admin/invoices/:id/void", "auth": "owner", "response": ["invoice"], "audit": "invoice.void"},
+        {"method": "POST", "path": "/api/admin/invoices/:id/uncollectible", "auth": "owner", "response": ["invoice"], "audit": "invoice.uncollectible"},
+        {"method": "POST", "path": "/api/admin/invoices/sync-stripe", "auth": "owner", "response": ["invoice"], "audit": "invoice.sync", "alternative_auth": "Bearer BLASTO_ADMIN_API_KEY", "required": ["stripe_invoice_id", "status"]},
         {
           "method": "GET",
           "path": "/api/admin/billing",

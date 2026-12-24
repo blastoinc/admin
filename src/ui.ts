@@ -75,7 +75,7 @@ function updateLabels() {
     team: t("team"),
     enterprise: t("enterprise"),
   };
-  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery"), t("signupInvites"), t("waitlist"), t("trust.title")];
+  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery"), t("signupInvites"), t("waitlist"), t("trust.title"), t("inv.title")];
   labels = { products: t("productsTitle"), bundles: t("bundles"), deals: t("deals") };
 }
 let names, tabs, labels;
@@ -164,7 +164,7 @@ async function api(path, body, method, headers = {}, csv = false) {
     throw Object.assign(new ApiError(data.message || t("requestFailed")), { status: r.status });
   }
   if ((body || method === "DELETE") &&
-      (/^admin\/(tenants|licenses)(\/|$)/.test(path) || path === "recovery/rollback")) clearApps();
+      (/^admin\/(tenants|licenses|invoices)(\/|$)/.test(path) || path === "recovery/rollback")) clearApps();
   return data;
 }
 const admin = (p, b, m) => api("admin/" + p, b, m);
@@ -526,6 +526,13 @@ async function render(requestedPage = invitePage) {
           : r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" + group(btn(t("copy"), "copySignup")) : "",
       ]), t("noRequests"),
     );
+  } else if (tab === 9) {
+    const [data, owners, grants] = await Promise.all([admin("invoices"), admin("tenants"), admin("licenses")]);
+    tenants = owners.tenants;
+    licenses = grants.licenses;
+    invoiceOptions = data.options;
+    buttons = btn(t("inv.new"), "newInvoice", true, !tenants.length);
+    content = invoicePage(data.invoices);
   } else if (tab === 2) {
     billing = await admin("billing");
     content = billingPage();
@@ -719,6 +726,44 @@ function issue(mode) {
     },
   });
 }
+let invoiceOptions;
+function invoicePage(rows) {
+  const owners = new Map(tenants.map(x => [x.id, x.email]));
+  return table(
+    ["inv.number", "tenant", "inv.payment", "inv.amount", "inv.due", "status", "actions"].map(k => t(k)),
+    rows.map(x => [
+      "<strong>" + esc(x.invoice_number) + "</strong><br>" + esc(x.po_number || "–"),
+      esc(owners.get(x.tenant_id) || x.tenant_id),
+      t("inv." + x.payment_method) + "<br>" + t("inv." + x.net_terms),
+      money(x.amount_cents), date(x.due_at),
+      pill(t("inv." + x.status), x.status),
+      group(...x.actions.map(op => btn(t("inv.action." + op), "invoice:" + x.id + ":" + op))) || "–",
+    ]), t("inv.empty"),
+  );
+}
+function newInvoice() {
+  const choose = (key, name, values) => picker(t(key), name, values.map(v => [v, t("inv." + v)]));
+  show(t("inv.new"), form(
+    picker(t("tenant"), "tenant_id", tenants.map(x => [x.id, esc(x.email)])) +
+    '<div id="invoice-license"></div>' +
+    choose("inv.payment", "payment_method", invoiceOptions.methods) +
+    choose("inv.terms", "net_terms", invoiceOptions.terms) +
+    choose("inv.activation", "activation_mode", invoiceOptions.modes) +
+    input(t("inv.poNumber"), "po_number", "", "text", "") +
+    input(t("inv.cents"), "amount_cents", "", "number") +
+    input(t("notes"), "notes", "", "text", ""), t("inv.create")));
+  const tenant = modal.querySelector('[name="tenant_id"]');
+  const update = () => {
+    $("#invoice-license").innerHTML = picker(t("inv.license"), "license_id",
+      [["", "–"], ...licenses.filter(l => l.tenant_id === tenant.value)
+        .map(l => [l.id, esc(t(l.plan)) + " · " + esc(l.id)])]);
+  };
+  tenant.onchange = update;
+  update();
+  return submit(b => admin("invoices", { ...b, amount_cents: Number(b.amount_cents) }),
+    { done: refresh, message: "ui.savedNow" });
+}
+
 let billing;
 const money = (n) =>
   n === null
@@ -1317,6 +1362,13 @@ document.onclick = async (e) => {
       const change = changes[act](id, item);
       if (change) await perform(button, change[0], { done: refresh, ...change[1] });
       return;
+    }
+    if (act === "newInvoice") return newInvoice();
+    if (act === "invoice") {
+      const label = t("inv.action." + item);
+      show(label, form("<p>" + t("inv.confirm") + "</p>" +
+        (item === "mark-paid" ? input(t("inv.reference"), "payment_reference", "", "text", "") : ""), label));
+      return submit(b => admin("invoices/" + id + "/" + item, b), { done: refresh, message: "ui.savedNow" });
     }
     if (act === "sso")
       return await perform(button, async () => location.assign(security.sso_login_url), { success: "ssoOpening" });

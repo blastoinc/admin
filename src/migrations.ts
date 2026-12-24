@@ -50,7 +50,7 @@ export const migrations: Migration[] = [
     },
   },
 ];
-const prefixes = ["tenant:", "license:", "code:", "audit:"];
+const prefixes = ["tenant:", "license:", "invoice:", "code:", "audit:"];
 const safeKey = "recovery:safe";
 const pendingKey = "recovery:pending";
 type PendingRecovery = { reason: string; component: string };

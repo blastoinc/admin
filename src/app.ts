@@ -1,3 +1,4 @@
+import { invoices } from "./invoices.ts";
 import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
@@ -410,7 +411,11 @@ async function route(
   }
   const redeem = operation === "redeem";
   // Health needs a session where this server cannot report recovery status.
-  if (!to.open || operation === "health") {
+  const key = env.BLASTO_ADMIN_API_KEY ?? "";
+  const encoder = new TextEncoder();
+  const service = operation === "invoice.sync" && flag("invoice.service", operation, !!key.trim(),
+    equal(encoder.encode(key), encoder.encode(call("auth.bearer", req.headers.get("Authorization") ?? ""))));
+  if ((!to.open || operation === "health") && !service) {
     const auth = env.CORE_SSO_URL
       ? await authorize(s, req, action)
       : await authenticate(s, req, action, b, !local);
@@ -482,6 +487,8 @@ async function route(
     return { data: { audit: all("audit", 500) } };
   if (operation === "outbox")
     return { data: { outbox: all("outbox", 500) } };
+  if (operation.startsWith("invoice."))
+    return invoices(s, operation, id, b, url.searchParams, atomic, audit);
   if (operation === "billing")
     return { data: catalog(billing, true) };
   if (operation === "billing.quote")

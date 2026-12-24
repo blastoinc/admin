@@ -24,6 +24,7 @@ export function capabilities(d: Discovery): string {
         "licenses.redeem", "licenses.offline"
     ];
     for (const name of d.migrations) { names.push(name); }
+    names.push("billing.invoices");
     names.push("trust_guardrails.client");
     names.push("invite_codes");
     names.push("waitlist");
@@ -146,6 +147,15 @@ export function resolve(method: string, path: string): Route {
     if (people.group !== "") { return named(people, signupOperation(method, people)); }
     if (rest === "invites" || rest.startsWith("invites/") || rest === "waitlist" || rest.startsWith("waitlist/") ||
         path.startsWith("/api/v1/")) {
+        return routed("missing", false);
+    }
+    if (rest === "invoices" || rest.startsWith("invoices/")) {
+        if (action === "POST /api/admin/invoices/sync-stripe") { return routed("invoice.sync", false); }
+        const row = record(rest, "invoices", "mark-paid void uncollectible");
+        if (row.group === "") { return routed("missing", false); }
+        if (method === "GET" && row.action === "") { return named(row, row.id === "" ? "invoice.list" : "invoice.get"); }
+        if (method === "POST" && row.id === "") { return named(row, "invoice.create"); }
+        if (method === "POST" && row.action !== "") { return named(row, "invoice." + row.action); }
         return routed("missing", false);
     }
     if (rest.startsWith("billing/")) {

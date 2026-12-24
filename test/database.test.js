@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { openSync, closeSync, writeFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -101,9 +101,14 @@ for (const { name, Class, skip, env: start } of engines) {
     await moved.api("auth/login", user);
     assert.deepEqual(await names(moved), ["first"]);
     const license = { email: "first@example.org", plan: "trial", send_email: true, name: "Zoë ' \\ 🎉" };
-    assert.equal((await moved.api("admin/licenses", license)).delivery, "outbox");
+    const issued = await moved.api("admin/licenses", license);
+    assert.equal(issued.delivery, "outbox");
+    await moved.api("admin/invoices", {
+      tenant_id: issued.license.tenant_id, license_id: issued.license.id,
+      payment_method: "wire", amount_cents: 120000, status: "paid",
+    });
     await moved.api("recovery/crash-report", { component: "bots" });
-    const views = ["admin/tenants", "admin/licenses", "admin/outbox", "admin/audit",
+    const views = ["admin/invoices", "admin/tenants", "admin/licenses", "admin/outbox", "admin/audit",
       "recovery/snapshots", "migrations/status"];
     const read = async (app) => {
       const result = {};
@@ -125,7 +130,9 @@ for (const { name, Class, skip, env: start } of engines) {
     delete actual["admin/audit"];
     delete expected["admin/audit"];
     assert.deepEqual(actual, expected);
+    assert.equal(actual["admin/invoices"].invoices[0].status, "paid");
     await restored.api("recovery/rollback", {});
+    assert.deepEqual((await restored.api("admin/invoices")).invoices, []);
     assert.equal((await restored.api("admin/licenses")).licenses.length, 0);
   });
 
@@ -202,9 +209,20 @@ test("setup recommends Hyperdrive with MySQL and writes either choice", (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = root + "/wrangler.jsonc";
   copyFileSync(new URL("../wrangler.jsonc", import.meta.url), path);
-  const run = (args, input = "", locale = "en") => spawnSync(process.execPath, [
-    fileURLToPath(new URL("../scripts/setup.mjs", import.meta.url)), "--config", path, "--locale", locale, ...args,
-  ], { input, encoding: "utf8" });
+  // File-backed standard streams also work in runners that disable socket pairs.
+  const run = (args, input = "", locale = "en") => {
+    writeFileSync(root + "/input", input);
+    const stdio = [openSync(root + "/input", "r"), openSync(root + "/output", "w"), openSync(root + "/error", "w")];
+    try {
+      const result = spawnSync(process.execPath, [
+        fileURLToPath(new URL("../scripts/setup.mjs", import.meta.url)), "--config", path, "--locale", locale, ...args,
+      ], { stdio });
+      if (result.error) throw result.error;
+      return { status: result.status, stdout: readFileSync(root + "/output", "utf8"), stderr: readFileSync(root + "/error", "utf8") };
+    } finally {
+      stdio.forEach(closeSync);
+    }
+  };
   const load = () => {
     const { config, error } = ts.parseConfigFileTextToJson(path, readFileSync(path, "utf8"));
     assert.equal(error, undefined);

@@ -1,3 +1,4 @@
+import { invoiceCommand } from "./invoices.blasto";
 import { AccessFacts, RenewalFacts, accessState, renewal, LicenseRow, licenseStates, licenseCommand } from "./licensing.blasto";
 import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blasto";
 import { route, health, Discovery, capabilities, routeCommand } from "./routes.blasto";
@@ -203,6 +204,7 @@ function dispatch(op: string, a: string[]): Answer {
     if (op.startsWith("recovery.")) { return recoveryCommand(op, a); }
     if (op.startsWith("mail.")) { return mailCommand(op, a); }
     if (op.startsWith("trust.")) { return trustCommand(op, a); }
+    if (op.startsWith("invoice.")) { return invoiceCommand(op, a); }
     if (op.startsWith("billing.")) { return billingCommand(op, a); }
     return unhandled();
 }
@@ -534,6 +536,23 @@ test(command("trust.contract", ["true", "2026-12-22", "v1", "/api/trust"]) === "
 test(command("trust.contract", ["true", "1", "1", "/api/v1"]) === "false");
 test(command("trust.tagged", ["audit"]) === "true");
 test(command("trust.tagged", ["caps"]) === "false");
+
+test(command("invoice.lookupKey", ["invoice.sync"]) === "stripe_invoice_id");
+test(command("invoice.grant", ["paid", "", "true", "active", "200", "100", "false", "open"]).includes("expires") === false);
+test(command("invoice.grant", ["void", "", "true", "active", "200", "100", "false", "open"]).includes("suspended_unpaid") === true);
+test(command("invoice.grant", ["void", "", "true", "revoked", "200", "100", "false", "open"]).includes("status") === false);
+test(command("invoice.options", [""]).includes("net_30") === true);
+test(command("invoice.service", ["invoice.sync", "true", "true"]) === "true");
+test(command("invoice.matches", ["", "open", "", "a", "open", ""]) === "true");
+test(command("invoice.covered", ["paid", "l", "l", "1", "2"]) === "true");
+test(command("invoice.lookup", ["false", "invoice.get"]).includes("404") === true);
+test(command("invoice.link", ["true", "l", "b", "a", "false", "false"]).includes("400") === true);
+test(command("invoice.actions", ["draft"]).includes("mark-paid") === true);
+test(command("invoice.field", ["currency", "undefined", "", "", "", "false"]).includes("usd") === true);
+test(command("invoice.terms", ["", "", "", "0", "0", "false"]).includes("2592000000") === true);
+test(command("invoice.state", ["invoice.sync", "paid", "open", "", "now"]).includes("paid") === true);
+test(command("invoice.grant", ["paid", "", "false", "active", "200", "100", "false", "open"]).includes("31536000200") === true);
+test(command("route.resolve", ["POST", "/api/admin/invoices/x/mark-paid"]).includes("invoice.mark-paid") === true);
 
 function main(op: string, input: string): void {
     if (op === "license.states") {
