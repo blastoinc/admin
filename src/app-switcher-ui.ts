@@ -1,4 +1,5 @@
 import { appIcons } from "./app-icons.ts";
+import { apps } from "./app-switcher.ts";
 
 export const appSwitcherStyles = String.raw`
 #apps { position:relative; min-width:0; max-width:240px }
@@ -98,29 +99,13 @@ function appIcon(id) {
   return '<img class="blasto-app-icon" src="/app-icons/' + id + '.svg" width="20" height="20" alt="" aria-hidden="true">';
 }
 const appMark = appIcon("admin") + '<span>Blasto Admin</span><span class="app-chevron" aria-hidden="true">▾</span>';
-const catalogApps = [
-  { id: "command-center", name: "Command Center", icon_key: "command-center" },
-  { id: "core", name: "Blasto Core", icon_key: "core" },
-  { id: "vibe", name: "Blasto Vibe", icon_key: "vibe" },
-  { id: "pulse", name: "Blasto Pulse", icon_key: "pulse" },
-  { id: "bots", name: "Blasto Bots", icon_key: "bots" },
-  { id: "admin", name: "Blasto Admin", icon_key: "admin" },
-];
-function siblingAppUrl(id) {
-  const hostName = globalThis.location?.hostname || "";
-  const host = hostName.replace(/\.$/, "").toLowerCase();
-  const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev")
-    ? "dev.blasto.dev"
-    : host === "blasto.dev" || (host.endsWith(".blasto.dev") && !host.endsWith(".dev.blasto.dev"))
-      ? "blasto.dev" : "";
-  if (!env) return "";
-  return "https://" + (id === "command-center" ? "command" : id) + "." + env;
-}
+const catalogApps = ${JSON.stringify(apps.map(([id, name]) => ({ id, name, icon_key: id })))};
 function canonicalApps(list) {
   const byId = new Map((Array.isArray(list) ? list : []).filter(safeApp).map(app => [app.id, app]));
+  const boot = new Map((Array.isArray(bootApps) ? bootApps : []).filter(safeApp).map(app => [app.id, app]));
   return catalogApps.map(app => {
-    const found = byId.get(app.id);
-    const web_url = found?.web_url || siblingAppUrl(app.id) ||
+    const found = byId.get(app.id) ?? boot.get(app.id);
+    const web_url = found?.web_url ||
       (app.id === "admin" && globalThis.location?.origin) || "";
     return { ...app, web_url, uri_scheme: found?.uri_scheme ?? null, sso_handoff: !!found?.sso_handoff };
   });

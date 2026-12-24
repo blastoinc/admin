@@ -2,22 +2,26 @@ import type { Config } from "./email.ts";
 import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { describe, type License, type Product, type Tenant } from "./licensing.ts";
+import { invoke } from "./blasto-runtime.ts";
 
-export const apps = [
-  ["command-center", "Command Center", "blasto-command-center://"],
-  ["core", "Blasto Core", null],
-  ["vibe", "Blasto Vibe", "blasto-vibe://"],
-  ["pulse", "Blasto Pulse", "blasto-pulse://"],
-  ["bots", "Blasto Bots", "blasto-bots://"],
-  ["admin", "Blasto Admin", null],
-] as const;
+type CatalogApp = {
+  id: string;
+  name: string;
+  icon_key: string;
+  uri_scheme: string;
+};
+
+type BlastoSwitcherApp = CatalogApp & {
+  web_url: string;
+  sso_handoff: boolean;
+};
 
 export type SwitcherApp = {
-  id: typeof apps[number][0];
-  name: typeof apps[number][1];
-  icon_key: typeof apps[number][0];
+  id: string;
+  name: string;
+  icon_key: string;
   web_url: string;
-  uri_scheme: typeof apps[number][2];
+  uri_scheme: string | null;
   sso_handoff: boolean;
 };
 
@@ -33,56 +37,66 @@ type SwitcherEnv = {
   CORE_SSO_URL?: string;
 };
 
+const catalog = JSON.parse(invoke("switcherCatalog")) as CatalogApp[];
+
+export const apps = catalog.map((app) =>
+  [app.id, app.name, app.uri_scheme || null] as const);
+
+function fromBlasto(app: BlastoSwitcherApp): SwitcherApp {
+  return { ...app, uri_scheme: app.uri_scheme || null };
+}
+
+function resolveInput(env: SwitcherEnv, url: URL) {
+  return {
+    command_center_url: env.COMMAND_CENTER_URL ?? "",
+    core_url: env.CORE_URL || env.BLASTO_CORE_URL || "",
+    vibe_url: env.VIBE_URL ?? "",
+    pulse_url: env.PULSE_URL ?? "",
+    bots_url: env.BOTS_URL ?? "",
+    admin_public_url: env.ADMIN_PUBLIC_URL ?? "",
+    origin: url.origin,
+    hostname: url.hostname,
+    local: env.BLASTO_LOCAL_MODE === "true",
+    sso_handoff: !!env.CORE_SSO_URL,
+  };
+}
+
+function entitledInput(
+  env: SwitcherEnv, url: URL, products: Iterable<string>,
+  instance: Tenant["instance_urls"] | undefined,
+) {
+  return {
+    ...resolveInput(env, url),
+    products: [...products],
+    instance_command_center: instance?.["command-center"] ?? "",
+    instance_core: instance?.core ?? "",
+    instance_vibe: instance?.vibe ?? "",
+    instance_pulse: instance?.pulse ?? "",
+    instance_bots: instance?.bots ?? "",
+  };
+}
+
 export function switcherOrigin(value: string | undefined, local: boolean) {
-  if (!value || !/^https?:\/\/[^/\\\s]/i.test(value)) return;
-  try {
-    const url = new URL(value);
-    const host = url.hostname.replace(/\.$/, "");
-    if (url.username || url.password || !host ||
-        /(^|\.)(example|placeholder|invalid)(\.|$)/i.test(host) ||
-        (!host.startsWith("[") && !host.split(".").every(label =>
-          /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)))) return;
-    if (url.protocol === "https:" ||
-        (local && ["localhost", "127.0.0.1"].includes(url.hostname))) return url.origin;
-  } catch {
-    // An invalid optional origin cannot prevent other apps from loading.
-  }
+  const origin = invoke("switcherOrigin", JSON.stringify({ value: value ?? "", local }));
+  return origin || undefined;
 }
 
 /** Sibling origins on the shared Blasto environment, used when explicit URLs are unset. */
 export function siblingOrigin(id: string, hostname: string) {
-  const host = hostname.replace(/\.$/, "").toLowerCase();
-  const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev")
-    ? "dev.blasto.dev"
-    : host === "blasto.dev" || (host.endsWith(".blasto.dev") && !host.endsWith(".dev.blasto.dev"))
-      ? "blasto.dev"
-      : "";
-  if (!env) return;
-  const label = id === "command-center" ? "command" : id;
-  return "https://" + label + "." + env;
-}
-
-function configuredOrigins(env: SwitcherEnv, url: URL) {
-  return {
-    "command-center": env.COMMAND_CENTER_URL,
-    core: env.CORE_URL || env.BLASTO_CORE_URL,
-    vibe: env.VIBE_URL,
-    pulse: env.PULSE_URL,
-    bots: env.BOTS_URL,
-    admin: env.ADMIN_PUBLIC_URL || url.origin,
-  };
+  const origin = invoke("siblingOrigin", JSON.stringify({ id, hostname }));
+  return origin || undefined;
 }
 
 /** All six apps in canonical order, with configured URLs first and sibling origins next. */
 export function switcherApps(env: SwitcherEnv, url: URL): SwitcherApp[] {
-  const defaults = configuredOrigins(env, url);
-  const local = env.BLASTO_LOCAL_MODE === "true";
-  const sso_handoff = !!env.CORE_SSO_URL;
-  return apps.map(([id, name, uri_scheme]) => ({
-    id, name, icon_key: id, uri_scheme, sso_handoff,
-    web_url: switcherOrigin(defaults[id], local) ?? siblingOrigin(id, url.hostname) ??
-      (id === "admin" ? switcherOrigin(url.origin, local) ?? "" : ""),
-  }));
+  return (JSON.parse(invoke("switcherApps", JSON.stringify(resolveInput(env, url)))) as BlastoSwitcherApp[])
+    .map(fromBlasto);
+}
+
+export function switcherMenuRows(resolved: SwitcherApp[] = []) {
+  return invoke("switcherMenuRows", JSON.stringify(resolved.map((app) => ({
+    id: app.id, name: app.name, web_url: app.web_url,
+  }))));
 }
 
 // A change detector over non-secret state, independent of the request time.
@@ -116,23 +130,22 @@ export function appSwitcher(
     if (valid) for (const product of l.entitlements.products) products.add(product);
   }
 
-  const defaults = configuredOrigins(env, url);
-  const local = env.BLASTO_LOCAL_MODE === "true";
-  const sso_handoff = !!env.CORE_SSO_URL;
-  const entitled_apps = [];
-  for (const [id, name, uri_scheme] of apps) {
-    if (id !== "admin" && !products.has(id)) continue;
-    const instance = id === "admin" ? undefined : tenant?.instance_urls[id];
-    const web_url = switcherOrigin(instance, local) ?? switcherOrigin(defaults[id], local);
-    if (web_url) entitled_apps.push({ id, name, icon_key: id, web_url, uri_scheme, sso_handoff });
-  }
-  const resolved = switcherApps(env, url).map((app) => {
-    const instance = app.id === "admin" ? undefined : tenant?.instance_urls[app.id];
-    return { ...app, web_url: switcherOrigin(instance, local) ?? app.web_url };
-  });
+  const input = entitledInput(env, url, products, tenant?.instance_urls);
+  const entitled_apps = (JSON.parse(invoke("switcherEntitled", JSON.stringify(input))) as BlastoSwitcherApp[])
+    .map(fromBlasto);
+  const resolved = (JSON.parse(invoke("switcherResolved", JSON.stringify(input))) as BlastoSwitcherApp[])
+    .map(fromBlasto);
+  const defaults = {
+    "command-center": env.COMMAND_CENTER_URL,
+    core: env.CORE_URL || env.BLASTO_CORE_URL,
+    vibe: env.VIBE_URL,
+    pulse: env.PULSE_URL,
+    bots: env.BOTS_URL,
+    admin: env.ADMIN_PUBLIC_URL || url.origin,
+  };
   const revision = revisionOf([
     scope.map(t => [t.id, t.updated_at, t.status, t.instance_urls]),
-    selected, defaults, local, entitled_apps, resolved,
+    selected, defaults, env.BLASTO_LOCAL_MODE === "true", entitled_apps, resolved,
   ]);
   return { api_version: "1", switcher: { current_app: "admin", revision, entitled_apps, apps: resolved } };
 }

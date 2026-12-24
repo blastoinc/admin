@@ -51,6 +51,14 @@ test("WASI runs isolated commands, normalizes inputs and rejects malformed argum
   assert.equal(JSON.parse(invoke("mailStatus", JSON.stringify({
     language: "en", attempted: false, delivery: "",
   }))).email_error, "");
+  assert.equal(JSON.parse(invoke("switcherCatalog")).map(app => app.id).join(","),
+    "command-center,core,vibe,pulse,bots,admin");
+  assert.equal(invoke("siblingOrigin", JSON.stringify({
+    id: "command-center", hostname: "admin.dev.blasto.dev",
+  })), "https://command.dev.blasto.dev");
+  assert.equal(invoke("switcherOrigin", JSON.stringify({
+    value: "https://TEAM.test:8443/path", local: false,
+  })), "https://team.test:8443");
 });
 
 test("WASI applies annual rounding per product before a computed bundle discount", () => {
