@@ -36,7 +36,7 @@
   "signupMailFailed": "The invite was saved, but the email could not be sent.",
   "noRequests": "No waitlist requests yet.",
   "useCase": "Use case",
-  "approveInvite": "Approve and generate invite",
+  "approveInvite": "Approve & Email Invite",
   "decline": "Decline",
   "pending": "Pending",
   "approved": "Approved",
