@@ -1,4 +1,5 @@
 import type { KeyValues, AdminStorage } from "./adapters/storage.ts";
+import { normalizeBilling, type Billing } from "./billing.ts";
 import { bool, check, choice, Failure, str, type Body } from "./input.ts";
 
 export const version = {
@@ -19,8 +20,15 @@ export const bootstrap = [
   "CREATE TABLE IF NOT EXISTS snapshot_chunks(snapshot_id TEXT NOT NULL,part INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(snapshot_id,part))",
   "CREATE TABLE IF NOT EXISTS recovery_events(id TEXT PRIMARY KEY,kind TEXT NOT NULL,component TEXT NOT NULL,message TEXT NOT NULL,snapshot_id TEXT,details_json TEXT NOT NULL,created_at INTEGER NOT NULL)",
 ];
+type Migration = {
+  version: number;
+  name: string;
+  sql: string;
+  // Runs in the same transaction as sql. Checksums cover only the fields above.
+  apply?: (kv: KeyValues) => void;
+};
 // Append only. Keep old readers working even after a data rollback.
-export const migrations = [
+export const migrations: Migration[] = [
   {
     version: 1,
     name: "Snapshot history",
@@ -30,6 +38,15 @@ export const migrations = [
     version: 2,
     name: "Component crash history",
     sql: "CREATE INDEX IF NOT EXISTS crash_history ON recovery_events(kind,component,created_at)",
+  },
+  {
+    version: 3,
+    name: "Pricing v2 catalog and tier schema",
+    sql: "CREATE INDEX IF NOT EXISTS recovery_snapshot_history ON recovery_events(snapshot_id,created_at)",
+    apply(kv) {
+      const billing = kv.get<Partial<Billing>>("billing");
+      if (billing && (billing.pricing_version ?? 0) < 2) kv.put("billing", normalizeBilling(billing));
+    },
   },
 ];
 const prefixes = ["tenant:", "license:", "code:", "audit:"];
@@ -307,6 +324,7 @@ export class Recovery {
           guard();
           for (const step of pending) {
             this.query(step.sql);
+            step.apply?.(this.kv);
             this.query(
               "INSERT INTO schema_migrations VALUES(?,?,?,?,?)",
               step.version,

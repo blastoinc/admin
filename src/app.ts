@@ -45,7 +45,7 @@ import {
   available,
   catalog,
   change,
-  initialBilling,
+  normalizeBilling,
   quote,
   updatePolicy,
   type Billing,
@@ -324,7 +324,7 @@ async function route(
       id,
     });
   };
-  const billing = s.get<Billing>("billing") ?? initialBilling();
+  const billing = normalizeBilling(s.get<Billing>("billing"));
   function secret() {
     const key = env.LICENSE_SIGNING_SECRET || s.get<string>("secret");
     if (key) return key;
@@ -346,7 +346,7 @@ async function route(
       ...info,
       grace_until:
         info.expires_at &&
-        ["team", "enterprise", "pro"].includes(l.plan) &&
+        ["solo", "team", "enterprise", "pro"].includes(l.plan) &&
         ["active", "expired"].includes(info.status)
           ? after(
               billing.policy.payment_offline_grace_days,

@@ -451,6 +451,7 @@ function updateLabels() {
   names = {
     free_comp: t("free_comp"),
     trial: t("trial"),
+    solo: t("solo"),
     pro: t("pro"),
     team: t("team"),
     enterprise: t("enterprise"),

@@ -36,7 +36,7 @@ For a manual deployment, `npm run setup` writes them. Existing installations kee
 
 ## Operator workflow
 
-Grant a free license, start a trial, or select pro, team or enterprise in the grant form. Use the customer email to create or match a tenant. A free grant has no expiry by default. A trial defaults to 14 days and accepts a custom duration such as 30 days. Extend trials by 14 or 30 days, then distribute the updated key. Expiring Soon counts valid licenses expiring within seven days.
+Grant a free license, start a trial, or select solo, pro, team or enterprise in the grant form. Use the customer email to create or match a tenant. A free grant has no expiry by default. A trial defaults to 14 days and accepts a custom duration such as 30 days. Extend trials by 14 or 30 days, then distribute the updated key. Expiring Soon counts valid licenses expiring within seven days.
 
 For invites, set the redemption limit and optional code expiry separately from the duration of the issued license. A valid redemption creates a signed key and records usage and an audit entry in one transaction. Use Settings for 2FA and email outbox inspection.
 

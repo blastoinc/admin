@@ -16,13 +16,14 @@ export type Tenant = {
 export const plans = [
   "free_comp",
   "trial",
+  "solo",
   "pro",
   "team",
   "enterprise",
 ] as const;
 export type Plan = (typeof plans)[number];
 export function defaults(plan: Plan) {
-  const scale = { free_comp: 1, trial: 5, pro: 5, team: 20, enterprise: 100 }[
+  const scale = { free_comp: 1, trial: 5, solo: 1, pro: 5, team: 20, enterprise: 100 }[
     plan
   ];
   return {
@@ -33,7 +34,7 @@ export function defaults(plan: Plan) {
     max_projects: 5 * scale,
     storage_gb: 10 * scale,
     shared_spaces: scale > 1,
-    ai_features: scale > 1,
+    ai_features: scale > 1 || plan === "solo",
   };
 }
 export type Entitlements = ReturnType<typeof defaults>;
