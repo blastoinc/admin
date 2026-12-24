@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 export type Body = Record<string, unknown>;
 export class Failure extends Error {
   constructor(
@@ -55,7 +56,9 @@ export function date(v: unknown) {
   return new Date(d).toISOString();
 }
 export function email(v: unknown) {
-  const s = str(v, 3, 254).toLowerCase();
-  check(/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s), "Invalid email");
-  return s;
+  const raw = str(v, 3, 254);
+  check(!/[\s\0]/.test(raw), "Invalid email");
+  const address = invoke("email", raw);
+  check(address, "Invalid email");
+  return address;
 }

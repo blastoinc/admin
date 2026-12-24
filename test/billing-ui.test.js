@@ -306,6 +306,7 @@ test("the calculator itemizes quotes for every tier and shows localized errors",
   assert.equal(line(html, "tiers.platformFee"), "$49.00/mo");
   assert.equal(line(html, "calc.seatsTotal", { n: 5 }), "$245.00/mo");
   assert.equal(line(html, "calc.workers"), "10");
+  assert.ok(html.includes(en["calc.workersHelp"].replace("{{n}}", "2").replace("{{total}}", "12")));
   assert.equal(line(html, "calc.effective"), "$58.80 /seat/mo");
   assert.equal(line(html, "calc.recurring"), "$294.00/mo");
   assert.equal(line(html, "calc.yearMonthly"), "$3,528.00");

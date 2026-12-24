@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import {
   type Body,
   bool,
@@ -311,7 +312,7 @@ export function change(
     1,
     64,
   );
-  check(/^[a-z0-9_-]+$/.test(key) && key !== "core", "Invalid ID");
+  check(!key.includes("\0") && invoke("slug", key) === "true", "Invalid ID");
   const index = rows.findIndex((x) => x.id === key);
   check(
     create ? index < 0 : index >= 0,
@@ -486,63 +487,21 @@ export function catalog(c: Billing, admin = false) {
     policy: c.policy,
   };
 }
-type Interval = "monthly" | "annual";
-function teamLine(t: ReturnType<typeof catalog>["tiers"]["team"], b: Body, interval: Interval, seat_unit_cents: number) {
-  const annual = interval === "annual",
-    seats = num(b.seats ?? t.min_seats, t.min_seats, t.max_seats),
-    extra_worker_packs = num(b.extra_worker_packs ?? 0, 0, 1000);
-  const platform_fee_cents = annual ? t.platform_fee_annual_cents : t.platform_fee_monthly_cents,
-    seats_total_cents = seats * seat_unit_cents,
-    worker_packs_cents = extra_worker_packs * (annual ? t.worker_pack_annual_cents : t.worker_pack_monthly_cents);
-  return {
-    subtotal_cents: platform_fee_cents + seats_total_cents + worker_packs_cents,
-    seats,
-    included_workers: seats * t.included_workers_per_seat + extra_worker_packs * t.worker_pack_size,
-    extra_worker_packs,
-    platform_fee_cents,
-    seat_unit_cents,
-    seats_total_cents,
-    worker_packs_cents,
-    setup_cents: 0,
-  };
-}
-function enterpriseLine(t: ReturnType<typeof catalog>["tiers"]["enterprise"], b: Body) {
-  const seats = num(b.seats ?? t.min_seats, 1, 100000),
-    billed_seats = Math.max(seats, t.min_seats),
-    extra_worker_packs = num(b.extra_worker_packs ?? 0, 0, 10000);
-  const volume_discount_pct =
-    t.volume_tiers.find(
-      (v) => billed_seats >= v.min_seats && (v.max_seats === null || billed_seats <= v.max_seats),
-    )?.discount_pct ?? 0;
-  const seats_total_cents = Math.max(
-      t.min_annual_cents,
-      discounted(billed_seats * t.annual_seat_cents, volume_discount_pct),
-    ),
-    worker_packs_cents = extra_worker_packs * t.worker_pack_annual_cents;
-  const setup_tier = choice(b.setup_tier ?? "none", ["none", "standard", "custom"]),
-    { standard, custom } = t.setup_fees;
-  const setup_cents =
-    setup_tier === "none"
-      ? 0
-      : setup_tier === "standard"
-        ? standard.cents
-        : num(b.setup_cents === undefined ? custom.min_cents : b.setup_cents, custom.min_cents, custom.max_cents);
-  return {
-    subtotal_cents: seats_total_cents + worker_packs_cents,
-    seats,
-    billed_seats,
-    volume_discount_pct,
-    included_workers: billed_seats * t.included_workers_per_seat + extra_worker_packs * t.worker_pack_size,
-    extra_worker_packs,
-    seat_unit_cents: t.annual_seat_cents,
-    seats_total_cents,
-    worker_packs_cents,
-    setup_tier,
-    setup_cents,
-  };
+interface Line {
+  setup_cents: number;
+  seat_unit_cents: number;
+  subtotal_cents: number;
+  billed_seats: number;
+  volume_discount_pct: number;
+  included_workers: number;
+  total_included_workers: number;
+  platform_fee_cents: number;
+  seats_total_cents: number;
+  worker_packs_cents: number;
+  first_year_total_cents: number;
 }
 export function quote(c: Billing, b: Body) {
-  const { products, bundles, policy, tiers } = catalog(c, true);
+  const { products, bundles, policy, tiers } = c;
   const tier = choice(b.tier ?? "solo", ["solo", "team", "enterprise"]),
     enterprise = tier === "enterprise",
     included = tiers.enterprise.included_bundle;
@@ -551,34 +510,52 @@ export function quote(c: Billing, b: Body) {
     "Enterprise tier is billed annually only",
   );
   const interval = enterprise ? "annual" : choice(b.interval ?? "monthly", ["monthly", "annual"]);
-  const rows: { products: Priced[]; bundles: Priced[] } = tier === "team" ? tiers.team : { products, bundles };
-  // Enterprise always includes the Complete bundle at its own seat price.
-  const bundle = enterprise
-    ? [undefined, null, "", included].includes(b.bundle_id as string)
-      ? { id: included, monthly_cents: 0, annual_cents: 0 }
-      : undefined
-    : b.bundle_id
-      ? rows.bundles.find((x) => x.id === b.bundle_id)
-      : undefined;
-  check(
-    (!b.bundle_id && !enterprise) || (bundle && !b.products && !b.sku),
-    "Choose one bundle or products",
-  );
-  const items = bundle
-    ? [bundle]
+  const team = tier === "team";
+  const bundle = bundles.find((x) => x.id === b.bundle_id);
+  if (enterprise) {
+    check([undefined, null, "", included].includes(b.bundle_id as string) && !b.products && !b.sku,
+      "Choose one bundle or products");
+  } else if (b.bundle_id) {
+    check(bundle && !b.products && !b.sku, "Choose one bundle or products");
+  }
+  const bundleId = enterprise ? included : bundle?.id;
+  const items = enterprise ? [] : bundle
+    ? products.filter((p) => bundle.products.includes(p.id))
     : list(b.products ?? [b.sku]).map((id) => {
-        const p = rows.products.find((x) => x.id === id);
+        const p = products.find((x) => x.id === id);
         check(p, "Unknown SKU");
         return p;
       });
-  check(items.length, "Choose products");
-  const unit_cents = items.reduce(
-    (n, x) => n + (interval === "annual" ? x.annual_cents : x.monthly_cents),
-    0,
-  );
-  const team = tier === "team" ? teamLine(tiers.team, b, interval, unit_cents) : null,
-    contract = enterprise ? enterpriseLine(tiers.enterprise, b) : null,
-    subtotal_cents = team?.subtotal_cents ?? contract?.subtotal_cents ?? unit_cents;
+  check(bundleId || items.length, "Choose products");
+  const fixed = bundle && (team ? bundle.team_monthly_cents : bundle.monthly_cents);
+  const rates = fixed != null
+    ? [{ monthly: fixed, discount: policy.annual_discount_pct }]
+    : items.map((p) => ({
+        monthly: team ? p.team_monthly_cents ?? p.monthly_cents : p.monthly_cents,
+        discount: p.annual_discount_pct ?? policy.annual_discount_pct,
+      }));
+  const t = tiers.team, e = tiers.enterprise;
+  const seats = team ? num(b.seats ?? t.min_seats, t.min_seats, t.max_seats)
+    : enterprise ? num(b.seats ?? e.min_seats, 1, 100000) : 1;
+  const extra_worker_packs = team || enterprise
+    ? num(b.extra_worker_packs ?? 0, 0, team ? 1000 : 10000) : 0;
+  const setup_tier = enterprise ? choice(b.setup_tier ?? "none", ["none", "standard", "custom"]) : "none";
+  const { standard, custom } = e.setup_fees;
+  const customSetup = setup_tier !== "custom" ? 0
+    : num(b.setup_cents === undefined ? custom.min_cents : b.setup_cents, custom.min_cents, custom.max_cents);
+  const line: Line = JSON.parse(invoke("quote", JSON.stringify({
+    tier, annual: interval === "annual", discount: policy.annual_discount_pct,
+    rates, bundleDiscount: fixed == null && bundle ? bundle.bundle_discount_pct : 0,
+    enterpriseUnit: e.annual_seat_cents, seats, minimum: e.min_seats,
+    floor: enterprise ? e.min_annual_cents : 0,
+    platform: team ? t.platform_fee_monthly_cents : 0,
+    baseWorkers: team ? t.platform_included_workers : 0,
+    perSeat: enterprise ? e.included_workers_per_seat : team ? t.included_workers_per_seat : tiers.solo.included_workers,
+    packs: extra_worker_packs, packSize: enterprise ? e.worker_pack_size : t.worker_pack_size,
+    packPrice: t.worker_pack_monthly_cents,
+    setup: { tier: setup_tier, standard: standard.cents, custom: customSetup },
+  })));
+  const { setup_cents, seat_unit_cents, subtotal_cents, included_workers, seats_total_cents, worker_packs_cents } = line;
   let price = subtotal_cents,
     trial_days = policy.default_trial_days;
   if (b.deal_code) {
@@ -586,15 +563,15 @@ export function quote(c: Billing, b: Body) {
     check(d && available(d), "Inactive or invalid deal");
     if (d.applicable_bundles.length || d.applicable_skus.length)
       check(
-        bundle
-          ? d.applicable_bundles.includes(bundle.id)
+        bundleId
+          ? d.applicable_bundles.includes(bundleId)
           : items.every((x) => d.applicable_skus.includes(x.id)),
         "Deal does not apply",
       );
     const override = bool(b.override_stacking ?? false);
     check(
       interval !== "annual" ||
-        !bundle ||
+        !bundleId ||
         override ||
         d.allow_stacking ||
         policy.allow_promo_stacking_on_bundle_annual,
@@ -631,9 +608,18 @@ export function quote(c: Billing, b: Body) {
     );
   }
   return {
-    ...team,
-    ...contract,
-    ...(contract && { first_year_total_cents: price + contract.setup_cents }),
+    ...((team || enterprise) && {
+      seats, included_workers, extra_worker_packs, seat_unit_cents,
+      seats_total_cents, worker_packs_cents, setup_cents,
+    }),
+    ...(team && {
+      platform_fee_cents: line.platform_fee_cents,
+      total_included_workers: line.total_included_workers,
+    }),
+    ...(enterprise && {
+      billed_seats: line.billed_seats, volume_discount_pct: line.volume_discount_pct,
+      setup_tier, first_year_total_cents: line.first_year_total_cents - (subtotal_cents - price),
+    }),
     tier,
     interval,
     subtotal_cents,

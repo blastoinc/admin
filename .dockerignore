@@ -2,3 +2,9 @@
 !src/
 !src/**
 **/*.map
+
+!scripts/
+!scripts/blasto-node.mjs
+!generated/
+!generated/blasto/
+!generated/blasto/program.wasm
