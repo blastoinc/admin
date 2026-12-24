@@ -38,6 +38,19 @@ test("WASI runs isolated commands, normalizes inputs and rejects malformed argum
   assert.equal(JSON.parse(invoke("page", JSON.stringify({
     page: "01", page_size: "", limit: "", total: "1",
   }))).ok, false);
+  const mail = JSON.parse(invoke("inviteMail", JSON.stringify({
+    language: "es", to: "guest@example.org", code: "BLASTO-TEST",
+    url: "https://blasto.dev", expiry: "",
+  })));
+  assert.equal(mail.ok, true);
+  assert.equal(mail.subject, "Su código de invitación de Blasto");
+  assert.ok(mail.text.includes("BLASTO-TEST"));
+  assert.equal(JSON.parse(invoke("mailStatus", JSON.stringify({
+    language: "en", attempted: true, delivery: "outbox",
+  }))).email_error, "The invite was saved, but the email could not be sent.");
+  assert.equal(JSON.parse(invoke("mailStatus", JSON.stringify({
+    language: "en", attempted: false, delivery: "",
+  }))).email_error, "");
 });
 
 test("WASI applies annual rounding per product before a computed bundle discount", () => {

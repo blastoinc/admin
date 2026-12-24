@@ -14,12 +14,13 @@ export interface Page {
     has_prev: boolean;
     has_next: boolean;
     offset: i64;
+    end: i64;
 }
 
 export function invalid(): Page {
     const page: Page = {
         ok: false, page: 0, page_size: 0, total: 0, total_pages: 0,
-        has_prev: false, has_next: false, offset: 0
+        has_prev: false, has_next: false, offset: 0, end: 0
     };
     return page;
 }
@@ -56,7 +57,8 @@ export function page(query: PageQuery): Page {
         total_pages: totalPages,
         has_prev: pageNumber > 1,
         has_next: pageNumber < totalPages,
-        offset: (pageNumber - 1) * pageSize
+        offset: (pageNumber - 1) * pageSize,
+        end: pageNumber * pageSize
     };
     return result;
 }

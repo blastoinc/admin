@@ -38,7 +38,7 @@ For a manual deployment, `npm run setup` writes them. Existing installations kee
 
 The Worker and Node server run the same checked-in `generated/blasto/program.wasm`. Ordinary installs, tests and Docker builds need no Blasto or Rust toolchain. Wrangler imports the module directly. Node reads the binary once at startup. Each invocation gets fresh WASI memory and arguments.
 
-For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, `blasto/validation.blasto` for input rules, or `blasto/pagination.blasto` for invite list pages. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
+For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, `blasto/validation.blasto` for input rules, `blasto/pagination.blasto` for invite list pages, or `blasto/invite.blasto` for invite email copy and delivery status. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
 
 Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
 

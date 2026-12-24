@@ -125,19 +125,18 @@ function applySignup(
     return email(value);
   }
   function inviteMail(invite: SignupInvite, language: Language): [string, string, string] {
-    let text = translate(language, "signupMailText", {
-      code: invite.code,
-      url: "https://blasto.dev",
-    });
-    if (invite.expires_at)
-      text += "\n\n" + translate(language, "signupMailExpiry", {
-        expiry: formatDateTime(invite.expires_at, language, {
-          dateStyle: "medium",
-          timeStyle: "short",
-          timeZone: "UTC",
-        }),
-      });
-    return [invite.email!, translate(language, "signupMailSubject"), text];
+    const expiry = invite.expires_at
+      ? formatDateTime(invite.expires_at, language, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "UTC",
+      })
+      : "";
+    const mail = JSON.parse(invoke("inviteMail", JSON.stringify({
+      language, to: invite.email ?? "", code: invite.code, url: "https://blasto.dev", expiry,
+    }))) as { ok: boolean; to: string; subject: string; text: string };
+    check(mail.ok);
+    return [mail.to, mail.subject, mail.text];
   }
   function create(options: Body, waitlist_id?: string) {
     const random = Array.from(crypto.getRandomValues(new Uint8Array(8)),
@@ -171,12 +170,12 @@ function applySignup(
       total: String(invites.length),
     }))) as {
       ok: boolean; page: number; page_size: number; total: number;
-      total_pages: number; has_prev: boolean; has_next: boolean; offset: number;
+      total_pages: number; has_prev: boolean; has_next: boolean; offset: number; end: number;
     };
     check(parsed.ok);
-    const { page, page_size, total, total_pages, has_prev, has_next, offset } = parsed;
+    const { page, page_size, total, total_pages, has_prev, has_next, offset, end } = parsed;
     return {
-      invites: invites.slice(offset, offset + page_size),
+      invites: invites.slice(offset, end),
       pagination: { page, page_size, total, total_pages, has_prev, has_next },
     };
   }

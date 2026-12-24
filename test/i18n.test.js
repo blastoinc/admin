@@ -15,6 +15,7 @@ const { formatDate, formatTime, formatDateTime, formatRelativeTime } =
 const { atTimeWord } = await import("../src/locale-format.ts");
 const { catalog: billingCatalog, initialBilling } = await import("../src/billing.ts");
 const { default: worker } = await import("../src/index.ts");
+const { invoke } = await import("../src/blasto-runtime.ts");
 
 test("English and Spanish catalogs have identical nonempty keys and placeholders", () => {
   const params = (value) =>
@@ -43,6 +44,23 @@ test("Spanish copy uses formal usted and excludes long dashes", () => {
     for (const pattern of [informal, command, ambiguousCommand])
       assert.doesNotMatch(text, pattern, key + " " + value);
     assert.doesNotMatch(value, /[\u2013\u2014]/u, key);
+  }
+});
+
+test("invite mail copy in Blasto matches the English and Spanish catalogs", () => {
+  for (const [lang, catalog] of [["en", en], ["es", es]]) {
+    const mail = JSON.parse(invoke("inviteMail", JSON.stringify({
+      language: lang, to: "guest@example.org", code: "BLASTO-TEST",
+      url: "https://blasto.dev", expiry: "1 Jan 2027, 12:00",
+    })));
+    assert.equal(mail.subject, catalog.signupMailSubject);
+    assert.ok(mail.text.startsWith(catalog.signupMailText
+      .replace("{{code}}", "BLASTO-TEST")
+      .replace("{{url}}", "https://blasto.dev")));
+    assert.ok(mail.text.includes(catalog.signupMailExpiry.replace("{{expiry}}", "1 Jan 2027, 12:00")));
+    assert.equal(JSON.parse(invoke("mailStatus", JSON.stringify({
+      language: lang, attempted: true, delivery: "failed",
+    }))).email_error, catalog.signupMailFailed);
   }
 });
 

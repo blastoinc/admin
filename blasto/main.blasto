@@ -2,6 +2,7 @@ import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blast
 import { route, health, Discovery, capabilities } from "./routes.blasto";
 import { locale, slug, invite, email } from "./validation.blasto";
 import { page, PageQuery } from "./pagination.blasto";
+import { inviteMail, mailStatus, InviteMailIn, MailStatusIn } from "./invite.blasto";
 
 function example(tier: string, seats: i64, annual: boolean, packs: i64, setup: string): Line {
     const team = tier === "team";
@@ -87,6 +88,31 @@ test(page(pageExample("1", "0", "", "1")).ok === false);
 test(page(pageExample("1", "101", "", "1")).ok === false);
 test(page(pageExample("x", "", "", "1")).ok === false);
 test(page(pageExample("1.5", "", "", "1")).ok === false);
+test(page(pageExample("2", "10", "", "26")).end === 20);
+function mailExample(language: string, to: string, code: string, url: string, expiry: string): InviteMailIn {
+    const input: InviteMailIn = { language: language, to: to, code: code, url: url, expiry: expiry };
+    return input;
+}
+function statusExample(language: string, attempted: boolean, delivery: string): MailStatusIn {
+    const input: MailStatusIn = { language: language, attempted: attempted, delivery: delivery };
+    return input;
+}
+test(inviteMail(mailExample("en", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "")).ok === true);
+test(inviteMail(mailExample("en", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "")).subject === "Your Blasto invite code");
+test(inviteMail(mailExample("en", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "")).text.includes("BLASTO-TEST") === true);
+test(inviteMail(mailExample("en", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "")).text.includes("https://blasto.dev") === true);
+test(inviteMail(mailExample("es", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "")).subject === "Su código de invitación de Blasto");
+test(inviteMail(mailExample("es", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "")).text.includes("Abra") === true);
+test(inviteMail(mailExample("en", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "Jan 1, 2027, 12:00 PM")).text.includes("This invite expires on") === true);
+test(inviteMail(mailExample("es", "guest@example.org", "BLASTO-TEST", "https://blasto.dev", "1 ene 2027, 12:00")).text.includes("Esta invitación vence el") === true);
+test(inviteMail(mailExample("en", "", "BLASTO-TEST", "https://blasto.dev", "")).ok === false);
+test(mailStatus(statusExample("en", true, "sent")).email_sent === true);
+test(mailStatus(statusExample("en", true, "sent")).email_error === "");
+test(mailStatus(statusExample("en", true, "outbox")).email_sent === false);
+test(mailStatus(statusExample("en", true, "failed")).email_error === "The invite was saved, but the email could not be sent.");
+test(mailStatus(statusExample("es", true, "outbox")).email_error === "La invitación se guardó, pero no se pudo enviar el correo.");
+test(mailStatus(statusExample("en", false, "")).email_sent === false);
+test(mailStatus(statusExample("en", false, "")).email_error === "");
 
 
 function main(op: string, input: string): void {
@@ -103,6 +129,14 @@ function main(op: string, input: string): void {
     if (op === "page") {
         const query: PageQuery = JSON.parse(input);
         console.log(JSON.stringify(page(query)));
+    }
+    if (op === "inviteMail") {
+        const mail: InviteMailIn = JSON.parse(input);
+        console.log(JSON.stringify(inviteMail(mail)));
+    }
+    if (op === "mailStatus") {
+        const status: MailStatusIn = JSON.parse(input);
+        console.log(JSON.stringify(mailStatus(status)));
     }
     if (op === "quote") {
         const q: Quote = JSON.parse(input);

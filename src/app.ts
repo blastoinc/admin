@@ -280,9 +280,13 @@ export async function handle(
         : undefined;
       if (result.inviteMail) {
         const payload = (result.data as { data: Record<string, unknown> }).data;
-        payload.email_sent = delivery === "sent";
-        if (result.mail && delivery !== "sent")
-          payload.email_error = translate(locale, "signupMailFailed");
+        const status = JSON.parse(invoke("mailStatus", JSON.stringify({
+          language: locale,
+          attempted: Boolean(result.mail),
+          delivery: delivery ?? "",
+        }))) as { email_sent: boolean; email_error: string };
+        payload.email_sent = status.email_sent;
+        if (status.email_error) payload.email_error = status.email_error;
       }
       const headers = new Headers({ "Cache-Control": "no-store" });
       if (result.blocked)

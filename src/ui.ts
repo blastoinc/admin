@@ -844,9 +844,7 @@ async function render() {
     buttons = btn(t("newInvite"), "newInvite", true);
     const listed = (await admin("invites?page=" + invitePage + "&page_size=25")).data;
     const invites = listed.invites;
-    const pagination = listed.pagination || {
-      page: 1, page_size: 25, total: invites.length, total_pages: 1, has_prev: false, has_next: false,
-    };
+    const pagination = listed.pagination;
     if (pagination.total_pages && invitePage > pagination.total_pages) {
       invitePage = pagination.total_pages;
       return render();

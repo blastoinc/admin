@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 14,
+  "revision": 15,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -237,8 +237,8 @@
         "custom_code": {"normalize": "trim then uppercase", "pattern": "^[A-Z0-9][A-Z0-9_-]{5,63}$", "invalid_status": 400},
         "generated_code": "BLASTO-XXXX-XXXX",
         "waitlist_alert": "Update pending requests. Alert once per trimmed lowercase email until entry deletion.",
-        "invite_mail": "POST admin/invites with email and POST admin/waitlist/:id/approve send the invite code. Waitlist mail uses request.language. Missing EMAIL or send failure keeps the invite and returns email_sent false with email_error. Delivery stays outside the Durable Object gate.",
-        "invite_pages": {"page": "1-indexed, default 1", "page_size": "default 25, max 100", "limit": "alias for page_size", "invalid_status": 400, "response": ["invites", "pagination"], "pagination": ["page", "page_size", "total", "total_pages", "has_prev", "has_next"], "order": "newest first"}
+        "invite_mail": "POST admin/invites with email and POST admin/waitlist/:id/approve send the invite code. Waitlist mail uses request.language. blasto/invite.blasto composes the English and Spanish message and shapes email_sent and email_error. Missing EMAIL or send failure keeps the invite and returns email_sent false with email_error. Delivery stays outside the Durable Object gate. Expiry timestamps use datetime.ts before composition.",
+        "invite_pages": {"page": "1-indexed, default 1", "page_size": "default 25, max 100", "limit": "alias for page_size", "invalid_status": 400, "response": ["invites", "pagination"], "pagination": ["page", "page_size", "total", "total_pages", "has_prev", "has_next"], "order": "newest first", "logic": "blasto/pagination.blasto"}
       },
       "installer": {
         "client": "blastoinc/stack-installer",
