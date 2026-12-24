@@ -25,6 +25,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - name: Verify Blasto source and Wasm checksums
+        run: node scripts/build-blasto.mjs --check
       - run: npx tsc --noEmit
       - name: Run service, i18n and date/time tests
         run: npm test

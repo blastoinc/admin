@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { signupRoute, signup } from "./signup.ts";
@@ -47,9 +48,10 @@ import {
   available,
   catalog,
   change,
-  initialBilling,
+  normalizeBilling,
   quote,
   updatePolicy,
+  updateTiers,
   type Billing,
 } from "./billing.ts";
 import { deliver, type Config } from "./email.ts";
@@ -326,7 +328,7 @@ async function route(
       id,
     });
   };
-  const billing = s.get<Billing>("billing") ?? initialBilling();
+  const billing = normalizeBilling(s.get<Billing>("billing"));
   function secret() {
     const key = env.LICENSE_SIGNING_SECRET || s.get<string>("secret");
     if (key) return key;
@@ -348,7 +350,7 @@ async function route(
       ...info,
       grace_until:
         info.expires_at &&
-        ["team", "enterprise", "pro"].includes(l.plan) &&
+        ["solo", "team", "enterprise", "pro"].includes(l.plan) &&
         ["active", "expired"].includes(info.status)
           ? after(
               billing.policy.payment_offline_grace_days,
@@ -360,28 +362,9 @@ async function route(
   if (action === "GET /api/health" && recovery)
     return { data: recovery.health() };
   if (action === "GET /api/capabilities")
-    return {
-      data: {
-        invite_codes: true,
-        waitlist: true,
-        invite_only_signup: true,
-        capabilities: [
-          "billing.catalog",
-          "licenses.verify",
-          "licenses.checkin",
-          "licenses.redeem",
-          "licenses.offline",
-          ...version.capabilities,
-          "trust_guardrails.client",
-          "invite_codes",
-          "waitlist",
-          "invite_only_signup",
-          "installer.sign_in",
-        ],
-        plans,
-        products,
-      },
-    };
+    return { data: JSON.parse(invoke("capabilities", JSON.stringify({
+      plans, products, migrations: version.capabilities,
+    }))) };
   if (action === "GET /api/billing/catalog") return { data: catalog(billing) };
   const checkin = action === "POST /api/v1/licenses/checkin";
   if (checkin || action === "POST /api/licenses/verify") {
@@ -525,11 +508,15 @@ async function route(
   );
   if (
     action === "PUT /api/admin/billing/policy" ||
+    action === "PUT /api/admin/billing/tiers" ||
     (match && ["POST", "PATCH", "DELETE"].includes(method))
   ) {
     let key = "policy";
     if (match) key = change(billing, match[1], match[2], method, b);
-    else billing.policy = updatePolicy(billing.policy, b);
+    else if (path.endsWith("/tiers")) {
+      key = "tiers";
+      billing.tiers = updateTiers(billing.tiers, b);
+    } else billing.policy = updatePolicy(billing.policy, b);
     atomic(() => {
       s.put("billing", billing);
       audit(key);

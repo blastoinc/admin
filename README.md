@@ -34,9 +34,31 @@ These are the values behind the choice above.
 
 For a manual deployment, `npm run setup` writes them. Existing installations keep working without a choice. See [Database](docs/SETUP.md#database). Hyperdrive is a Cloudflare binding, so [self-hosted installations](docs/self-hosting.md#storage-and-mail) connect to MySQL directly with `STORAGE_BACKEND=mysql`.
 
+## Blasto Language Worker
+
+The Worker and Node server run the same checked-in `generated/blasto/program.wasm`. Ordinary installs, tests and Docker builds need no Blasto or Rust toolchain. Wrangler imports the module directly. Node reads the binary once at startup. Each invocation gets fresh WASI memory and arguments.
+
+For development, edit `blasto/billing.blasto` for quote calculations, `blasto/routes.blasto` for dispatch and discovery, or `blasto/validation.blasto` for input rules. Add assertions to `blasto/main.blasto`. TypeScript handles sessions, storage, catalog selection, promotions and proration.
+
+Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+rustup target add wasm32-wasip1
+npm ci
+npm run test:blasto
+npm run build:blasto
+npx tsc --noEmit
+npm test
+python3 scripts/blastospec_coverage.py
+wrangler dev --local
+```
+
+Open `/healthz` and `/api/capabilities` on the local URL, then sign in to try the Billing & Bundles calculator. Rebuild after each Blasto edit and commit the WASM binary alongside its sources.
+
 ## Operator workflow
 
-Grant a free license, start a trial, or select pro, team or enterprise in the grant form. Use the customer email to create or match a tenant. A free grant has no expiry by default. A trial defaults to 14 days and accepts a custom duration such as 30 days. Extend trials by 14 or 30 days, then distribute the updated key. Expiring Soon counts valid licenses expiring within seven days.
+Grant a free license, start a trial, or select solo, pro, team or enterprise in the grant form. Use the customer email to create or match a tenant. A free grant has no expiry by default. A trial defaults to 14 days and accepts a custom duration such as 30 days. Extend trials by 14 or 30 days, then distribute the updated key. Expiring Soon counts valid licenses expiring within seven days.
 
 For invites, set the redemption limit and optional code expiry separately from the duration of the issued license. A valid redemption creates a signed key and records usage and an audit entry in one transaction. Use Settings for 2FA and email outbox inspection.
 
@@ -62,7 +84,7 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 
 ## Billing & Bundles
 
-Edit product prices, bundles, promotions and billing rules from the dashboard. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
+Edit Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotions and billing rules from the dashboard. The page includes a live pricing calculator. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
 
 ## Trust & Guardrails
 

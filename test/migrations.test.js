@@ -125,11 +125,11 @@ if (DatabaseSync) {
     );
     const engine = new Recovery(storage, [
       ...migrations,
-      { version: 3, name: "next", sql: "CREATE TABLE example(id INTEGER)" },
+      { version: 4, name: "next", sql: "CREATE TABLE example(id INTEGER)" },
     ]);
     await engine.boot();
     assert.equal(engine.health().recovery_status, "snapshot_failed");
-    assert.equal(engine.health().schema_version, 2);
+    assert.equal(engine.health().schema_version, 3);
     assert.equal(storage.kv.get("tenant:new").name, "current");
   });
 
@@ -141,7 +141,7 @@ if (DatabaseSync) {
     steps.push(...migrations);
     const first = engine.route(run, { dry_run: true });
     await assert.rejects(engine.route(run, {}), { status: 423 });
-    assert.deepEqual((await first).pending, [1, 2]);
+    assert.deepEqual((await first).pending, [1, 2, 3]);
     const query = (sql) => storage.sql.exec(sql).toArray();
     assert.equal(
       query("SELECT * FROM sqlite_master WHERE name='snapshot_history'").length,
@@ -154,7 +154,7 @@ if (DatabaseSync) {
     await new Recovery(storage).boot();
     assert.equal(query("SELECT * FROM system_snapshots").length, 1);
     assert.equal(query("SELECT * FROM migration_locks").length, 0);
-    assert.equal((await engine.route(status, {})).migrations.length, 2);
+    assert.equal((await engine.route(status, {})).migrations.length, 3);
     query("UPDATE schema_migrations SET checksum='changed' WHERE version=1");
     await assert.rejects(engine.route(run, { dry_run: true }), /checksum/);
     assert.equal(engine.safe, false);
@@ -167,7 +167,7 @@ if (DatabaseSync) {
     const storage = database(),
       steps = [
         ...migrations,
-        { version: 3, name: "broken", sql: "INVALID SQL" },
+        { version: 4, name: "broken", sql: "INVALID SQL" },
       ];
     storage.kv.put("tenant:a", { name: "A" });
     const engine = new Recovery(storage, steps);
@@ -222,6 +222,45 @@ if (DatabaseSync) {
     storage.sql.exec("UPDATE system_snapshots SET state_json='[]'");
     await assert.rejects(engine.route(rollback, {}), /checksum/);
     assert.deepEqual(kv.get("billing").deals, [1]);
+  });
+  test("pricing v2 migrates stored billing once and rollback restores the v1 record", async () => {
+    const storage = database(),
+      kv = storage.kv,
+      v1 = {
+        policy: { default_trial_days: 21, overage_policy: { per_seat_cents: 500, per_worker_cents: 321 } },
+        products: [
+          ["vibe", 2900], ["bots", 3900], ["pulse", 1900],
+        ].map(([id, monthly_cents]) => ({ id, name: id, monthly_cents, annual_discount_pct: null, description: "" })),
+        bundles: [{ id: "builder", name: "Builder Bundle", products: ["pulse", "vibe"], bundle_discount_pct: 10 }],
+        deals: [{ id: "a", code: "A", type: "percent_off", value: 5 }],
+      };
+    await new Recovery(storage, migrations.slice(0, 2)).boot();
+    kv.put("billing", v1);
+    const engine = new Recovery(storage);
+    await engine.boot(true);
+    assert.deepEqual((await engine.route(run, { dry_run: true })).pending, [3]);
+    assert.deepEqual(kv.get("billing"), v1);
+    await engine.boot();
+    assert.equal(engine.health().schema_version, 3);
+    assert.equal(engine.safe, false);
+    const v2 = kv.get("billing");
+    assert.equal(v2.pricing_version, 2);
+    assert.equal(v2.bundles.length, 1);
+    assert.equal(v2.bundles[0].monthly_cents, 3900);
+    assert.equal(v2.policy.default_trial_days, 21);
+    assert.equal(v2.policy.overage_policy.per_seat_cents, 1500);
+    assert.equal(v2.policy.overage_policy.per_worker_cents, 321);
+    assert.deepEqual(v2.deals, [{ ...v1.deals[0], allow_stacking: false }]);
+    await new Recovery(storage).boot();
+    assert.deepEqual(kv.get("billing"), v2);
+    await engine.route(rollback, {});
+    assert.deepEqual(kv.get("billing"), v1);
+    assert.equal(engine.health().schema_version, 3);
+  });
+  test("pricing v2 leaves installations without stored billing on the defaults", async () => {
+    const storage = database();
+    await new Recovery(storage).boot();
+    assert.equal(storage.kv.get("billing"), undefined);
   });
   function client() {
     const storage = database(),

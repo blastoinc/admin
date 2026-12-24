@@ -57,10 +57,6 @@ const server = createServer(async (req,res) => {
   try {
     const url = new URL(origin + (req.url || "/"));
     if (url.origin !== origin) throw Error("Invalid origin");
-    if (url.pathname === "/healthz") {
-      res.writeHead(200);
-      return res.end();
-    }
     const headers = new Headers();
     for (const [name,value] of Object.entries(req.headers))
       if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);

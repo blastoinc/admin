@@ -1,5 +1,10 @@
 import ts from "typescript";
 import { readFile } from "node:fs/promises";
+export async function resolve(specifier, context, next) {
+  if (specifier === "./blasto-program.ts")
+    return { url: new URL("./blasto-node.mjs", import.meta.url).href, shortCircuit: true };
+  return next(specifier, context);
+}
 export async function load(url, context, next) {
   if (url.endsWith(".json") && url.includes("/src/locales/")) {
     const json = await readFile(new URL(url), "utf8");

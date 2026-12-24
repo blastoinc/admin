@@ -1,0 +1,41 @@
+export function locale(tag: string): string {
+    const primary = tag.trim().toLowerCase().split("-")[0] ?? "";
+    return primary === "en" || primary === "es" ? primary : "";
+}
+
+export function slug(id: string): boolean {
+    if (id === "core" || id.length < 1 || id.length > 64) { return false; }
+    for (let i = 0; i < id.length; i++) {
+        const c = id.charAt(i) ?? "";
+        if (!"abcdefghijklmnopqrstuvwxyz0123456789_-".includes(c)) { return false; }
+    }
+    return true;
+}
+
+export function invite(raw: string): string {
+    const code = raw.trim().toUpperCase();
+    if (code.length < 6 || code.length > 64 || code.startsWith("-") || code.startsWith("_")) { return ""; }
+    // Check the uppercased code directly. Lowercasing can map non-ASCII
+    // characters such as the Kelvin sign (U+212A) onto ASCII letters.
+    for (let i = 0; i < code.length; i++) {
+        const c = code.charAt(i) ?? "";
+        if (!"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".includes(c)) { return ""; }
+    }
+    return code;
+}
+
+export function email(raw: string): string {
+    const address = raw.trim().toLowerCase();
+    const parts = address.split("@");
+    const local = parts[0] ?? "";
+    const domain = parts[1] ?? "";
+    if (parts.length !== 2 || local === "" || address.includes("<") || address.includes(">")) { return ""; }
+    for (let i = 0; i < address.length; i++) {
+        const c = address.charAt(i) ?? "";
+        if (c.trim() === "") { return ""; }
+    }
+    for (let j = 1; j + 1 < domain.length; j++) {
+        if ((domain.charAt(j) ?? "") === ".") { return address; }
+    }
+    return "";
+}

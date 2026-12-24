@@ -14,6 +14,7 @@ const { normalizeLanguage, languageFromAcceptLanguage } =
 const { formatDate, formatTime, formatDateTime, formatRelativeTime } =
   await import("../src/datetime.ts");
 const { atTimeWord } = await import("../src/locale-format.ts");
+const { catalog: billingCatalog, initialBilling } = await import("../src/billing.ts");
 const { default: worker } = await import("../src/index.ts");
 
 test("English and Spanish catalogs have identical nonempty keys and placeholders", () => {
@@ -144,9 +145,7 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     "admin/codes": { codes: [{ plan: "trial", available: true, expires_at }] },
     "admin/outbox": { outbox: [{ status: "outbox", created_at: expires_at }] },
     "admin/billing": {
-      policy: { annual_discount_pct: 20 },
-      products: [],
-      bundles: [],
+      ...billingCatalog(initialBilling(), true),
       deals: [{ type: "trial_extension", active: true, expires_at }],
     },
     "admin/tenants": { tenants: [{ id: "a", name: "Example" }] },

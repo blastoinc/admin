@@ -1,0 +1,85 @@
+import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blasto";
+import { route, health, Discovery, capabilities } from "./routes.blasto";
+import { locale, slug, invite, email } from "./validation.blasto";
+
+function example(tier: string, seats: i64, annual: boolean, packs: i64, setup: string): Line {
+    const team = tier === "team";
+    const rate: Rate = { monthly: team ? 4900 : 6900, discount: 20 };
+    const fees: Setup = { tier: setup, standard: 750000, custom: 1500000 };
+    const q: Quote = {
+        tier: tier, annual: annual, discount: 20, rates: [rate],
+        bundleDiscount: 0, enterpriseUnit: 70800, seats: seats, minimum: 25,
+        floor: tier === "enterprise" ? 1770000 : 0, platform: team ? 4900 : 0,
+        baseWorkers: team ? 2 : 0, perSeat: 2, packs: packs,
+        packSize: 5, packPrice: 2500, setup: fees
+    };
+    return quote(q);
+}
+
+test(example("team", 5, false, 0, "none").first_year_total_cents === 352800);
+test(period(4900, true, 20) === 47040);
+test(period(1, true, 20) === 10);
+test(example("solo", 1, false, 0, "none").subtotal_cents === 6900);
+test(example("solo", 1, true, 0, "none").subtotal_cents === 66240);
+test(example("team", 3, false, 1, "none").subtotal_cents === 22100);
+test(example("team", 3, true, 1, "none").subtotal_cents === 212160);
+test(example("team", 3, true, 1, "none").total_included_workers === 13);
+test(example("enterprise", 1, true, 0, "standard").first_year_total_cents === 2520000);
+test(example("enterprise", 25, true, 2, "custom").first_year_total_cents === 3318000);
+test(example("enterprise", 100000, true, 0, "none").subtotal_cents === 5664000000);
+test(volume(100) === 0);
+test(volume(101) === 10);
+test(volume(250) === 10);
+test(volume(251) === 15);
+test(volume(500) === 15);
+test(volume(501) === 20);
+test(route("GET /healthz") === "health");
+test(route("POST /healthz") === "missing");
+test(route("GET /api/capabilities") === "api");
+test(route("POST /api/admin/billing/quote") === "api");
+test(route("GET /device") === "device");
+function discoveryExample(): string {
+    const d: Discovery = { plans: ["solo"], products: ["core"], migrations: ["versioned_migrations"] };
+    return capabilities(d);
+}
+test(discoveryExample().includes("installer.sign_in") === true);
+test(discoveryExample().includes("versioned_migrations") === true);
+test(health().includes("blasto-admin") === true);
+test(locale(" ES-mx ") === "es");
+test(locale("en-US") === "en");
+test(locale("de") === "");
+test(slug("a_1-b") === true);
+test(slug("core") === false);
+test(slug("A/B") === false);
+test(invite(" abc-12 ") === "ABC-12");
+test(invite("short") === "");
+test(invite("_12345") === "");
+test(invite("x".repeat(65)) === "");
+test(invite("-ABC12") === "");
+test(invite("abc_12") === "ABC_12");
+test(invite("BLASTO-K1") === "");
+test(invite("BLASTO-K-1234") === "");
+test(invite("BLêS-TO") === "");
+test(invite("BLASTO 12") === "");
+test(email(" A+B@EXAMPLE.com ") === "a+b@example.com");
+test(email("a@@b.io") === "");
+test(email("a@b.") === "");
+test(email("a b@c.de") === "");
+
+
+function main(op: string, input: string): void {
+    if (op === "route") { console.log(route(input)); }
+    if (op === "health") { console.log(health()); }
+    if (op === "capabilities") {
+        const d: Discovery = JSON.parse(input);
+        console.log(capabilities(d));
+    }
+    if (op === "locale") { console.log(locale(input)); }
+    if (op === "slug") { console.log(slug(input)); }
+    if (op === "invite") { console.log(invite(input)); }
+    if (op === "email") { console.log(email(input)); }
+    if (op === "quote") {
+        const q: Quote = JSON.parse(input);
+        console.log(JSON.stringify(quote(q)));
+    }
+}

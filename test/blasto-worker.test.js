@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+
+register("../scripts/loader.mjs", import.meta.url);
+const { invoke } = await import("../src/blasto-runtime.ts");
+const { default: worker, AdminDO } = await import("../src/index.ts");
+
+test("WASI runs isolated commands, normalizes inputs and rejects malformed arguments", () => {
+  assert.equal(invoke("locale", "ES-mx"), "es");
+  assert.equal(invoke("email", " María@Example.org "), "maría@example.org");
+  assert.equal(invoke("email", "a@b"), "");
+  assert.equal(invoke("invite", "test_1"), "TEST_1");
+  // Non-ASCII letters must not pass invite validation (Kelvin sign U+212A lowercases to "k").
+  assert.equal(invoke("invite", "BLASTO-K1"), "");
+  assert.equal(invoke("invite", "blasto-K-1234"), "");
+  assert.equal(invoke("invite", "BLASTO-K1"), "BLASTO-K1");
+  assert.equal(invoke("slug", "core"), "false");
+  assert.throws(() => invoke("email", "bad\0@example.org"));
+  assert.throws(() => invoke("quote", "{}"));
+  assert.equal(JSON.parse(invoke("health")).ok, true);
+});
+
+test("WASI applies annual rounding per product before a computed bundle discount", () => {
+  const result = JSON.parse(
+    invoke(
+      "quote",
+      JSON.stringify({
+        tier: "solo",
+        annual: true,
+        discount: 20,
+        rates: [
+          { monthly: 101, discount: 20 },
+          { monthly: 200, discount: 10 },
+        ],
+        bundleDiscount: 15,
+        enterpriseUnit: 70800,
+        seats: 1,
+        minimum: 25,
+        floor: 0,
+        platform: 0,
+        baseWorkers: 0,
+        perSeat: 2,
+        packs: 0,
+        packSize: 5,
+        packPrice: 2500,
+        setup: { tier: "none", standard: 750000, custom: 1500000 },
+      }),
+    ),
+  );
+  assert.equal(result.subtotal_cents, 2661);
+});
+
+test("Worker serves health, dispatches discovery and requires an owner for quotes", async () => {
+  const origin = "https://admin.blasto.dev";
+  const health = await worker.fetch(new Request(origin + "/healthz"), {});
+  assert.deepEqual(await health.json(), { ok: true, service: "blasto-admin" });
+  const map = new Map();
+  const storage = {
+    kv: {
+      get: (key) => structuredClone(map.get(key)),
+      put: (key, value) => map.set(key, structuredClone(value)),
+      delete: (key) => map.delete(key),
+      list: ({ prefix }) => [...map].filter(([k]) => k.startsWith(prefix)),
+    },
+    transactionSync: (fn) => fn(),
+  };
+  const admin = new AdminDO(
+    { storage, blockConcurrencyWhile: (fn) => fn() },
+    {},
+  );
+  const env = { ADMIN: { idFromName: (name) => name, get: () => admin } };
+  let cookie = "";
+  async function api(path, body, status = 200) {
+    const response = await worker.fetch(
+      new Request(origin + "/api/" + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          cookie,
+          "Content-Type": "application/json",
+          "Accept-Language": "es-MX",
+        },
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+    assert.equal(response.status, status);
+    cookie = response.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+    return response.json();
+  }
+  assert.ok(
+    (await api("capabilities")).capabilities.includes("billing.catalog"),
+  );
+  const path = "admin/billing/quote";
+  const team = {
+    tier: "team",
+    bundle_id: "complete",
+    seats: 3,
+    extra_worker_packs: 1,
+  };
+  assert.equal((await api(path, team, 401)).locale, "es");
+  await api("auth/setup", { username: "owner", password: "test password" });
+  const quote = await api(path, team);
+  assert.equal(quote.total_cents, 22100);
+  assert.equal(quote.included_workers, 11);
+  assert.equal(quote.total_included_workers, 13);
+  assert.equal(
+    (await api(path, { ...team, interval: "annual" })).total_cents,
+    212160,
+  );
+  const enterprise = await api(path, {
+    tier: "enterprise",
+    seats: 1,
+    setup_tier: "standard",
+  });
+  assert.equal(enterprise.first_year_total_cents, 2520000);
+});

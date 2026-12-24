@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 12,
+  "revision": 14,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -19,6 +19,7 @@
   "plans": [
     "free_comp",
     "trial",
+    "solo",
     "pro",
     "team",
     "enterprise"
@@ -32,11 +33,19 @@
     ]
   },
   "architecture": {
-    "native_liveness": {"method": "GET", "path": "/healthz", "auth": "public", "status": 200},
+    "native_liveness": {"method": "GET", "path": "/healthz", "auth": "public", "status": 200, "runtimes": ["cloudflare-worker", "node"], "response": {"ok": true, "service": "blasto-admin"}},
     "boundaries": [
       "AdminDO or the serialized native backend owns persistent state.",
       "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
     ],
+    "blasto_wasi": {
+      "entry": "blasto/main.blasto dispatches commands through main.",
+      "routing": "blasto/routes.blasto supplies route for GET /, GET /device, GET /healthz and API requests. health returns liveness and capabilities builds GET /api/capabilities from Discovery.",
+      "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation.",
+      "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line.",
+      "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
+      "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch."
+    },
     "storage": {
       "binding": "ADMIN",
       "class": "AdminDO",
@@ -129,7 +138,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, then the shared styles. src/blasto-ui.ts is generated from blastoinc/branding ui by scripts/sync-blasto-ui.mjs and never edited by hand.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, then the shared styles. src/blasto-ui.ts is generated from blastoinc/branding ui by scripts/sync-blasto-ui.mjs and never edited by hand. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Verify both themes at 320px.",
       "severity": "must"
     },
     {
@@ -139,7 +148,7 @@
     },
     {
       "id": "action-feedback",
-      "rule": "Buttons that call the API show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Pages do not scroll sideways from 320px wide.",
+      "rule": "Buttons that call the API use perform or BlastoUI.runAction to show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Pages do not scroll sideways from 320px wide.",
       "severity": "must"
     },
     {
@@ -165,6 +174,16 @@
     {
       "id": "redemption",
       "rule": "Commit license, tenant, usage and audit together.",
+      "severity": "must"
+    },
+    {
+      "id": "billing-dashboard",
+      "rule": "In src/ui.ts, billingPage shows Solo flat and Team per-seat prices with mobile table labels. tierSummary and billingDialog display and edit Team and Enterprise terms. mountCalculator refreshes the itemized quote for each tier using the owner quote endpoint. Preserve calculator inputs on language changes and display localized errors. test/billing-ui.test.js uses pageScript and blastoUi from test/page.js to exercise these controls.",
+      "severity": "must"
+    },
+    {
+      "id": "pricing-v2",
+      "rule": "Keep the catalog and quote API additive: an omitted tier means solo. Reject a promo code on a bundle or Enterprise quote billed annually unless the quote, the deal or the policy allows stacking. Upgrade stored v1 billing without losing custom products, bundles, deals or policy values.",
       "severity": "must"
     },
     {
@@ -273,6 +292,36 @@
         },
         "storage": "Only SHA-256 hashes of device codes, email codes and access tokens. Never in the outbox, audit history or logs."
       },
+      "billing": {
+        "policy_doc": "docs/BILLING_POLICY.md",
+        "currency": "USD, integer cents",
+        "pricing_version": 2,
+        "annual_discount_pct": 20,
+        "solo": {
+          "max_users": 1, "included_workers": 2,
+          "monthly_cents": {"vibe": 2900, "bots": 3900, "pulse": 1900, "builder": 3900, "operations": 5500, "complete": 6900}
+        },
+        "team": {
+          "seats": [2, 100], "platform_fee_monthly_cents": 4900, "platform_included_workers": 2, "included_workers_per_seat": 2,
+          "worker_pack": {"size": 5, "monthly_cents": 2500, "annual_cents": 24000},
+          "seat_monthly_cents": {"vibe": 2500, "bots": 2900, "pulse": 1500, "builder": 3500, "operations": 4500, "complete": 4900}
+        },
+        "enterprise": {
+          "billing_interval": "annual", "included_bundle": "complete", "annual_seat_cents": 70800, "min_seats": 25, "min_annual_cents": 1770000,
+          "included_workers_per_seat": 2,
+          "worker_pack": {"size": 5, "annual_cents": 24000},
+          "volume_discount_pct": {"101-250": 10, "251-500": 15, "501+": 20},
+          "setup_cents": {"none": 0, "standard": 750000, "custom": [1500000, 2500000]}
+        },
+        "bundle_price": "A stored monthly_cents or team_monthly_cents is the price. Null computes it from product prices and bundle_discount_pct. Writing bundle_discount_pct without a price resets that price to null. Catalog bundles report the resolved Solo price in monthly_cents and the stored one in fixed_monthly_cents. The dashboard sends both prices explicitly, so an unchanged save keeps them and a blank field sends null.",
+        "promo_stacking": {
+          "blocked": "deal_code with annual billing on a bundle or the enterprise tier", "status": 400,
+          "allowed_by": ["quote override_stacking", "deal allow_stacking", "policy allow_promo_stacking_on_bundle_annual"]
+        },
+        "policy_defaults": {"default_trial_days": 14, "payment_offline_grace_days": 7, "grandfathering_months": 12, "allow_promo_stacking_on_bundle_annual": false, "overage_policy": {"soft_warning": true, "hard_lock": false, "per_seat_cents": 1500, "per_worker_cents": 500}},
+        "grandfathering": "Recorded policy only. Admin does not collect payments or move customers between prices.",
+        "migration": "Schema version 3 upgrades stored v1 billing in the migration transaction after a snapshot. Readers also normalize v1 data, so restoring an older snapshot keeps working."
+      },
       "app_switcher": {
         "contract": "blastoinc/branding contracts/app-switcher-v1.json",
         "canonical_order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
@@ -316,13 +365,20 @@
         {"method": "DELETE", "path": "/api/v1/admin/waitlist/:id", "auth": "owner", "response": ["ok", "api_version", "data"]},
         {
           "method": "GET",
+          "path": "/healthz",
+          "auth": "public",
+          "response": ["ok", "service"]
+        },
+        {
+          "method": "GET",
           "path": "/api/capabilities",
           "auth": "public"
         },
         {
           "method": "GET",
           "path": "/api/billing/catalog",
-          "auth": "public"
+          "auth": "public",
+          "response": ["ok", "api_version", "currency", "pricing_version", "tiers", "products", "bundles", "deals", "policy"]
         },
         {
           "method": "POST",
@@ -502,9 +558,25 @@
           "auth": "owner"
         },
         {
+          "method": "PUT",
+          "path": "/api/admin/billing/tiers",
+          "auth": "owner",
+          "body": "Partial update with team, enterprise or both. Omitted fields keep their stored value. Other fields inside team or enterprise return 400.",
+          "team": ["min_seats", "max_seats", "platform_fee_monthly_cents", "platform_included_workers", "included_workers_per_seat", "worker_pack_size", "worker_pack_monthly_cents"],
+          "enterprise": ["annual_seat_cents", "monthly_equivalent_cents", "min_seats", "min_annual_cents", "included_workers_per_seat", "worker_pack_size", "setup_fees.standard.cents", "setup_fees.custom.min_cents", "setup_fees.custom.max_cents"],
+          "read_only": ["enterprise.volume_tiers", "enterprise.setup_fees descriptions", "amounts derived from annual_discount_pct"],
+          "response": "The admin catalog with id tiers",
+          "audit": "PUT /api/admin/billing/tiers"
+        },
+        {
           "method": "POST",
           "path": "/api/admin/billing/quote",
-          "auth": "owner"
+          "auth": "owner",
+          "optional": ["tier", "sku", "products", "bundle_id", "interval", "seats", "extra_worker_packs", "setup_tier", "setup_cents", "deal_code", "override_stacking", "proration"],
+          "tiers": ["solo", "team", "enterprise"],
+          "response": ["ok", "api_version", "tier", "interval", "subtotal_cents", "discount_cents", "total_cents", "trial_days", "proration_cents"],
+          "team_response": ["seats", "included_workers", "total_included_workers", "extra_worker_packs", "platform_fee_cents", "seat_unit_cents", "seats_total_cents", "worker_packs_cents", "setup_cents"],
+          "enterprise_response": ["seats", "billed_seats", "volume_discount_pct", "included_workers", "extra_worker_packs", "seat_unit_cents", "seats_total_cents", "worker_packs_cents", "setup_tier", "setup_cents", "first_year_total_cents"]
         },
         {
           "method": "POST",

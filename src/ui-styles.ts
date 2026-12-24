@@ -104,6 +104,30 @@ pre {
 }
 summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
 
+/* Billing terms, per-seat prices and the quote calculator */
+.prices th { white-space: normal; }
+.seat-price {
+  display: inline-block; padding: 4px 8px; border-radius: var(--blasto-radius-md);
+  background: var(--blasto-module-soft); color: var(--blasto-module-accent-text);
+  font-size: var(--blasto-text-sm); font-weight: 700;
+}
+.pad.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding-top: 0; }
+.split > .box { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--blasto-radius-lg); }
+.lines { margin: 8px 0 0; }
+.lines div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-top: 1px solid var(--line); }
+.lines dd { margin: 0; text-align: right; font-weight: 600; }
+.lines .total { color: var(--blasto-module-accent-text); font-weight: 700; }
+#calculator > label:first-child { margin-top: 0; }
+#calculator [hidden] { display: none; }
+.calc-error { color: var(--blasto-danger-text); font-weight: 600; }
+@media (max-width: 900px) {
+  .pad.split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 479px) {
+  .lines div { flex-direction: column; gap: 4px; }
+  .lines dd { text-align: left; }
+}
+
 /* Controls */
 .link {
   min-height: 44px; padding: 0; border: 0; background: none; color: var(--blasto-accent-text);

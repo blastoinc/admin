@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import { appIcons } from "./app-icons.ts";
 import { r2 } from "./adapters/r2.ts";
 import { d1 } from "./adapters/d1.ts";
@@ -91,18 +92,21 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
       "X-Content-Type-Options": "nosniff",
     } });
   }
+  const route = invoke("route", request.method + " " + path);
+  if (route === "health")
+    return new Response(invoke("health"), { headers: { "Content-Type": "application/json" } });
   const negotiated = negotiatedLanguage(request);
   const language = negotiated ?? DEFAULT_LANGUAGE;
   const siteKey = turnstileSiteKey(env);
-  if (path === "/" && request.method === "GET")
+  if (route === "dashboard")
     return html(renderHtml(language, !!negotiated, siteKey), language, {}, siteKey);
-  if (path === "/device" && request.method === "GET") {
+  if (route === "device") {
     // The link carries the language of the installer that opened it.
     const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;
     return html(renderDevice(chosen, searchParams.get("code") ?? "", siteKey), chosen,
       { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }, siteKey);
   }
-  if (!path.startsWith("/api/"))
+  if (route !== "api")
     return new Response(translate(language, "Not found"), { status: 404 });
   return api();
 }

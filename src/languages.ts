@@ -1,11 +1,19 @@
+import { invoke } from "./blasto-runtime.ts";
 export const SUPPORTED_LANGUAGES = ["en", "es"] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
 export const DEFAULT_LANGUAGE = "en";
 
+// Bound WASI invocations even for long lists of repeated language tags.
+const primaries = new Map<string, Language | null>();
 export function normalizeLanguage(tag: unknown): Language | null {
   if (typeof tag !== "string") return null;
-  const primary = tag.trim().toLowerCase().split("-")[0];
-  return SUPPORTED_LANGUAGES.find((lang) => lang === primary) ?? null;
+  const subtag = tag.trim().split("-", 1)[0];
+  if (!/^[a-z]{2}$/i.test(subtag)) return null;
+  if (primaries.has(subtag)) return primaries.get(subtag) ?? null;
+  const primary = invoke("locale", subtag);
+  const result = SUPPORTED_LANGUAGES.find((lang) => lang === primary) ?? null;
+  primaries.set(subtag, result);
+  return result;
 }
 
 export function languageFromAcceptLanguage(
@@ -15,6 +23,7 @@ export function languageFromAcceptLanguage(
     weight = 0;
   for (const item of header?.split(",") ?? []) {
     const [tag, ...params] = item.split(";");
+    if (weight === 1) break;
     const lang = normalizeLanguage(tag);
     const param = params.find((p) => /^\s*q\s*=/i.test(p));
     const q = param === undefined ? 1 : Number(param.split("=")[1]);

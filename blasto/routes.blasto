@@ -1,0 +1,34 @@
+export function route(action: string): string {
+    if (action === "GET /healthz") { return "health"; }
+    if (action === "GET /") { return "dashboard"; }
+    if (action === "GET /device") { return "device"; }
+    if (action.includes(" /api/")) { return "api"; }
+    return "missing";
+}
+
+export function health(): string {
+    return `{"ok":true,"service":"blasto-admin"}`;
+}
+
+export interface Discovery {
+    plans: string[];
+    products: string[];
+    migrations: string[];
+}
+
+export function capabilities(d: Discovery): string {
+    const names: string[] = [
+        "billing.catalog", "licenses.verify", "licenses.checkin",
+        "licenses.redeem", "licenses.offline"
+    ];
+    for (const name of d.migrations) { names.push(name); }
+    names.push("trust_guardrails.client");
+    names.push("invite_codes");
+    names.push("waitlist");
+    names.push("invite_only_signup");
+    names.push("installer.sign_in");
+    const features = JSON.stringify(names);
+    const plans = JSON.stringify(d.plans);
+    const products = JSON.stringify(d.products);
+    return `{"invite_codes":true,"waitlist":true,"invite_only_signup":true,"capabilities":${features},"plans":${plans},"products":${products}}`;
+}
