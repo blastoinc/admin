@@ -1,0 +1,77 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-dashboard",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Owner dashboard and installer device page. Screens cover tenants, licenses, redeem codes, billing, signup, waitlist, audit, settings, updates and recovery, and Trust and Guardrails.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep the dashboard at / and the installer page at /device.",
+      "Localize every visible string through the en and es catalogs."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "owner-screens",
+      "rule": "After sign-in the owner can open dashboard overview, tenants and licenses, redeem codes, billing, audit, settings, updates and recovery, signup invites, waitlist, and Trust and Guardrails.",
+      "severity": "must"
+    },
+    {
+      "id": "setup-or-login",
+      "rule": "The first visit shows owner setup. Later visits show login, or Core sign-in when CORE_SSO_URL is set. Settings manage TOTP unless Core owns the account.",
+      "severity": "must"
+    },
+    {
+      "id": "localized-ui",
+      "rule": "All UI copy comes from src/locales/en.json and es.json with identical keys. Dates use src/datetime.ts and the selected Intl locale. Missing display values use an en dash.",
+      "severity": "must"
+    },
+    {
+      "id": "device-page",
+      "rule": "GET /device shows the installer user code and email forms. The page looks the same for every address and never says whether an account exists.",
+      "severity": "must"
+    },
+    {
+      "id": "csp",
+      "rule": "HTML responses set a restrictive Content-Security-Policy. Allow challenges.cloudflare.com only when a Turnstile site key is present.",
+      "severity": "must"
+    },
+    {
+      "id": "language-switch",
+      "rule": "The language control stores blasto_locale. html lang and ltr direction follow the selected language.",
+      "severity": "must"
+    },
+    {
+      "id": "no-raw-iso",
+      "rule": "Displayed trials, expirations, audit times and snapshot times use locale-aware formatting. Do not show raw ISO timestamps in the UI.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.dashboard.v1",
+      "api_version": "1",
+      "capabilities": ["dashboard.owner", "installer.device_page"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "text/html"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        { "method": "GET", "path": "/", "auth": "none", "notes": "Owner dashboard HTML." },
+        { "method": "GET", "path": "/device", "auth": "none", "notes": "Installer device HTML." }
+      ]
+    }
+  ],
+  "consumes": []
+}

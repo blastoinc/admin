@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "operation": "admin.billing.annual.v1",
+  "revision": 1,
+  "purpose": "Round a yearly catalog price after the annual discount.",
+  "inputs": {
+    "monthly_cents": { "min": 0, "max": 10000000, "unit": "cents" },
+    "discount_pct": { "min": 0, "max": 100, "unit": "percent" }
+  },
+  "output": { "min": 0, "max": 120000000, "unit": "cents" },
+  "examples": [
+    { "id": "vibe", "rule": "Vibe at 2900 cents a month with 20 percent off costs 27840 cents a year.", "inputs": { "monthly_cents": 2900, "discount_pct": 20 }, "expected": 27840 },
+    { "id": "bots", "rule": "Bots at 3900 cents a month with 20 percent off costs 37440 cents a year.", "inputs": { "monthly_cents": 3900, "discount_pct": 20 }, "expected": 37440 },
+    { "id": "pulse", "rule": "Pulse at 1900 cents a month with 20 percent off costs 18240 cents a year.", "inputs": { "monthly_cents": 1900, "discount_pct": 20 }, "expected": 18240 },
+    { "id": "none", "rule": "A zero discount keeps twelve monthly payments.", "inputs": { "monthly_cents": 2900, "discount_pct": 0 }, "expected": 34800 },
+    { "id": "free", "rule": "A 100 percent discount makes the yearly price zero.", "inputs": { "monthly_cents": 2900, "discount_pct": 100 }, "expected": 0 }
+  ]
+}

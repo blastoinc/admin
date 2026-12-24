@@ -1,0 +1,110 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-turnstile",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Optional Cloudflare Turnstile for browser login, first-visit setup and installer device email forms. Off by default. Partial configuration fails closed.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Leave Turnstile off when neither key is set and TURNSTILE_REQUIRED is not true.",
+      "Do not require a Turnstile token on waitlist, invite or bearer APIs."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "disabled-by-default",
+      "rule": "Turnstile stays off when TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are unset and TURNSTILE_REQUIRED is not true.",
+      "severity": "must"
+    },
+    {
+      "id": "enabled-when-configured",
+      "rule": "Verify tokens when both keys are set, or when TURNSTILE_REQUIRED is true. If enforcement is on and either key is missing, return 403 TURNSTILE_MISCONFIGURED.",
+      "severity": "must"
+    },
+    {
+      "id": "browser-forms-only",
+      "rule": "Require cf-turnstile-response on POST /api/auth/login, POST /api/auth/setup, POST /api/v1/installer/device/code and POST /api/v1/installer/device/approve. Actions are login, setup, device_code and device_approve.",
+      "severity": "must"
+    },
+    {
+      "id": "siteverify-checks",
+      "rule": "POST the token to https://challenges.cloudflare.com/turnstile/v0/siteverify. Require success true, matching action and a hostname equal to the request host or ADMIN_PUBLIC_URL host.",
+      "severity": "must"
+    },
+    {
+      "id": "fail-closed",
+      "rule": "A missing token returns 400 TURNSTILE_REQUIRED. A failed, timed-out or mismatched siteverify returns 403 TURNSTILE_FAILED.",
+      "severity": "must"
+    },
+    {
+      "id": "unaffected-apis",
+      "rule": "Waitlist, invites/validate, invites/redeem, Core OIDC and installer bearer APIs stay unchanged.",
+      "severity": "must"
+    },
+    {
+      "id": "public-site-key",
+      "rule": "The dashboard and /device pages may load the Turnstile widget with the public site key. Keep the secret out of HTML, logs and release images.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.turnstile.v1",
+      "api_version": "1",
+      "capabilities": ["auth.turnstile"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/auth/login",
+          "auth": "none",
+          "request_fields": { "cf-turnstile-response": { "type": "string" } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/setup",
+          "auth": "none",
+          "request_fields": { "cf-turnstile-response": { "type": "string" } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/code",
+          "auth": "none",
+          "request_fields": { "cf-turnstile-response": { "type": "string" } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/approve",
+          "auth": "none",
+          "request_fields": { "cf-turnstile-response": { "type": "string" } }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "cloudflare-turnstile",
+      "interface": "turnstile.siteverify.v0",
+      "api_version": "v0",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/turnstile/v0/siteverify" }
+      ],
+      "fallback_behavior": "When Turnstile is unset, skip verification. When it is required or partly configured, fail closed."
+    }
+  ]
+}

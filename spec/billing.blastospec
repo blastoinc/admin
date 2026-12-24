@@ -1,0 +1,125 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-billing",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Public USD catalog and owner billing policy, products, bundles, deals and quotes. Admin does not collect payments, issue refunds or run a subscription scheduler.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep GET /api/billing/catalog public and prices in integer cents.",
+      "Quotes have no side effects."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "starting-catalog",
+      "rule": "Default monthly prices are Vibe 2900, Bots 3900 and Pulse 1900 cents. Core has no separate charge. Annual discount defaults to 20 percent unless a SKU override is set.",
+      "severity": "must"
+    },
+    {
+      "id": "annual-rounding",
+      "rule": "Annual cents equal Math.round(monthly_cents * 12 * (100 - discount) / 100). Bundle prices sum interval prices, apply the bundle discount and round again.",
+      "severity": "must"
+    },
+    {
+      "id": "default-bundles",
+      "rule": "Default bundles are builder (pulse+vibe, 10 percent), operations (vibe+bots, 15 percent) and complete (pulse+vibe+bots+core, 25 percent). A bundle needs at least two commercial products.",
+      "severity": "must"
+    },
+    {
+      "id": "public-deals",
+      "rule": "Public catalog lists only active, unexpired, unexhausted public deals. Operators can quote private deals. Deal codes are stored uppercase.",
+      "severity": "must"
+    },
+    {
+      "id": "quote-selection",
+      "rule": "A quote chooses one of sku, products or bundle_id. Interval defaults to monthly. One deal_code may apply after catalog discounts. Missing proration data or disabled auto_proration returns proration_cents null.",
+      "severity": "must"
+    },
+    {
+      "id": "policy-bounds",
+      "rule": "Policy trial days are 1 to 3650, annual discount 0 to 100, grace 0 to 365 and refund days 0 to 365. Overage soft_warning stays true and hard_lock stays false.",
+      "severity": "must"
+    },
+    {
+      "id": "delete-guards",
+      "rule": "Refuse deleting a product used by a bundle, or a product or bundle used by a deal, until dependents are removed. Product id core is reserved.",
+      "severity": "must"
+    },
+    {
+      "id": "owner-writes",
+      "rule": "Catalog edits and quotes require the owner session. Writes commit billing and audit together.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.billing.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["billing.catalog"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/billing/catalog",
+          "auth": "none",
+          "response_fields": {
+            "currency": { "type": "string" },
+            "products": { "type": "array" },
+            "bundles": { "type": "array" },
+            "deals": { "type": "array" },
+            "policy": { "type": "object" }
+          }
+        },
+        { "method": "GET", "path": "/api/admin/billing", "auth": "session" },
+        { "method": "PUT", "path": "/api/admin/billing/policy", "auth": "session" },
+        {
+          "method": "POST",
+          "path": "/api/admin/billing/quote",
+          "auth": "session",
+          "request_fields": {
+            "sku": { "type": "string" },
+            "products": { "type": "array" },
+            "bundle_id": { "type": "string" },
+            "interval": { "type": "string" },
+            "deal_code": { "type": "string" },
+            "proration": { "type": "object" }
+          },
+          "response_fields": {
+            "interval": { "type": "string" },
+            "subtotal_cents": { "type": "integer" },
+            "discount_cents": { "type": "integer" },
+            "total_cents": { "type": "integer" },
+            "trial_days": { "type": "integer" },
+            "proration_cents": { "type": "integer" }
+          }
+        },
+        { "method": "POST", "path": "/api/admin/billing/products", "auth": "session" },
+        { "method": "PATCH", "path": "/api/admin/billing/products/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/billing/products/:id", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/billing/bundles", "auth": "session" },
+        { "method": "PATCH", "path": "/api/admin/billing/bundles/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/billing/bundles/:id", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/billing/deals", "auth": "session" },
+        { "method": "PATCH", "path": "/api/admin/billing/deals/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/billing/deals/:id", "auth": "session" }
+      ]
+    }
+  ],
+  "consumes": []
+}

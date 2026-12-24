@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "operation": "admin.licenses.trial_days.v1",
+  "revision": 1,
+  "purpose": "Show remaining trial days as the ceiling of leftover whole hours over 24.",
+  "inputs": {
+    "remaining_hours": { "min": 0, "max": 87600, "unit": "hours" }
+  },
+  "output": { "min": 0, "max": 3650, "unit": "days" },
+  "examples": [
+    { "id": "expired", "rule": "A trial with no hours left has zero days remaining.", "inputs": { "remaining_hours": 0 }, "expected": 0 },
+    { "id": "partial", "rule": "One leftover hour still counts as one remaining day.", "inputs": { "remaining_hours": 1 }, "expected": 1 },
+    { "id": "day", "rule": "Exactly 24 leftover hours shows one remaining day.", "inputs": { "remaining_hours": 24 }, "expected": 1 },
+    { "id": "default", "rule": "A new 14-day trial starts with 14 days remaining.", "inputs": { "remaining_hours": 336 }, "expected": 14 }
+  ]
+}

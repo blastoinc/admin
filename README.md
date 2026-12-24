@@ -42,7 +42,7 @@ For invites, set the redemption limit and optional code expiry separately from t
 
 ## API v1
 
-See [service contract](spec/service.blastospec). Use JSON for writes. Public discovery, verification and redemption are available under /api. Operator requests require a session cookie from /api/auth/setup or /api/auth/login, or from [Blasto Core sign-in](docs/SETUP.md#optional-sign-in-with-blasto-core) when it is on.
+See [service contract](spec/service.blastospec) and the [module specs](spec/README.md). Use JSON for writes. Public discovery, verification and redemption are available under /api. Operator requests require a session cookie from /api/auth/setup or /api/auth/login, or from [Blasto Core sign-in](docs/SETUP.md#optional-sign-in-with-blasto-core) when it is on.
 
 Example POST body for /api/admin/licenses
 

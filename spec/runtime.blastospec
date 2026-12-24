@@ -1,0 +1,105 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-runtime",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Shared Worker and Node dispatch for Blasto Admin: HTML pages, JSON APIs, email delivery, request limits, compiled-only customer releases and native liveness.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep the Node 22 server and Worker on the shared dispatch and API handlers.",
+      "Preserve API v1 envelopes and additive fields."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "shared-handlers",
+      "rule": "Worker and Node serve the same dashboard, owner sessions, v1 APIs and recovery handlers. Isolate native imports from the Worker bundle.",
+      "severity": "must"
+    },
+    {
+      "id": "json-writes",
+      "rule": "Non-GET API bodies must be application/json and at most 65536 bytes. Cross-origin writes return 403 except allowlisted signup CORS and local-mode loopback CORS.",
+      "severity": "must"
+    },
+    {
+      "id": "email-outside-transactions",
+      "rule": "Deliver mail after the storage commit. Missing EMAIL or send failure writes an owner outbox entry. Installer codes use a record so the outbox never stores the code.",
+      "severity": "must"
+    },
+    {
+      "id": "audit-and-outbox",
+      "rule": "Owner audit and outbox views return up to 500 recent records. Never log passwords, signing secrets, authenticator secrets, codes or keys.",
+      "severity": "must"
+    },
+    {
+      "id": "compiled-only-distribution",
+      "rule": "Ship customers only compiled or production output: no raw source, source maps, tests, specs or repository checkouts. The Docker image contains only the minified server.mjs bundle. The Worker deploys minified with source map uploads disabled.",
+      "severity": "must"
+    },
+    {
+      "id": "native-liveness",
+      "rule": "GET /healthz is public and returns 200 from the Node process. GET /api/health reports recovery state.",
+      "severity": "must"
+    },
+    {
+      "id": "local-mode",
+      "rule": "BLASTO_LOCAL_MODE=true on loopback permits session cookies without Secure and credentialed API CORS for HTTP(S) loopback origins.",
+      "severity": "must"
+    },
+    {
+      "id": "discovery",
+      "rule": "GET /api/capabilities is public and lists billing.catalog, license capabilities, recovery capabilities, trust_guardrails.client, invite_codes, waitlist, invite_only_signup and installer.sign_in.",
+      "severity": "must"
+    },
+    {
+      "id": "zero-runtime-deps",
+      "rule": "Keep strict TypeScript and zero runtime dependencies in the Worker. mysql2 and optional pg stay native-only.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.runtime.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "billing.catalog",
+        "licenses.verify",
+        "licenses.checkin",
+        "licenses.redeem",
+        "licenses.offline",
+        "component_auto_updates",
+        "versioned_migrations",
+        "crash_recovery_rollback",
+        "trust_guardrails.client",
+        "invite_codes",
+        "waitlist",
+        "invite_only_signup",
+        "installer.sign_in"
+      ],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        { "method": "GET", "path": "/", "auth": "none", "notes": "Dashboard HTML." },
+        { "method": "GET", "path": "/healthz", "auth": "none", "notes": "Native liveness. Status 200." },
+        { "method": "GET", "path": "/api/capabilities", "auth": "none" },
+        { "method": "GET", "path": "/api/admin/audit", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/outbox", "auth": "session" }
+      ]
+    }
+  ],
+  "consumes": []
+}

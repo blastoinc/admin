@@ -1,0 +1,92 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-storage",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Durable storage for Blasto Admin. Workers use Durable Objects unless BLASTO_DATABASE selects Hyperdrive MySQL or D1. Native installs use STORAGE_BACKEND sqlite, mysql or postgres.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Unset BLASTO_DATABASE keeps Durable Object storage.",
+      "An incomplete database choice fails closed instead of falling back."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "worker-choice",
+      "rule": "BLASTO_DATABASE is hyperdrive with binding HYPERDRIVE or d1 with binding DB. Recommended is hyperdrive. Unset keeps ADMIN Durable Object storage.",
+      "severity": "must"
+    },
+    {
+      "id": "native-choice",
+      "rule": "Self-hosted MySQL uses STORAGE_BACKEND=mysql and DATABASE_URL. Native also supports sqlite and postgres. BLASTO_DATABASE applies only to Workers.",
+      "severity": "must"
+    },
+    {
+      "id": "write-through-handlers",
+      "rule": "Write state only through the storage passed to the handlers so the mirror can commit it. Register new SQL tables in the mirror table map.",
+      "severity": "must"
+    },
+    {
+      "id": "commit-before-reply",
+      "rule": "When a database is selected, commit mirrored state before responding. DATABASE_UNAVAILABLE, DATABASE_NOT_CONFIGURED and DATABASE_MISMATCH return 503.",
+      "severity": "must"
+    },
+    {
+      "id": "mysql2-boundary",
+      "rule": "Import mysql2 only through src/hyperdrive.ts and the Node server. Keep native imports out of the Worker bundle.",
+      "severity": "must"
+    },
+    {
+      "id": "postgres-optional",
+      "rule": "PostgreSQL stays optional for source deployments. The Docker image may bundle the driver.",
+      "severity": "must"
+    },
+    {
+      "id": "object-storage",
+      "rule": "Installer packages use R2 binding BUCKET on Workers, or local or S3 object storage on native installs. Object routes are not public except signed installer package links.",
+      "severity": "must"
+    },
+    {
+      "id": "concurrency-gate",
+      "rule": "AdminDO or the serialized native backend owns persistent state. Group related writes in a synchronous transaction inside the concurrency gate.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.storage.v1",
+      "api_version": "1",
+      "capabilities": ["storage.durable", "storage.objects"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": []
+    }
+  ],
+  "consumes": [],
+  "architecture": {
+    "boundaries": [
+      "AdminDO or the serialized native backend owns persistent state.",
+      "Handlers receive KeyValues storage and never open a second writer."
+    ],
+    "storage": {
+      "durable_backends": ["durable_objects", "d1", "hyperdrive", "sqlite", "postgres", "mysql"],
+      "blob_backends": ["r2", "s3", "local"],
+      "worker_local_rules": [
+        "Route all state through AdminDO. Commit it to the selected database before responding."
+      ]
+    }
+  }
+}

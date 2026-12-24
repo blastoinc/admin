@@ -1,0 +1,141 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-auth",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Local owner sign-in for Blasto Admin when CORE_SSO_URL is unset: first-visit setup, password login with optional TOTP, a 12-hour session cookie and logout.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep the blasto_session cookie, owner role and existing auth routes.",
+      "Default new optional inputs. Preserve API v1 error strings."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "single-owner",
+      "rule": "There is one local owner account. POST /api/auth/setup succeeds only when no owner exists and otherwise returns 409 Already configured.",
+      "severity": "must"
+    },
+    {
+      "id": "password-length",
+      "rule": "Setup requires a username of 1 to 80 characters and a password of 12 to 256 characters. Store a PBKDF2-SHA256 hash with 100000 iterations and a random salt. Never store or log the password.",
+      "severity": "must"
+    },
+    {
+      "id": "session-cookie",
+      "rule": "A successful setup or login issues blasto_session as HttpOnly, Path=/, SameSite=Lax, Max-Age 43200. Add Secure unless BLASTO_LOCAL_MODE=true on a loopback origin. Sessions bind to the owner generation.",
+      "severity": "must"
+    },
+    {
+      "id": "login-limit",
+      "rule": "Local login allows 10 password attempts per minute. Further attempts return 429 Retry next minute. A successful login clears the attempt bucket.",
+      "severity": "must"
+    },
+    {
+      "id": "totp-optional",
+      "rule": "TOTP is optional. Setup stores a pending secret. Enable and disable require a valid 6-digit code within one 30-second step and rotate the owner generation so older sessions stop working.",
+      "severity": "must"
+    },
+    {
+      "id": "owner-routes",
+      "rule": "Every /api/admin route, plus logout and TOTP changes, requires a live owner session. Missing or expired sessions return 401 Sign in required.",
+      "severity": "must"
+    },
+    {
+      "id": "sso-replaces-local",
+      "rule": "When CORE_SSO_URL is set, local setup and TOTP routes return 409 SSO_MANAGED and local owner sessions are refused. See spec/core-sso.blastospec.",
+      "severity": "must"
+    },
+    {
+      "id": "no-secret-logs",
+      "rule": "Never log passwords, session identifiers, TOTP secrets or password hashes.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.auth.local.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["auth.local", "auth.totp"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "none",
+          "response_fields": {
+            "authenticated": { "type": "boolean" },
+            "setup_required": { "type": "boolean" },
+            "totp_enabled": { "type": "boolean" },
+            "sso_enabled": { "type": "boolean" },
+            "sso_login_url": { "type": "string" },
+            "locale": { "type": "string" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/setup",
+          "auth": "none",
+          "request_fields": {
+            "username": { "type": "string", "required": true },
+            "password": { "type": "string", "required": true },
+            "cf-turnstile-response": { "type": "string" }
+          },
+          "notes": "First visit only. Optional Turnstile when configured."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/login",
+          "auth": "none",
+          "request_fields": {
+            "username": { "type": "string", "required": true },
+            "password": { "type": "string", "required": true },
+            "totp": { "type": "string" },
+            "code": { "type": "string" },
+            "cf-turnstile-response": { "type": "string" }
+          }
+        },
+        { "method": "POST", "path": "/api/auth/logout", "auth": "session" },
+        { "method": "POST", "path": "/api/auth/totp/setup", "auth": "session" },
+        {
+          "method": "POST",
+          "path": "/api/auth/totp/enable",
+          "auth": "session",
+          "request_fields": { "code": { "type": "string", "required": true } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/totp/disable",
+          "auth": "session",
+          "request_fields": { "code": { "type": "string", "required": true } }
+        }
+      ]
+    }
+  ],
+  "consumes": [],
+  "architecture": {
+    "auth": {
+      "mechanisms": ["session"],
+      "rbac_scopes": ["owner"],
+      "mfa_methods": ["totp"],
+      "invariants": [
+        "Local owner authentication stays in use only while CORE_SSO_URL is unset."
+      ]
+    }
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-signup",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Invite-only signup: public waitlist and invite validation, server-only invite redemption, and owner invite and waitlist management. Signup invites stay separate from license redeem codes.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep /api and /api/v1 aliases for signup and owner invite routes.",
+      "Preserve INVITE_* and RATE_LIMITED error codes."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "separate-from-licenses",
+      "rule": "Signup invites and their lookup indexes stay separate from license codes. Preserve signup state across license snapshot rollback.",
+      "severity": "must"
+    },
+    {
+      "id": "service-redeem",
+      "rule": "POST invites/redeem requires BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret or Authorization Bearer. Reject Origin or Sec-Fetch-Mode. No CORS. Missing secret returns 503 INVITE_SERVICE_UNAVAILABLE. Bad credentials return 401 INVITE_SERVICE_UNAUTHORIZED.",
+      "severity": "must"
+    },
+    {
+      "id": "cors-allowlist",
+      "rule": "CORS applies only to waitlist and invites/validate for POST and OPTIONS. Echo an exact Origin from https://blasto.dev, https://www.blasto.dev or ALLOWED_ORIGINS with Vary: Origin.",
+      "severity": "must"
+    },
+    {
+      "id": "fixed-windows",
+      "rule": "Persist fixed windows in AdminDO. Waitlist allows 10 per IP and 5 per normalized email per hour. Validate allows 30 per IP per 10 minutes. Redeem allows 60 per IP per 10 minutes. Exceeded returns 429 RATE_LIMITED and Retry-After.",
+      "severity": "must"
+    },
+    {
+      "id": "custom-code",
+      "rule": "Custom invite codes are trimmed and uppercased, 6 to 64 characters, matching ^[A-Z0-9][A-Z0-9_-]{5,63}$. Generated codes use BLASTO-XXXX-XXXX. Duplicate codes return 409 INVITE_EXISTS.",
+      "severity": "must"
+    },
+    {
+      "id": "validate-reserves-nothing",
+      "rule": "Validation returns the invite summary and reserves nothing. Redemption consumes one use, including retries. Missing code is 400 INVITE_REQUIRED. Unknown is 404 INVITE_INVALID. Revoked, expired or exhausted is 410.",
+      "severity": "must"
+    },
+    {
+      "id": "waitlist-privacy",
+      "rule": "Waitlist submissions trim and lowercase email and update a pending request. Alert once per email until the entry is deleted. Owner notes and redemption history stay private.",
+      "severity": "must"
+    },
+    {
+      "id": "alerts-outside-transaction",
+      "rule": "Schedule waitlist alerts outside the transaction and concurrency gate. Approval creates or reuses an invite and does not email the code.",
+      "severity": "must"
+    },
+    {
+      "id": "owner-indexes",
+      "rule": "Commit redemption, approval, pending email indexes and related audit changes under the AdminDO gate in synchronous transactions.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.signup.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["invite_codes", "waitlist", "invite_only_signup"],
+      "envelope": {
+        "success_fields": ["ok", "api_version", "data"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/waitlist",
+          "auth": "none",
+          "request_fields": {
+            "name": { "type": "string", "required": true },
+            "email": { "type": "string", "required": true },
+            "company": { "type": "string" },
+            "use_case": { "type": "string" },
+            "language": { "type": "string" },
+            "source": { "type": "string" }
+          }
+        },
+        { "method": "POST", "path": "/api/v1/waitlist", "auth": "none" },
+        {
+          "method": "POST",
+          "path": "/api/invites/validate",
+          "auth": "none",
+          "request_fields": { "code": { "type": "string", "required": true } }
+        },
+        { "method": "POST", "path": "/api/v1/invites/validate", "auth": "none" },
+        {
+          "method": "POST",
+          "path": "/api/invites/redeem",
+          "auth": "bearer",
+          "request_fields": {
+            "code": { "type": "string", "required": true },
+            "email": { "type": "string" },
+            "username": { "type": "string" },
+            "product": { "type": "string" },
+            "tenant_id": { "type": "string" }
+          }
+        },
+        { "method": "POST", "path": "/api/v1/invites/redeem", "auth": "bearer" },
+        { "method": "GET", "path": "/api/admin/invites", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/invites", "auth": "session" },
+        { "method": "PATCH", "path": "/api/admin/invites/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/invites/:id", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/invites/:id/revoke", "auth": "session" },
+        { "method": "GET", "path": "/api/v1/admin/invites", "auth": "session" },
+        { "method": "POST", "path": "/api/v1/admin/invites", "auth": "session" },
+        { "method": "PATCH", "path": "/api/v1/admin/invites/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/v1/admin/invites/:id", "auth": "session" },
+        { "method": "POST", "path": "/api/v1/admin/invites/:id/revoke", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/waitlist", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/waitlist/:id/approve", "auth": "session" },
+        { "method": "PATCH", "path": "/api/admin/waitlist/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/waitlist/:id", "auth": "session" },
+        { "method": "GET", "path": "/api/v1/admin/waitlist", "auth": "session" },
+        { "method": "POST", "path": "/api/v1/admin/waitlist/:id/approve", "auth": "session" },
+        { "method": "PATCH", "path": "/api/v1/admin/waitlist/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/v1/admin/waitlist/:id", "auth": "session" }
+      ]
+    }
+  ],
+  "consumes": []
+}

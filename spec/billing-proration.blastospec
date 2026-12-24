@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "operation": "admin.billing.proration.v1",
+  "revision": 1,
+  "purpose": "Preview the extra amount due when a quote upgrades mid-period.",
+  "inputs": {
+    "new_cents": { "min": 0, "max": 120000000, "unit": "cents" },
+    "current_cents": { "min": 0, "max": 120000000, "unit": "cents" },
+    "remaining_days": { "min": 0, "max": 366, "unit": "days" },
+    "period_days": { "min": 1, "max": 366, "unit": "days" }
+  },
+  "output": { "min": 0, "max": 120000000, "unit": "cents" },
+  "examples": [
+    { "id": "builder-half", "rule": "Upgrading from 2900 to 4320 halfway through 30 days adds 710 cents.", "inputs": { "new_cents": 4320, "current_cents": 2900, "remaining_days": 15, "period_days": 30 }, "expected": 710 },
+    { "id": "full-period", "rule": "A full remaining period charges the whole difference.", "inputs": { "new_cents": 4320, "current_cents": 2900, "remaining_days": 30, "period_days": 30 }, "expected": 1420 },
+    { "id": "none-left", "rule": "No remaining days add nothing.", "inputs": { "new_cents": 4320, "current_cents": 2900, "remaining_days": 0, "period_days": 30 }, "expected": 0 },
+    { "id": "same-price", "rule": "The same current and new price adds nothing.", "inputs": { "new_cents": 2900, "current_cents": 2900, "remaining_days": 15, "period_days": 30 }, "expected": 0 }
+  ]
+}

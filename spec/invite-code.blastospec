@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "operation": "admin.signup.custom_code.v1",
+  "revision": 1,
+  "purpose": "Accept a custom signup invite only when its length is 6 to 64 characters.",
+  "inputs": {
+    "length": { "min": 0, "max": 128, "unit": "characters" }
+  },
+  "output": { "min": 0, "max": 1, "unit": "accepted" },
+  "examples": [
+    { "id": "short", "rule": "A five-character custom code is rejected.", "inputs": { "length": 5 }, "expected": 0 },
+    { "id": "min", "rule": "A six-character custom code is accepted.", "inputs": { "length": 6 }, "expected": 1 },
+    { "id": "max", "rule": "A 64-character custom code is accepted.", "inputs": { "length": 64 }, "expected": 1 },
+    { "id": "long", "rule": "A 65-character custom code is rejected.", "inputs": { "length": 65 }, "expected": 0 }
+  ]
+}

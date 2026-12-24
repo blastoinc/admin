@@ -1,0 +1,148 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-licensing",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Tenants, HMAC v1 license keys, redeem codes, public verification and signed Ed25519 check-in for Blasto products. Payment restoration must not lose license data.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Preserve HMAC v1 verification fields and signed Ed25519 check-in behavior.",
+      "Keep public verification responses compatible with API v1."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "hmac-v1-keys",
+      "rule": "License keys are BLASTO- plus base64url JSON, a dot and an HMAC-SHA256 signature. Verification checks the signature and current stored license state online.",
+      "severity": "must"
+    },
+    {
+      "id": "plans-and-products",
+      "rule": "Plans are free_comp, trial, pro, team and enterprise. Licensed products are core, vibe, bots, pulse and command-center. At least one product is required.",
+      "severity": "must"
+    },
+    {
+      "id": "trial-and-comp",
+      "rule": "A trial defaults to the billing policy trial length, 14 days unless changed. A free_comp grant has no expiry unless the operator sets one. Extending a trial reissues the key.",
+      "severity": "must"
+    },
+    {
+      "id": "redemption-atomic",
+      "rule": "Public redeem and owner grant commit tenant, license, code usage and audit together inside the concurrency gate after signing. Email delivery stays outside the transaction.",
+      "severity": "must"
+    },
+    {
+      "id": "blocked-tenants",
+      "rule": "A suspended_unpaid tenant returns 402 LICENSE_SUSPENDED. Revoked or suspended tenants return 403 Tenant blocked. Unique tenant emails return 409 Email in use.",
+      "severity": "must"
+    },
+    {
+      "id": "verify-one-of",
+      "rule": "POST /api/licenses/verify accepts license_key or tenant_id. Unknown or mismatched keys return valid false and status invalid without leaking other tenants.",
+      "severity": "must"
+    },
+    {
+      "id": "grace-until",
+      "rule": "Verification reports grace_until for paid plans using payment_offline_grace_days after expiry. Status is expired at expiry. Suspended or revoked licenses get no grace.",
+      "severity": "must"
+    },
+    {
+      "id": "ed25519-checkin",
+      "rule": "POST /api/v1/licenses/checkin requires license_key and both Ed25519 keys. The signed manifest uses Ed25519 over base64url JSON. Default offline grace is 72 hours. Invalid access returns 402 LICENSE_SUSPENDED.",
+      "severity": "must"
+    },
+    {
+      "id": "restore-without-loss",
+      "rule": "Owner status restore or active with a future expires_at replaces the key and keeps the license record. Payment restoration must not delete tenant or license data.",
+      "severity": "must"
+    },
+    {
+      "id": "owner-catalog",
+      "rule": "Owner routes list, create, extend and change tenants, licenses and redeem codes. Codes use BLASTO-PLAN- plus a random suffix. Deleting a tenant also deletes its licenses.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.licenses.core.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "licenses.verify",
+        "licenses.checkin",
+        "licenses.redeem",
+        "licenses.offline"
+      ],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/licenses/verify",
+          "auth": "none",
+          "request_fields": {
+            "license_key": { "type": "string" },
+            "tenant_id": { "type": "string" }
+          },
+          "response_fields": {
+            "valid": { "type": "boolean" },
+            "status": { "type": "string" },
+            "plan": { "type": "string" },
+            "expires_at": { "type": "string" },
+            "grace_until": { "type": "string" },
+            "tenant_id": { "type": "string" },
+            "license_id": { "type": "string" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/licenses/checkin",
+          "auth": "none",
+          "request_fields": {
+            "license_key": { "type": "string", "required": true },
+            "tenant_id": { "type": "string" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/licenses/redeem",
+          "auth": "none",
+          "request_fields": {
+            "code": { "type": "string", "required": true },
+            "email": { "type": "string", "required": true },
+            "name": { "type": "string" },
+            "company": { "type": "string" },
+            "instance_urls": { "type": "object" },
+            "send_email": { "type": "boolean" }
+          }
+        },
+        { "method": "GET", "path": "/api/admin/overview", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/tenants", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/tenants", "auth": "session" },
+        { "method": "PATCH", "path": "/api/admin/tenants/:id", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/tenants/:id", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/licenses", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/licenses", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/licenses/:id/extend", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/licenses/:id/status", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/codes", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/codes", "auth": "session" },
+        { "method": "DELETE", "path": "/api/admin/codes/:id", "auth": "session" }
+      ]
+    }
+  ],
+  "consumes": []
+}

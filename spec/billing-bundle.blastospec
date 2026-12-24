@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "operation": "admin.billing.bundle.v1",
+  "revision": 1,
+  "purpose": "Price a two-product monthly bundle after summing and rounding the discount.",
+  "inputs": {
+    "first_cents": { "min": 0, "max": 10000000, "unit": "cents" },
+    "second_cents": { "min": 0, "max": 10000000, "unit": "cents" },
+    "discount_pct": { "min": 0, "max": 100, "unit": "percent" }
+  },
+  "output": { "min": 0, "max": 20000000, "unit": "cents" },
+  "examples": [
+    { "id": "builder", "rule": "Pulse 1900 plus Vibe 2900 with 10 percent off costs 4320 cents.", "inputs": { "first_cents": 1900, "second_cents": 2900, "discount_pct": 10 }, "expected": 4320 },
+    { "id": "operations", "rule": "Vibe 2900 plus Bots 3900 with 15 percent off costs 5780 cents.", "inputs": { "first_cents": 2900, "second_cents": 3900, "discount_pct": 15 }, "expected": 5780 },
+    { "id": "none", "rule": "A zero bundle discount keeps the summed monthly prices.", "inputs": { "first_cents": 1900, "second_cents": 2900, "discount_pct": 0 }, "expected": 4800 },
+    { "id": "free", "rule": "A 100 percent bundle discount makes the price zero.", "inputs": { "first_cents": 1900, "second_cents": 2900, "discount_pct": 100 }, "expected": 0 }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-trust",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Owner-only Blasto Core Trust and Guardrails client. Discovers Core v1 capabilities and relays allowed admin operations. Core owns enforcement and immutable audit history.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep licensing and recovery independent of Core.",
+      "Missing Core flags disable the matching controls."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "owner-only-client",
+      "rule": "Only the owner session can call /api/admin/trust. There is no public proxy of Core trust routes.",
+      "severity": "must"
+    },
+    {
+      "id": "discovery-gate",
+      "rule": "Discover GET /api/capabilities for api_version 2026-12-22 and capabilities.trust_guardrails v1 at /api/trust. Missing flags are unavailable. Ignore unknown fields.",
+      "severity": "must"
+    },
+    {
+      "id": "server-controlled-origin",
+      "rule": "Use a fixed HTTPS Core origin without credentials, path, query or hash, plus the configured bearer. Only BLASTO_CORE_USER_IDS may select X-Blasto-User-Id.",
+      "severity": "must"
+    },
+    {
+      "id": "capability-required",
+      "rule": "Each owner route requires its advertised capability. Undo also requires audit. Risk, lease or approval fields fail closed when those flags are off.",
+      "severity": "must"
+    },
+    {
+      "id": "outside-gate",
+      "rule": "Authorize inside the gate, then call Core outside the Durable Object concurrency gate. Never persist or log bearer or lease tokens.",
+      "severity": "must"
+    },
+    {
+      "id": "dry-run-preview",
+      "rule": "Dry-run never commits, dispatches, consumes budget or retries automatically.",
+      "severity": "must"
+    },
+    {
+      "id": "localized-errors",
+      "rule": "Relay v1 snake_case JSON. Map Core error codes to localized messages. Audit export may return CSV. URL-encode opaque IDs.",
+      "severity": "must"
+    },
+    {
+      "id": "older-core",
+      "rule": "If Core is missing, older or unreachable, discovery returns trust_guardrails null and operations return 503 unavailable. Existing Admin features keep working.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.trust.client.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["trust_guardrails.client"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/trust/capabilities", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/approvals", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/approvals/:id/approve", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/approvals/:id/deny", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/caps", "auth": "session" },
+        { "method": "PUT", "path": "/api/admin/trust/caps", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/usage", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/audit", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/audit/export", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/audit/:id/undo", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/leases", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/leases/verify", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/leases/:id/revoke", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/kill-switch", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/kill-switch/pause", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/kill-switch/resume", "auth": "session" },
+        { "method": "GET", "path": "/api/admin/trust/breakers", "auth": "session" },
+        { "method": "PUT", "path": "/api/admin/trust/breakers", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/breakers/:id/reset", "auth": "session" },
+        { "method": "POST", "path": "/api/admin/trust/dry-run", "auth": "session" }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.trust_guardrails.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "risk_tiers",
+        "approvals",
+        "hard_caps",
+        "audit",
+        "undo",
+        "scoped_leases",
+        "secret_redaction",
+        "kill_switch",
+        "dry_run",
+        "circuit_breakers"
+      ],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/trust/approvals" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/approve" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/deny" },
+        { "method": "GET", "path": "/api/trust/caps" },
+        { "method": "PUT", "path": "/api/trust/caps" },
+        { "method": "GET", "path": "/api/trust/usage" },
+        { "method": "GET", "path": "/api/trust/audit" },
+        { "method": "GET", "path": "/api/trust/audit/export" },
+        { "method": "POST", "path": "/api/trust/audit/:id/undo" },
+        { "method": "POST", "path": "/api/trust/leases" },
+        { "method": "POST", "path": "/api/trust/leases/verify" },
+        { "method": "POST", "path": "/api/trust/leases/:id/revoke" },
+        { "method": "GET", "path": "/api/trust/kill-switch" },
+        { "method": "POST", "path": "/api/trust/kill-switch/pause" },
+        { "method": "POST", "path": "/api/trust/kill-switch/resume" },
+        { "method": "GET", "path": "/api/trust/breakers" },
+        { "method": "PUT", "path": "/api/trust/breakers" },
+        { "method": "POST", "path": "/api/trust/breakers/:id/reset" },
+        { "method": "POST", "path": "/api/trust/dry-run" }
+      ],
+      "fallback_behavior": "When Core is unset or does not advertise a capability, Admin hides that control and returns unavailable. Licensing, billing and recovery continue."
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-installer",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Public stack-installer sign-in using RFC 8628 and an email code. Returns a license and a signed release. Must not reveal whether an address has an account.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep installer routes under /api/v1/installer and the /device page.",
+      "Customer installations that lack required settings return 404 INSTALLER_UNAVAILABLE."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "required-settings",
+      "rule": "Installer sign-in requires EMAIL, EMAIL_FROM, LICENSE_ED25519_PRIVATE_KEY, LICENSE_ED25519_PUBLIC_KEY and object storage. Missing any of these returns 404 INSTALLER_UNAVAILABLE.",
+      "severity": "must"
+    },
+    {
+      "id": "hash-only",
+      "rule": "Store only SHA-256 hashes of device codes, email codes and access tokens. Never put those secrets in the outbox, audit history or logs.",
+      "severity": "must"
+    },
+    {
+      "id": "no-account-oracle",
+      "rule": "POST device/code always returns the same success shape. Send mail only when the address has a tenant or a pending or approved waitlist entry. Pass a record to deliver so a failed send never stores the code.",
+      "severity": "must"
+    },
+    {
+      "id": "lifetimes",
+      "rule": "Device codes last 900 seconds, email codes 600 seconds with 5 attempts, access tokens 7200 seconds and package links 3600 seconds. Poll interval is 5 seconds. Device and email codes work once.",
+      "severity": "must"
+    },
+    {
+      "id": "rate-limits",
+      "rule": "Device start allows 20 per IP per 10 minutes. device/code allows 10 per IP per 10 minutes and 5 per email per hour. Approve and decline allow 30 per IP per 10 minutes.",
+      "severity": "must"
+    },
+    {
+      "id": "grant-license",
+      "rule": "GET grant requires a bearer token and target cloudflare or on-premise. No valid license returns no_license, a pending waitlist returns access_pending, and a license missing any product returns plan_incomplete. Recheck the address on every request.",
+      "severity": "must"
+    },
+    {
+      "id": "complete-release",
+      "rule": "A release needs version plus packages or images for admin, core, bots, pulse, vibe and command-center. Incomplete releases return 503 INSTALLER_RELEASE_UNAVAILABLE. Read release files outside the gate.",
+      "severity": "must"
+    },
+    {
+      "id": "signed-packages",
+      "rule": "Package downloads require a matching HMAC signature and unexpired expires query. Invalid or expired links return 403 INSTALLER_LINK_INVALID.",
+      "severity": "must"
+    },
+    {
+      "id": "audit-connected",
+      "rule": "A successful approve records installer.approve. Decline marks the device declined so the next poll returns access_denied.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.installer.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["installer.sign_in"],
+      "envelope": {
+        "success_fields": ["ok", "api_version", "data"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/device",
+          "auth": "none",
+          "notes": "HTML page. Optional code and lang query."
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device",
+          "auth": "none",
+          "request_fields": {
+            "client": { "type": "string", "required": true },
+            "language": { "type": "string" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/token",
+          "auth": "none",
+          "request_fields": { "device_code": { "type": "string", "required": true } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/code",
+          "auth": "none",
+          "request_fields": {
+            "user_code": { "type": "string", "required": true },
+            "email": { "type": "string", "required": true },
+            "cf-turnstile-response": { "type": "string" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/approve",
+          "auth": "none",
+          "request_fields": {
+            "user_code": { "type": "string", "required": true },
+            "code": { "type": "string", "required": true },
+            "cf-turnstile-response": { "type": "string" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/decline",
+          "auth": "none",
+          "request_fields": { "user_code": { "type": "string", "required": true } }
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/installer/grant",
+          "auth": "bearer"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/installer/packages/:file",
+          "auth": "none",
+          "notes": "Signed link. Response is application/gzip."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

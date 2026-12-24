@@ -1,0 +1,135 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-core-sso",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Optional Blasto Core OpenID Connect sign-in for Admin operators. Enabled only when CORE_SSO_URL is set. Replaces the local owner account.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Leave local owner authentication unchanged when CORE_SSO_URL is unset.",
+      "Keep SSO error codes SSO_EXPIRED, SSO_FAILED, SSO_MANAGED and SSO_UNAVAILABLE."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "optional-sso",
+      "rule": "Core sign-in runs only when CORE_SSO_URL is set. CORE_SSO_CLIENT_ID defaults to admin. CORE_SSO_CLIENT_SECRET is required for token calls. A Worker may use the CORE service binding.",
+      "severity": "must"
+    },
+    {
+      "id": "pkce-login",
+      "rule": "GET /api/auth/sso/login starts authorization code with PKCE S256, state and nonce. The blasto_sso_state cookie lasts 300 seconds.",
+      "severity": "must"
+    },
+    {
+      "id": "rs256-tokens",
+      "rule": "Accept only RS256 tokens signed by the Core key set for this issuer and client. Confirm nonce on the ID token.",
+      "severity": "must"
+    },
+    {
+      "id": "operator-only",
+      "rule": "Admit a Core user only when introspection shows core_role owner, or app_role admin or operator, or permissions admin:read, admin:operate or admin:admin. Otherwise return 403 Operator permission required in Blasto Core.",
+      "severity": "must"
+    },
+    {
+      "id": "session-recheck",
+      "rule": "Core sessions last 43200 seconds. Recheck introspection at most every 15 seconds before an operator request. An ended or demoted session returns 401. Unreachable Core returns 503 and keeps the session so nobody is admitted.",
+      "severity": "must"
+    },
+    {
+      "id": "no-local-session",
+      "rule": "While Core sign-in is on, refuse local owner sessions. Setup and TOTP routes return 409 SSO_MANAGED.",
+      "severity": "must"
+    },
+    {
+      "id": "calls-outside-gate",
+      "rule": "Keep calls to Core outside the Durable Object concurrency gate. Work passed to run must not throw.",
+      "severity": "must"
+    },
+    {
+      "id": "logout-and-backchannel",
+      "rule": "Logout revokes the Core session in the background and returns logout_url. Back-channel logout accepts a logout+jwt and ends every local session for that Core sid.",
+      "severity": "must"
+    },
+    {
+      "id": "no-secret-logs",
+      "rule": "Never log tokens, passwords or the client secret.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.auth.core-sso.v1",
+      "api_version": "1",
+      "capabilities": ["auth.core_sso"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/login",
+          "auth": "none",
+          "notes": "302 to Core /authorize. Present only when CORE_SSO_URL is set."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/callback",
+          "auth": "none",
+          "notes": "Requires the state cookie. Success is 302 to /. Errors return localized HTML."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sso/backchannel-logout",
+          "auth": "none",
+          "request_fields": { "logout_token": { "type": "string", "required": true } },
+          "notes": "Form or JSON. Authenticated by the Core logout token."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/login",
+          "auth": "none",
+          "notes": "When SSO is on, exchanges a Core password grant and still requires operator permission."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/logout",
+          "auth": "session",
+          "response_fields": {
+            "authenticated": { "type": "boolean" },
+            "logout_url": { "type": "string" }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.oidc.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "GET", "path": "/authorize" },
+        { "method": "GET", "path": "/logout" },
+        { "method": "GET", "path": "/.well-known/jwks.json" },
+        { "method": "POST", "path": "/token" },
+        { "method": "POST", "path": "/introspect" },
+        { "method": "POST", "path": "/revoke" }
+      ],
+      "fallback_behavior": "When CORE_SSO_URL is unset, Admin uses the local owner account and never calls Core for sign-in."
+    }
+  ]
+}

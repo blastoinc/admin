@@ -1,0 +1,128 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-admin-recovery",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Append-only SQLite migrations, snapshots, crash watchdog and rollback for Blasto Admin. Public health reports recovery state. Other recovery routes require the owner.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "2026-12-22",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep recovery API version 2026-12-22 and Unix millisecond timestamps.",
+      "Migrations stay append-only so old readers still work after a data rollback."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "boot-migrations",
+      "rule": "Apply pending migrations on first use after startup. Each pending batch takes a pre-migration snapshot and runs in a synchronous transaction.",
+      "severity": "must"
+    },
+    {
+      "id": "checksum-history",
+      "rule": "Refuse a checksum, name or history mismatch with 409. A held migration lease returns 423. dry_run validates pending SQL in a transaction that rolls back.",
+      "severity": "must"
+    },
+    {
+      "id": "snapshot-contents",
+      "rule": "Snapshots capture tenants, licenses, redeem codes, billing including deals, and audit history. Owner credentials, sessions, signing material, email outbox and migration history stay in place.",
+      "severity": "must"
+    },
+    {
+      "id": "signup-survives-rollback",
+      "rule": "License snapshot rollback must not erase signup invites, waitlist entries or installer device state.",
+      "severity": "must"
+    },
+    {
+      "id": "crash-watchdog",
+      "rule": "Three owner-reported crashes for one component within five minutes trigger safe mode and automatic rollback to the last known good snapshot.",
+      "severity": "must"
+    },
+    {
+      "id": "safe-mode-writes",
+      "rule": "In safe mode, non-GET requests return 503 Blasto Admin is in safe mode. Snapshot promotion is refused until Validate and Resume succeeds.",
+      "severity": "must"
+    },
+    {
+      "id": "unverified-copy",
+      "rule": "When automatic rollback replaces live data that differs from the snapshot, first save an unverified copy that is not marked last known good.",
+      "severity": "must"
+    },
+    {
+      "id": "no-release-deploy",
+      "rule": "The dashboard reports unknown health for external components without reports and does not deploy releases.",
+      "severity": "must"
+    },
+    {
+      "id": "resume-rechecks",
+      "rule": "Validate and Resume rechecks migration checksums, applies pending steps and resets the watchdog.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "admin.recovery.v1",
+      "api_version": "2026-12-22",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "component_auto_updates",
+        "versioned_migrations",
+        "crash_recovery_rollback"
+      ],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "error", "message", "locale"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "2026-12-22"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "none",
+          "response_fields": {
+            "schema_version": { "type": "integer" },
+            "safe_mode": { "type": "boolean" },
+            "recovery_status": { "type": "string" },
+            "last_known_good_snapshot": { "type": "string" }
+          }
+        },
+        { "method": "GET", "path": "/api/migrations/status", "auth": "session" },
+        {
+          "method": "POST",
+          "path": "/api/migrations/run",
+          "auth": "session",
+          "request_fields": { "dry_run": { "type": "boolean" } }
+        },
+        { "method": "GET", "path": "/api/recovery/snapshots", "auth": "session" },
+        {
+          "method": "POST",
+          "path": "/api/recovery/snapshots",
+          "auth": "session",
+          "request_fields": { "label": { "type": "string" } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/rollback",
+          "auth": "session",
+          "request_fields": { "snapshot_id": { "type": "string" } }
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/crash-report",
+          "auth": "session",
+          "request_fields": { "component": { "type": "string" } }
+        },
+        { "method": "GET", "path": "/api/updates/components", "auth": "session" }
+      ]
+    }
+  ],
+  "consumes": []
+}
