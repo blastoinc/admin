@@ -8,6 +8,7 @@ import { errorMessage, translate } from "./i18n.ts";
 import { DEFAULT_LANGUAGE, negotiatedLanguage } from "./languages.ts";
 import { decode, encode } from "./licensing.ts";
 import { checksum } from "./migrations.ts";
+import { authCardStyles, authErrorStyles, pageStart, themeScriptSource } from "./page-shell.ts";
 
 export interface SsoConfig {
   CORE_SSO_URL?: string;
@@ -16,12 +17,15 @@ export interface SsoConfig {
   CORE?: Fetcher;
 }
 export type Run = <T>(fn: () => Promise<T>) => Promise<T>;
+const themes = ["system", "light", "dark"] as const;
+type Theme = typeof themes[number];
 type User = {
   sub: string;
   username: string | null;
   email: string | null;
   role: string | null;
   permissions: string[];
+  theme_preference?: Theme;
 };
 type Session = User & { core_sid: string; until: number; checked_at: number };
 export type CoreSession = Session & { key: string };
@@ -44,8 +48,9 @@ const cookie = (request: Request, name: string) =>
     .find((part) => part.startsWith(name + "="))?.slice(name.length + 1);
 const stateCookie = (value: string, secure: boolean) =>
   `${stateName}=${value}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${value ? 300 : 0}${secure ? "; Secure" : ""}`;
-const publicUser = ({ sub, username, email, role, permissions }: User): User =>
-  ({ sub, username, email, role, permissions });
+const themeOf = (value: unknown) => themes.find((theme) => theme === value);
+const publicUser = ({ sub, username, email, role, permissions, theme_preference }: User): User =>
+  ({ sub, username, email, role, permissions, ...(theme_preference && { theme_preference }) });
 const revokedKey = (sid: string) => "revoked_sid:" + sid;
 
 function coreUrl(env: SsoConfig) {
@@ -76,21 +81,9 @@ function audit(store: KeyValues, action: string, id: string) {
   store.put("audit:" + created_at + crypto.randomUUID(), { created_at, action, id });
 }
 
-/** A request to Core. Passing fields makes it an authenticated form POST. */
-async function call(env: SsoConfig, path: string, fields?: Record<string, string>) {
+async function send(env: SsoConfig, path: string, init: RequestInit) {
   const url = coreUrl(env) + path;
-  const init: RequestInit = {
-    redirect: "manual",
-    signal: AbortSignal.timeout(8000),
-    ...(fields && {
-      method: "POST",
-      body: new URLSearchParams({
-        client_id: clientId(env),
-        ...(env.CORE_SSO_CLIENT_SECRET && { client_secret: env.CORE_SSO_CLIENT_SECRET }),
-        ...fields,
-      }),
-    }),
-  };
+  init = { redirect: "manual", signal: AbortSignal.timeout(8000), ...init };
   try {
     const response = await (env.CORE ? env.CORE.fetch(new Request(url, init)) : fetch(url, init));
     const data: Body = (await response.json<Body>().catch(() => null)) ?? {};
@@ -99,6 +92,16 @@ async function call(env: SsoConfig, path: string, fields?: Record<string, string
     throw new Failure("SSO_UNAVAILABLE", 503);
   }
 }
+/** A request to Core. Passing fields makes it an authenticated form POST. */
+const call = (env: SsoConfig, path: string, fields?: Record<string, string>) =>
+  send(env, path, fields ? {
+    method: "POST",
+    body: new URLSearchParams({
+      client_id: clientId(env),
+      ...(env.CORE_SSO_CLIENT_SECRET && { client_secret: env.CORE_SSO_CLIENT_SECRET }),
+      ...fields,
+    }),
+  } : {});
 
 let jwks: { url: string; keys: Jwk[]; at: number } | undefined;
 async function signingKey(env: SsoConfig, kid: unknown) {
@@ -160,6 +163,7 @@ async function introspect(env: SsoConfig, sid: string, sub: string) {
     email: text(data.email),
     role: text(data.app_role) ?? text(data.core_role),
     permissions,
+    theme_preference: themeOf(data.theme_preference),
   };
   const operator = data.core_role === "owner" ||
     data.app_role === "admin" || data.app_role === "operator" ||
@@ -251,35 +255,21 @@ export async function handleCallback(
     response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } });
     response.headers.append("Set-Cookie", sessionCookie(id, secure));
   } catch (error) {
-    response = problem(request, env, origin, error);
+    response = await problem(request, env, origin, error);
   }
   response.headers.append("Set-Cookie", stateCookie("", secure));
   return response;
 }
-function problem(request: Request, env: SsoConfig, origin: string, error: unknown) {
+async function problem(request: Request, env: SsoConfig, origin: string, error: unknown) {
   const { message, status } = error instanceof Failure ? error : new Failure("Internal error", 500);
   const lang = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
   // Core would sign the same account in again, so offer to leave it.
   const [href, label] = message === operatorRequired
     ? [logoutUrl(env, origin), translate(lang, "ssoSwitch")]
     : [ssoPath + "login", translate(lang, "ssoRetry")];
-  const body = `<!doctype html>
-<html lang="${lang}" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Blasto Admin</title>
+  const body = `${pageStart(lang, "Blasto Admin", '<meta name="robots" content="noindex">')}
 <style>
-:root { color-scheme: light dark; --bg: #f7f6f2; --card: #fffefa; --ink: #272420; --line: #e3dfd6; --accent: #ad4828; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #1f1e1d; --card: #282725; --ink: #f7f6f2; --line: #44413d; --accent: #f29a75; }
-}
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
-main { width: min(440px, 92vw); margin: 12vh auto; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 15px; }
-h1 { font-size: 28px; margin: 0 0 8px; }
-.auth-error { display: flex; align-items: flex-start; gap: 12px; margin: 18px 0; padding: 16px 18px; border: 3px solid #7f1d1d; border-radius: 12px; background: #b91c1c; color: #fff; font-size: 18px; font-weight: 700; line-height: 1.35; box-shadow: 0 0 0 3px #fecaca; }
-.auth-error svg { width: 28px; height: 28px; flex: 0 0 28px; }
-.auth-error strong, .auth-error p { color: #fff; }
-.auth-error strong { display: block; font-size: 18px; font-weight: 800; }
-.auth-error p { margin: 6px 0 0; font-size: 16px; font-weight: 700; }
-a { color: var(--accent); font-weight: 700; }
-</style></head><body><main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p>${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main></body></html>`;
+${authCardStyles}${authErrorStyles}</style></head><body><main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p class="auth-error-text">${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main></body></html>`;
   return new Response(body, {
     status,
     headers: {
@@ -287,7 +277,8 @@ a { color: var(--accent); font-weight: 700; }
       "Content-Language": lang,
       "Content-Type": "text/html;charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "default-src 'none'; script-src " + await themeScriptSource() +
+        "; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },
   });
 }
@@ -345,6 +336,36 @@ export async function validateSession(
     store.put(key, { ...saved, ...found.user, checked_at: Date.now() });
     return true;
   });
+}
+/**
+ * Reads or saves the theme on the Core profile of this operator. Local accounts have no Core profile,
+ * and an older or unreachable Core must not break the page, so both report synced: false and the
+ * browser keeps its own copy.
+ */
+export async function profileTheme(
+  store: KeyValues, session: CoreSession | undefined, env: SsoConfig, value: unknown, run = direct,
+) {
+  const theme = themeOf(value);
+  check(value === undefined || theme, "Expected system, light, dark");
+  const { ok, data } = session
+    ? await send(env, "/api/profile/theme", {
+        method: theme ? "PUT" : "GET",
+        headers: {
+          Authorization: "Bearer " + session.core_sid,
+          ...(theme && { "Content-Type": "application/json" }),
+        },
+        ...(theme && { body: JSON.stringify({ theme_preference: theme }) }),
+      }).catch(() => ({ ok: false, data: {} as Body }))
+    : { ok: false, data: {} as Body };
+  const saved = theme ?? themeOf(data.theme_preference);
+  const synced = ok && data.ok !== false && !!saved;
+  if (session && synced)
+    await run(async () => {
+      // The next page load reads the session, which is only confirmed with Core every 15 seconds.
+      const current = store.get<Session>(session.key);
+      if (current) store.put(session.key, { ...current, theme_preference: saved });
+    });
+  return reply({ theme_preference: saved ?? null, synced });
 }
 /** Replaces `authenticate` inside the gate. `recheck` asks the caller to validate, then try again. */
 export async function authorize(store: KeyValues, request: Request, action: string) {

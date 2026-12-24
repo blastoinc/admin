@@ -1,406 +1,24 @@
 import { appSwitcherScript, appSwitcherStyles } from "./app-switcher-ui.ts";
+import { blastoUiScript } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
+import { pageStart } from "./page-shell.ts";
+import { dashboardStyles } from "./ui-styles.ts";
 import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
 
 export function renderHtml(language: Language, negotiated: boolean, siteKey = "") {
-  return String.raw`<!doctype html>
-<html lang="${language}" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blasto Admin</title>
+  return String.raw`${pageStart(language, "Blasto Admin")}
 <style>
-:root {
-  color-scheme: light dark;
-  --bg: #f7f6f2;
-  --card: #fffefa;
-  --accent: #ad4828;
-  --ink: #272420;
-  --muted: #706b61;
-  --line: #e3dfd6;
-  --good: #287154;
-  --soft: color-mix(in srgb, var(--accent) 10%, var(--card));
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1f1e1d;
-    --card: #282725;
-    --accent: #f29a75;
-    --ink: #f7f6f2;
-    --muted: #bdb6aa;
-    --line: #44413d;
-    --good: #89d5ac;
-  }
-}
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font:
-    14px/1.5 system-ui,
-    sans-serif;
-}
-header,
-.row,
-nav,
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-header {
-  border-bottom: 1px solid var(--line);
-  background: var(--card);
-  padding: 17px 5%;
-  justify-content: space-between;
-}
-.brand {
-  font-weight: 750;
-  font-size: 19px;
-  letter-spacing: -0.7px;
-}
-.brand svg {
-  width: 34px;
-  height: 34px;
-  color: #ad4828;
-}
-nav {
-  gap: 3px;
-}
-nav button {
-  background: none;
-  border-color: transparent;
-  color: var(--muted);
-}
-nav .selected,
-.tag {
-  background: var(--soft);
-  color: var(--accent);
-}
-main {
-  width: min(1280px, 92%);
-  margin: 44px auto;
-}
-h1,
-h2,
-p {
-  margin: 0;
-}
-h1 {
-  font-size: 32px;
-  letter-spacing: -1.4px;
-}
-h2 {
-  font-size: 18px;
-  letter-spacing: -0.45px;
-}
-small,
-p,
-.muted {
-  color: var(--muted);
-}
-small {
-  font-size: 12px;
-  display: block;
-}
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-  background: var(--card);
-  border: 1px solid var(--line);
-  padding: 10px 13px;
-  border-radius: 8px;
-  max-width: 100%;
-}
-button {
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-}
-button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-button:disabled {
-  opacity: 0.5;
-}
-.primary,
-.primary:hover {
-  color: var(--card);
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.spread {
-  justify-content: space-between;
-}
-.cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-  margin: 28px 0;
-}
-article,
-dialog,
-.panel {
-  border: 1px solid var(--line);
-  background: var(--card);
-  border-radius: 15px;
-  box-shadow: 0 2px 4px #31170005;
-}
-article {
-  padding: 21px;
-}
-article strong {
-  font-size: 36px;
-  letter-spacing: -1.5px;
-  display: block;
-  margin-top: 12px;
-}
-article svg {
-  width: 32px;
-  height: 32px;
-  padding: 6px;
-  border-radius: 9px;
-  background: var(--soft);
-  color: var(--accent);
-}
-.panel {
-  overflow: hidden;
-  margin: 20px 0;
-}
-.pad {
-  padding: 20px 23px;
-}
-.scroll {
-  overflow: auto;
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-  white-space: nowrap;
-  text-align: left;
-}
-td,
-th {
-  padding: 16px 20px;
-  border-top: 1px solid var(--line);
-}
-th {
-  font-size: 11px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--muted);
-  background: color-mix(in srgb, var(--bg) 65%, var(--card));
-}
-td button {
-  padding: 6px 9px;
-  font-size: 12px;
-  margin: 2px;
-}
-.tag {
-  font-size: 12px;
-  display: inline-block;
-  padding: 4px 10px;
-  border-radius: 20px;
-  font-weight: 600;
-  text-transform: capitalize;
-}
-.active {
-  color: var(--good);
-  background: color-mix(in srgb, var(--good) 11%, var(--card));
-}
-.empty {
-  text-align: center;
-  padding: 56px 10px;
-  border-top: 1px solid var(--line);
-}
-dialog,
-.auth {
-  width: min(440px, 92vw);
-  padding: 28px;
-  color: inherit;
-}
-dialog::backdrop {
-  background: #21170d60;
-  backdrop-filter: blur(3px);
-}
-.auth {
-  margin: 12vh auto;
-}
-.auth h1 {
-  margin-top: 28px;
-}
-label {
-  display: block;
-  margin: 15px 0;
-  font-weight: 550;
-  font-size: 13px;
-}
-input:not([type="checkbox"]),
-select,
-textarea {
-  display: block;
-  width: 100%;
-  margin-top: 5px;
-  font-weight: 400;
-  font-size: 14px;
-}
-input[type="search"] {
-  width: 255px;
-  margin: 0;
-}
-input[type="checkbox"] {
-  accent-color: var(--accent);
-}
-form button.primary {
-  width: 100%;
-  margin-top: 10px;
-  padding: 12px;
-}
-pre,
-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-pre {
-  background: var(--bg);
-  padding: 14px;
-}
-output {
-  color: var(--accent);
-  display: block;
-  margin-top: 10px;
-}
-#toast {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--ink);
-  color: var(--bg);
-  padding: 12px 22px;
-  border-radius: 9px;
-}
-#toast:empty {
-  display: none;
-}
-@media (max-width: 900px) {
-  .cards {
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-  nav {
-    order: 3;
-    width: 100%;
-    flex-wrap: nowrap;
-    overflow: auto;
-    white-space: nowrap;
-  }
-  main {
-    margin: 24px auto;
-  }
-  article {
-    padding: 13px;
-  }
-  article svg {
-    display: none;
-  }
-  .pad {
-    padding: 15px;
-  }
-  .row {
-    gap: 6px;
-  }
-  button {
-    padding: 9px;
-  }
-  .cards {
-    margin: 18px 0;
-  }
-}
-.link {
-  padding: 0;
-  margin: 0;
-  border: 0;
-  font-size: 14px;
-}
-.link:hover {
-  text-decoration: underline;
-}
-fieldset {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  margin: 10px 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-fieldset label {
-  margin: 4px;
-}
-summary {
-  cursor: pointer;
-}
-dialog {
-  max-height: 90vh;
-}
-nav button {
-  white-space: nowrap;
-}
-#language { width: auto; margin: 0; cursor: pointer; }
-.auth #language { margin: 12px 0; }
-#estimate:empty { display: none; }
-.cf-turnstile { margin: 12px 0; }
-.auth-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  margin: 18px 0 8px;
-  padding: 16px 18px;
-  border: 3px solid #7f1d1d;
-  border-radius: 12px;
-  background: #b91c1c;
-  color: #fff;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.35;
-  box-shadow: 0 0 0 3px #fecaca;
-}
-.auth-error[hidden] { display: none; }
-.auth-error svg {
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-}
-.auth-error strong,
-.auth-error .auth-error-text,
-.auth-error p,
-.auth-error span {
-  color: #fff;
-}
-.auth-error strong {
-  display: block;
-  font-size: 18px;
-  font-weight: 800;
-}
-.auth-error .auth-error-text,
-.auth-error p {
-  display: block;
-  margin: 6px 0 0;
-  font-size: 16px;
-  font-weight: 700;
-}
-.auth form output { display: none; }
+${dashboardStyles}
 ${trustStyles}
 ${appSwitcherStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
-<div id="root"></div><dialog id="modal"></dialog><div role="status" id="toast"></div>
+<div id="root"></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog>
+<div id="blasto-toasts" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
+<script data-blasto-ui>
+${blastoUiScript}</script>
 <script>
 const $ = (s) => document.querySelector(s),
   root = $("#root"),
@@ -421,10 +39,12 @@ function setLanguage(language) {
   document.documentElement.dir = "ltr";
   locale = locales[lang];
   timestamp = new Intl.DateTimeFormat(locale, ${JSON.stringify(timestampOptions)});
+  BlastoUI.setStrings(Object.fromEntries(Object.keys(catalogs.en)
+    .filter((key) => key.startsWith("ui.")).map((key) => [key.slice(3), t(key)])));
   updateLabels();
 }
 function switcher() {
-  return '<select id="language" aria-label="' + t("language") + '">' +
+  return '<select id="language" class="language" aria-label="' + t("language") + '">' +
     Object.keys(locales).map(k => '<option lang="' + k + '" value="' + k + '"' +
       (lang === k ? " selected" : "") + '>' + t(k) + '</option>').join("") + '</select>';
 }
@@ -432,13 +52,11 @@ document.onchange = (event) => {
   if (event.target.id !== "language") return trustChange(event.target);
   setLanguage(event.target.value);
   document.cookie = "blasto_locale=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax";
-  $("#toast").textContent = "";
-  return display().catch((error) => {
-    if (!security?.authenticated) showAuthError(errorText(error));
-    else toast(t("requestFailed"));
-  });
+  clearToasts();
+  if (security?.authenticated) return refresh();
+  return display().catch((error) => showAuthError(errorText(error)));
 };
-const adminIcon = '<svg width="20" height="20" aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>';
+const adminIcon = '<svg aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>';
 const brand = '<div class="brand">' + adminIcon + 'Blasto Admin</div>';
 const esc = (x) =>
   String(x ?? "")
@@ -464,12 +82,70 @@ let current = 0,
   licenses = [],
   tenants = [],
   codes = [],
-  timer,
   query = "";
-function toast(s) {
-  $("#toast").textContent = s;
-  clearTimeout(timer);
-  timer = setTimeout(() => ($("#toast").textContent = ""), 3500);
+const toast = (message, kind = "success", action) => BlastoUI.toast(message, { kind, action });
+const clearToasts = () => $("#blasto-toasts")?.replaceChildren?.();
+// Failures of a page load or refresh. Failures of an action show next to its button instead.
+const toastError = (error, retry) =>
+  toast(errorText(error), "error", retry && { label: t("ui.retry"), onClick: retry });
+
+/**
+ * Runs a request under the shared button states. The task only does the work, so Retry repeats
+ * nothing else. Message and done follow a success, and done must not throw.
+ */
+async function perform(button, task, { pending, success, message, done, errorBox, onError, resetMs } = {}) {
+  let after;
+  const options = {
+    pendingLabel: pending && t(pending), successLabel: success && t(success), errorBox, onError, resetMs,
+    onSuccess(value) { after = done?.(value); },
+  };
+  const result = await BlastoUI.runAction(button, async () => {
+    try {
+      const value = await task();
+      options.toast = typeof message === "function" ? message(value) : message && t(message);
+      return value;
+    } catch (error) {
+      throw Object.assign(new Error(errorText(error)), { status: error?.status });
+    }
+  }, options);
+  await after;
+  return result;
+}
+/** Draws the current page again and shows that it is loading. */
+async function refresh() {
+  root.ariaBusy = "true";
+  try {
+    await render();
+  } catch (error) {
+    toastError(error, refresh);
+  } finally {
+    root.ariaBusy = "false";
+  }
+}
+globalThis.addEventListener?.("unhandledrejection", (event) => toastError(event.reason));
+
+let themeChosen = false;
+/** Saves a choice from Appearance to the Core profile. This browser has already applied and kept it. */
+async function saveTheme(theme_preference) {
+  themeChosen = true;
+  if (!security?.authenticated) return;
+  let synced = !security.sso_enabled;
+  try {
+    synced ||= (await api("profile/theme", { theme_preference }, "PUT")).synced;
+  } catch {}
+  if (BlastoUI.getPreference() !== theme_preference) return;
+  clearToasts();
+  if (synced) toast(t("themeSaved"));
+  else toast(t("themeLocal"), "info");
+}
+/** The Core profile wins over this browser unless the operator has just picked a theme. */
+async function loadTheme() {
+  if (!security.authenticated || !security.sso_enabled) return;
+  let saved = security.user?.theme_preference;
+  try {
+    saved ??= (await api("profile/theme")).theme_preference;
+  } catch {}
+  if (saved && !themeChosen) BlastoUI.initTheme({ profilePreference: saved });
 }
 async function api(path, body, method, headers = {}, csv = false) {
   const r = await fetch("/api/" + path, {
@@ -482,21 +158,21 @@ async function api(path, body, method, headers = {}, csv = false) {
   if (!r.ok) {
     if ((r.status === 401 || r.status === 402) && security?.authenticated) clearApps();
     if (r.status === 401 && !data.code && security?.authenticated) location.reload();
-    throw new ApiError(data.message || t("requestFailed"));
+    throw Object.assign(new ApiError(data.message || t("requestFailed")), { status: r.status });
   }
   if ((body || method === "DELETE") &&
       (/^admin\/(tenants|licenses)(\/|$)/.test(path) || path === "recovery/rollback")) clearApps();
   return data;
 }
 const admin = (p, b, m) => api("admin/" + p, b, m);
-const btn = (label, act, primary = false) =>
-  '<button type="button" data-act="' +
-  act +
-  '" class="' +
-  (primary ? "primary" : "") +
-  '">' +
-  label +
-  "</button>";
+/** Kind is true for the primary action, or the name of another button variant. */
+const btn = (label, act, kind) =>
+  '<button type="button" data-act="' + act + '" class="btn btn-' +
+  (kind === true ? "primary" : kind || "secondary") + '">' + label + "</button>";
+const group = (...buttons) => {
+  const content = buttons.filter(Boolean).join("");
+  return content && '<div class="action-group">' + content + "</div>";
+};
 const field = (label, name, type = "text", attrs = "required") =>
   "<label>" + label + '<input name="' + name + '" type="' + type + '" ' + attrs + "></label>";
 const otp = () =>
@@ -507,7 +183,8 @@ const otp = () =>
     'required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"',
   );
 const form = (body, label) =>
-  "<form>" + body + '<output></output><button class="primary">' + label + "</button></form>";
+  "<form>" + body + '<div class="form-actions"><button class="btn btn-primary primary">' + label +
+  '</button><span class="form-status" role="status"></span></div><output></output></form>';
 class ApiError extends Error {}
 function errorText(error) {
   if (error instanceof ApiError) return error.message;
@@ -521,10 +198,7 @@ function authErrorBanner() {
 }
 function showAuthError(message) {
   const banner = $("#login-error");
-  if (!banner) {
-    toast(message);
-    return;
-  }
+  if (!banner) return toast(message, "error");
   banner.hidden = false;
   const text = banner.querySelector?.(".auth-error-text");
   if (text) text.textContent = message;
@@ -552,42 +226,69 @@ function mountTurnstile(form, action) {
   host.className = "cf-turnstile";
   host.dataset.sitekey = turnstileSiteKey;
   host.dataset.action = action;
-  form.insertBefore(host, form.querySelector("button.primary"));
+  form.insertBefore(host, form.querySelector(".form-actions"));
   const render = () => {
     turnstileId = window.turnstile.render(host, { sitekey: turnstileSiteKey, action });
   };
   if (window.turnstile) render();
   else document.querySelector('script[src*="turnstile"]').addEventListener("load", render, { once: true });
 }
-function submit(fn) {
-  const f = modal.open ? modal.querySelector("form") : $("form");
-  f.onsubmit = async (e) => {
+/**
+ * Connects the open form. Dialog forms that save track unsaved changes and close after a success.
+ * Keep leaves the dialog open. Failed sign-ins use the banner of the card.
+ */
+function submit(task, { keep = false, ...options } = {}) {
+  const dialog = modal.open;
+  const f = dialog ? modal.querySelector("form") : $("form");
+  const status = (state) => { if (dialog && !keep) BlastoUI.setFormDirty(f, state); };
+  f.oninput = () => status("dirty");
+  f.onsubmit = (e) => {
     e.preventDefault();
-    const button = f.querySelector(".primary");
-    button.disabled = true;
-    try {
-      if (!modal.open) clearAuthError();
-      await fn(Object.fromEntries(new FormData(f)));
-    } catch (error) {
-      if (!modal.open && $("#login-error")) showAuthError(errorText(error));
-      else f.querySelector("output").textContent = errorText(error);
-      resetTurnstile();
-    } finally {
-      button.disabled = false;
-    }
+    if (!dialog) clearAuthError();
+    return perform(f.querySelector(".primary"), async () => {
+      status("saving");
+      const value = await task(Object.fromEntries(new FormData(f)));
+      status("clean");
+      if (dialog && !keep && f.isConnected) closeModal();
+      return value;
+    }, {
+      pending: "ui.saving", ...options, errorBox: f.querySelector("output"),
+      onError(error) {
+        status("error");
+        if (!dialog) showAuthError(error.message);
+        resetTurnstile();
+      },
+    });
   };
 }
 function show(title, body) {
   modal.innerHTML =
-    '<div class="row spread"><h2>' + title + "</h2>" + btn(t("close"), "close") + "</div>" + body;
+    '<div class="sheet-head"><h2 id="modal-title">' + title + "</h2>" + btn(t("close"), "close", "ghost") + "</div>" + body;
   modal.showModal();
 }
+function closeModal() {
+  modal.close();
+  modal.replaceChildren();
+}
+function leaveModal() {
+  const f = modal.querySelector("form");
+  if (f?.dataset?.formState && !["clean", "saving"].includes(f.dataset.formState)) {
+    if (!confirm(t("discardChanges"))) return;
+    BlastoUI.setFormDirty(f, "clean");
+  }
+  closeModal();
+}
+modal.oncancel = (event) => {
+  event.preventDefault();
+  leaveModal();
+};
 async function start() {
   try {
     security = await api("auth/session");
+    loadTheme();
+    if (security.authenticated) return await refresh();
     await display();
   } catch (error) {
-    if (security?.authenticated) throw error;
     security ??= { authenticated: false, setup_required: false, totp_enabled: false, sso_enabled: false };
     try {
       await display();
@@ -632,11 +333,10 @@ async function display() {
       ) +
       "</section>";
     mountTurnstile($("form"), setup ? "setup" : "login");
-    submit(async (b) => {
+    submit((b) => {
       b.totp = b.code;
-      await api("auth/" + (setup ? "setup" : "login"), b);
-      await start();
-    });
+      return api("auth/" + (setup ? "setup" : "login"), b);
+    }, { pending: setup ? "ui.working" : "signingIn", done: start });
   } else await render();
 }
 function date(value) {
@@ -649,13 +349,29 @@ function localInput(value) {
   const d = new Date(value);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, -1);
 }
-const badge = (x) => '<span class="tag ' + esc(x) + '">' + esc(t(x)) + "</span>";
+const pillKinds = {
+  success: "active approved sent healthy current applied completed monitoring read allow lastValid",
+  info: "trial comped running",
+  queued: "pending outbox",
+  warning: "suspended suspended_unpaid paused held degraded write_reversible approval_required exhausted alert",
+  danger: "revoked expired declined denied deny failed safe_mode crash_loop high_risk frozen open",
+};
+const pill = (text, value) => {
+  const kind = Object.keys(pillKinds).find((k) => pillKinds[k].split(" ").includes(value)) || "neutral";
+  return '<span class="pill pill-' + kind + '">' + text + "</span>";
+};
+const badge = (x) => pill(esc(t(x)), x);
+const strip = (state, summary) => '<div class="status-strip" role="status">' + badge(state) +
+  '<span class="status-strip-summary">' + summary + "</span></div>";
+// Phones show each row as a card. The roles keep it a table for screen readers.
 function table(headers, rows, empty) {
   return rows.length
-    ? '<div class="scroll"><table><thead><tr>' +
-        headers.map((x) => "<th>" + x + "</th>").join("") +
-        "</tr></thead><tbody>" +
-        rows.map((r) => "<tr>" + r.map((x) => "<td>" + x + "</td>").join("") + "</tr>").join("") +
+    ? '<div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row">' +
+        headers.map((x) => '<th role="columnheader">' + x + "</th>").join("") +
+        '</tr></thead><tbody role="rowgroup">' +
+        rows.map((r) => '<tr role="row">' + r.map((x, i) =>
+          '<td role="cell" data-label="' + headers[i].replaceAll('"', "&quot;") + '"><div class="cell">' + x + "</div></td>").join("") +
+          "</tr>").join("") +
         "</tbody></table></div>"
     : '<div class="empty muted">' + empty + "</div>";
 }
@@ -674,7 +390,7 @@ function rows() {
           .includes(query.toLowerCase()),
       )
       .map(([tenant, l]) => {
-        const action = (label, a) => btn(label, a + ":" + l.id);
+        const action = (label, a, kind) => btn(label, a + ":" + l.id, kind);
         return [
           '<button class="link" data-act="tenant:' +
             tenant.id +
@@ -687,14 +403,15 @@ function rows() {
           badge(l?.status || tenant.status),
           l ? date(l.expires_at) : "-",
           l
-            ? (l.plan === "trial" && ["active", "expired"].includes(l.status)
-                ? action(t("days", { n: 14 }), "14") + action(t("days", { n: 30 }), "30")
-                : "") +
-              (l.status === "active" || l.status === "expired"
-                ? action(t("suspend"), "suspended")
-                : action(t("restore"), "active")) +
-              (l.status !== "revoked" ? action(t("revoke"), "revoked") : "") +
-              action(t("copyKey"), "key")
+            ? group(
+                l.plan === "trial" && ["active", "expired"].includes(l.status) &&
+                  action(t("days", { n: 14 }), "14") + action(t("days", { n: 30 }), "30"),
+                l.status === "active" || l.status === "expired"
+                  ? action(t("suspend"), "suspended")
+                  : action(t("restore"), "active"),
+                action(t("copyKey"), "key"),
+                l.status !== "revoked" && action(t("revoke"), "revoked", "danger"),
+              )
             : "-",
         ];
       }),
@@ -738,9 +455,9 @@ async function render() {
           ([label, value, path]) =>
             '<article><div class="row spread muted">' +
             label +
-            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+            '<span class="icon-badge"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
             path +
-            '"/></svg></div><strong>' +
+            '"/></svg></span></div><strong>' +
             value +
             "</strong></article>",
         )
@@ -761,7 +478,7 @@ async function render() {
         c.redemptions_count + " / " + c.max_redemptions,
         date(c.expires_at),
         badge(c.available ? "active" : "inactive"),
-        btn(t("copy"), "copy:" + c.id) + btn(t("delete"), "delete:" + c.id),
+        group(btn(t("copy"), "copy:" + c.id), btn(t("delete"), "delete:" + c.id, "danger")),
       ]),
       t("noCodes"),
     );
@@ -777,8 +494,8 @@ async function render() {
         return [
           "<code>" + esc(c.code) + "</code><small>" + esc(c.note) + "</small>",
           c.uses_count + " / " + c.max_uses, date(c.expires_at), badge(status),
-          btn(t("copy"), "copySignup") +
-            (c.revoked_at ? "" : btn(t("revoke"), "revokeSignup:" + c.id)),
+          group(btn(t("copy"), "copySignup"),
+            !c.revoked_at && btn(t("revoke"), "revokeSignup:" + c.id, "danger")),
         ];
       }), t("noInvites"),
     );
@@ -789,8 +506,8 @@ async function render() {
       requests.map(r => [
         esc(r.name), esc(r.email), esc(r.company), esc(r.use_case), badge(r.status),
         r.status === "pending"
-          ? btn(t("approveInvite"), "approveSignup:" + r.id, true) + btn(t("decline"), "declineSignup:" + r.id)
-          : r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" + btn(t("copy"), "copySignup") : "",
+          ? group(btn(t("approveInvite"), "approveSignup:" + r.id, true), btn(t("decline"), "declineSignup:" + r.id, "danger"))
+          : r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" + group(btn(t("copy"), "copySignup")) : "",
       ]), t("noRequests"),
     );
   } else if (tab === 2) {
@@ -820,8 +537,8 @@ async function render() {
     }
     content =
       '<div class="pad"><h2>' + t("adminSchema", { version: status.schema_version }) +
-      '</h2><p>' + t("watchdog") + " · " + badge(status.safe_mode ? "safe_mode" : "monitoring") +
-      " · " + t("rollbackThreshold", { count: watch.threshold, minutes: watch.window_ms / 60000 }) + "</p>" +
+      '</h2>' + strip(status.safe_mode ? "safe_mode" : "monitoring", t("watchdog") + " · " +
+        t("rollbackThreshold", { count: watch.threshold, minutes: watch.window_ms / 60000 })) +
       (status.safe_mode ? "<p>" + t("writesPaused", { reason: esc(t(status.recovery_status)) }) + "</p>" : "") +
       '</div><h2 class="pad">' + t("componentUpdates") + '</h2>' +
       table([t("component"), t("health"), t("rollout"), t("recentCrashes")],
@@ -829,7 +546,7 @@ async function render() {
       '<h2 class="pad">' + t("snapshots") + '</h2>' +
       table([t("snapshot"), t("created"), t("schema"), t("restore")],
         history.snapshots.map(s => [esc(snapshotLabel(s.label)) + (s.is_last_known_good ? " · " + t("lastGood") : ""),
-          date(s.created_at), s.schema_version, btn(t("rollback"), "rollback:" + esc(s.id))]), t("noSnapshots")) +
+          date(s.created_at), s.schema_version, group(btn(t("rollback"), "rollback:" + esc(s.id), "danger"))]), t("noSnapshots")) +
       '<h2 class="pad">' + t("migrationHistory") + '</h2>' +
       table([t("version"), t("migration"), t("applied"), t("status")],
         status.migrations.map(m => [m.version, esc(t(m.name)), date(m.applied_at), badge(m.status)]), t("noMigrations"));
@@ -840,7 +557,7 @@ async function render() {
       (await admin("outbox")).outbox
         .map(
           (m) =>
-            '<details class="pad"><summary>' +
+            '<details class="pad section-line"><summary>' +
             esc(m.subject) +
             " · " +
             esc(m.to) +
@@ -854,42 +571,35 @@ async function render() {
         )
         .join("") || '<div class="empty">' + t("emptyOutbox") + '</div>';
     content =
-      '<div class="pad">' +
+      '<div class="pad"><h2>' + t("appearance") + '</h2><p id="theme-help">' + t("themeHelp") + '</p>' + themeControl("theme-help") +
+      '</div><div class="pad section-line">' +
       (security.sso_enabled
         ? '<h2>' + t("ssoAccount", { user: esc(security.user?.username || security.user?.email || "-") }) +
           '</h2><p>' + t("ssoAccountHelp") + '</p>'
-        : '<h2>' + t("twoFactor") + '</h2><p>' + t("factorHelp") + '</p><br>' +
-          btn(security.totp_enabled ? t("disable") : t("configure"), "totp", true)) +
-      '</div><h2 class="pad">' + t("outboxTitle") + '</h2>' +
+        : '<h2>' + t("twoFactor") + '</h2>' + strip(security.totp_enabled ? "active" : "inactive", t("factorHelp")) + '<br>' +
+          group(btn(security.totp_enabled ? t("disable") : t("configure"), "totp", security.totp_enabled ? "danger" : true))) +
+      '</div><h2 class="pad section-line">' + t("outboxTitle") + '</h2>' +
       outbox;
   }
   if (tab !== current || language !== lang || generation !== trustGeneration) return;
-  root.innerHTML =
-    "<header>" +
-    '<div id="apps">' + staticMark + '</div>' +
-    "<nav>" +
-    tabs
-      .map(
-        (x, i) =>
-          '<button class="' +
-          (i === tab ? "selected" : "") +
-          '" data-act="tab:' +
-          i +
-          '">' +
-          x +
-          "</button>",
-      )
-      .join("") +
-    "</nav>" + switcher() +
-    btn(t("logout"), "logout") +
-    '</header><main><div class="row spread"><div><small>' + t("workspace") + '</small><h1>' +
-    (tab ? tabs[tab] : t("dashboard")) +
-    '</h1></div><div class="row">' +
-    buttons +
-    "</div></div>" +
+  const title = tab ? tabs[tab] : t("dashboard");
+  // An open sheet is replaced below. Closing it first releases the page and returns the focus.
+  BlastoUI.closeNavSheet();
+  const active = document.activeElement?.closest?.("#root [data-act], #root [id]");
+  root.innerHTML = header(tab, title) +
+    '<main><div class="page-head row spread"><div><small class="eyebrow">' + t("workspace") +
+    '</small><h1 id="page-title" tabindex="-1">' + title + '</h1></div>' + (buttons && group(buttons)) + "</div>" +
     (tab ? '<section class="panel">' + content + "</section>" : content) +
     "</main>";
   mountApps();
+  for (const sheet of ["#nav-sheet", "#account-sheet"]) BlastoUI.initNavSheet($(sheet));
+  BlastoUI.syncThemeControls();
+  root.querySelector?.('.topbar-nav [aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  if (active) {
+    // The same control in the new page, or the title when the action removed it.
+    const { act } = active.dataset;
+    (root.querySelector(act ? '[data-act="' + act + '"]' : "#" + active.id) || $("#page-title")).focus({ preventScroll: true });
+  }
   if (tab === 8 && trustFlags) await refreshTrust();
   if (!tab) {
     rows();
@@ -898,6 +608,36 @@ async function render() {
       rows();
     };
   }
+}
+const themeControl = (help) =>
+  '<p class="eyebrow">' + t("ui.theme") + '</p><div data-blasto-theme-control aria-label="' + t("ui.theme") +
+  '"' + (help ? ' aria-describedby="' + help + '"' : "") + "></div>";
+const sheet = (id, title, body) =>
+  '<div class="blasto-nav-sheet" id="' + id + '" aria-label="' + title + '" hidden><div class="sheet-head"><h2>' + title +
+  '</h2><button type="button" class="icon-btn" data-blasto-nav-close aria-label="' + t("close") + '">✕</button></div>' + body + "</div>";
+const barButton = (id, target, label, path) =>
+  '<button type="button" class="icon-btn" id="' + id + '" aria-controls="' + target + '" aria-expanded="false" aria-label="' + label +
+  '"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="' +
+  path + '"/></svg></button>';
+function header(tab, title) {
+  const pages = (className) => tabs.map((label, i) =>
+    '<button type="button" class="' + className + '" data-act="tab:' + i + '"' + (i === tab ? ' aria-current="page"' : "") + ">" +
+    label + "</button>").join("");
+  const user = security.user?.username || security.user?.email;
+  return '<header class="blasto-topbar"><div id="apps">' + staticMark + '</div>' +
+    '<span class="topbar-title"><span class="title-module">' + t("module") + " · </span>" + title + "</span>" +
+    '<nav class="topbar-nav" aria-label="' + t("pages") + '">' + pages("") + "</nav>" +
+    barButton("menu", "nav-sheet", t("menu"), "M4 7h16M4 12h16M4 17h16") +
+    barButton("account", "account-sheet", t("account"), "M12 4a4 4 0 1 0 .01 0M4 21a8 8 0 0 1 16 0") +
+    "</header>" +
+    sheet("nav-sheet", t("menu"),
+      '<div class="sheet-section"><p class="eyebrow">' + t("switcher_menu_label") + '</p><div id="sheet-apps"></div></div>' +
+      '<nav class="sheet-section" aria-label="' + t("pages") + '"><p class="eyebrow">' + t("pages") + "</p>" + pages("nav-item") + "</nav>") +
+    sheet("account-sheet", t("account"),
+      (user ? '<div class="sheet-section"><p>' + t("ssoAccount", { user: esc(user) }) + "</p></div>" : "") +
+      '<div class="sheet-section">' + themeControl() + "</div>" +
+      '<div class="sheet-section"><label for="language">' + t("language") + "</label>" + switcher() + "</div>" +
+      '<div class="sheet-section">' + btn(t("logout"), "logout") + "</div>");
 }
 function issue(mode) {
   const invite = mode === "invite",
@@ -936,20 +676,22 @@ function issue(mode) {
     ) +
     '<details><summary>' + t("customize") + '</summary><label>' + t("overrides") + '<textarea name="entitlements" rows="3" placeholder=\'{"max_users": 5}\'></textarea></label></details><label><input type="checkbox" name="send_email"> ' + t("send") + '</label>';
   show(title, form(fields, invite ? t("generateCode") : t("issue")));
-  submit(async (b) => {
+  submit((b) => {
     for (const k of Object.keys(b)) if (!b[k]) delete b[k];
     for (const k of ["duration_days", "max_redemptions"]) if (b[k]) b[k] = Number(b[k]);
     if (b.expires_at) b.expires_at = new Date(b.expires_at).toISOString();
     if (b.entitlements) b.entitlements = JSON.parse(b.entitlements);
     b.send_email = !!b.send_email;
-    const r = await admin(invite ? "codes" : "licenses", b);
-    modal.close();
-    current = invite ? 1 : 0;
-    query = "";
-    await render();
-    toast(
-      (invite ? t("generated") : t("issued")) + (r.delivery ? " · " + t("delivery", { status: t(r.delivery) }) : ""),
-    );
+    return admin(invite ? "codes" : "licenses", b);
+  }, {
+    pending: "ui.working",
+    message: (r) => (invite ? t("generated") : t("issued")) +
+      (r.delivery ? " · " + t("delivery", { status: t(r.delivery) }) : ""),
+    done() {
+      current = invite ? 1 : 0;
+      query = "";
+      return refresh();
+    },
   });
 }
 let billing;
@@ -961,15 +703,14 @@ const money = (n) =>
 function billingPage() {
   const p = billing.policy;
   return (
-    '<div class="pad row spread"><div><h2>' + t("pricing") + '</h2><p>' + t("pricingHelp", { pct: p.annual_discount_pct }) + '</p></div><div class="row">' +
-    btn(t("policy"), "policy") +
-    btn(t("quote"), "quote", true) +
-    "</div></div>" +
+    '<div class="pad row spread"><div><h2>' + t("pricing") + '</h2><p>' + t("pricingHelp", { pct: p.annual_discount_pct }) + '</p></div>' +
+    group(btn(t("policy"), "policy"), btn(t("quote"), "quote", true)) +
+    "</div>" +
     Object.keys(labels)
       .map((kind) => {
         const deal = kind === "deals";
         return (
-          '<div class="pad row spread"><h2>' +
+          '<div class="pad section-line row spread"><h2>' +
           labels[kind] +
           "</h2>" +
           btn("＋ " + t("add." + kind), "edit:" + kind) +
@@ -980,7 +721,7 @@ function billingPage() {
               : [t("name"), t("sku"), t("monthly"), t("annual"), t("discount"), t("actions")],
             billing[kind].map((x) => {
               const actions =
-                btn(t("edit"), "edit:" + kind + ":" + x.id) + btn(t("delete"), "remove:" + kind + ":" + x.id);
+                group(btn(t("edit"), "edit:" + kind + ":" + x.id), btn(t("delete"), "remove:" + kind + ":" + x.id, "danger"));
               return deal
                 ? [
                     esc(x.code),
@@ -1135,7 +876,6 @@ function billingDialog(act, kind, id) {
         b[el.name] = el.closest("fieldset") ? data.getAll(el.name) : el.checked;
     }
     if (act === "quote") {
-      modal.querySelector("output").textContent = "";
       const result = $("#estimate");
       result.innerHTML = "";
       if (b.bundle_id) delete b.products;
@@ -1150,6 +890,7 @@ function billingDialog(act, kind, id) {
         subtotal: money(q.subtotal_cents), savings: money(q.discount_cents),
         total: money(q.total_cents), days: q.trial_days, amount: money(q.proration_cents),
       });
+      result.scrollIntoView?.({ block: "nearest" });
       return;
     }
     if (kind === "deals" && b.expires_at) b.expires_at = new Date(b.expires_at).toISOString();
@@ -1166,59 +907,76 @@ function billingDialog(act, kind, id) {
         "PUT",
       );
     } else await admin("billing/" + kind + (id ? "/" + id : ""), b, id ? "PATCH" : "POST");
-    modal.close();
-    await render();
-  });
+  }, act === "quote"
+    ? { keep: true, pending: "calculating", success: "calculated" }
+    : { message: "trust.saved", done: refresh });
 }
 
 ${trustScript}
+const confirmed = (key) => confirm(t(key));
+/** Buttons that change something and then draw the page again. */
+const changes = {
+  revokeSignup: (id) => [() => admin("invites/" + id + "/revoke", {}), { message: "inviteRevoked" }],
+  approveSignup: (id) => [() => admin("waitlist/" + id + "/approve", {}), { message: "requestApproved" }],
+  declineSignup: (id) => [() => admin("waitlist/" + id, { status: "declined" }, "PATCH"), { message: "requestDeclined" }],
+  snapshot: () => [() => api("recovery/snapshots", {}), { message: "snapshotCreated" }],
+  resume: () => [() => api("migrations/run", {}), { message: "writesResumed" }],
+  rollback: (id) => confirmed("confirmRollback") &&
+    [() => api("recovery/rollback", { snapshot_id: id }), { message: "snapshotRestored" }],
+  drop: (id) => confirmed("confirmTenant") && [async () => {
+    await admin("tenants/" + id, undefined, "DELETE");
+    BlastoUI.setFormDirty(modal.querySelector("form"), "clean");
+    closeModal();
+  }, { pending: "deleting", message: "tenantDeleted" }],
+  remove: (kind, id) => confirmed("confirmItem") &&
+    [() => admin("billing/" + kind + "/" + id, undefined, "DELETE"), { pending: "deleting", message: "deleted" }],
+  delete: (id) => confirmed("confirmCode") &&
+    [() => admin("codes/" + id, undefined, "DELETE"), { pending: "deleting", message: "deleted" }],
+  14: (id) => extend(id, 14),
+  30: (id) => extend(id, 30),
+  active: (id) => setStatus(id, "active"),
+  suspended: (id) => setStatus(id, "suspended"),
+  revoked: (id) => confirmed("confirmLicense") && setStatus(id, "revoked"),
+};
+function extend(id, days) {
+  const send_email = $("#send-extension").checked;
+  return [() => admin("licenses/" + id + "/extend", { days, send_email }), {
+    message: (r) => r.delivery ? t("extendedMail", { status: t(r.delivery) }) : t("extended"),
+  }];
+}
+const setStatus = (id, status) =>
+  [() => admin("licenses/" + id + "/status", { status }), { message: "license." + status }];
+const copyText = (button, text) =>
+  perform(button, () => navigator.clipboard.writeText(text), { success: "copied", message: "copied" });
+
 document.onclick = async (e) => {
-  const a = e.target.closest("[data-act]")?.dataset.act;
+  const button = e.target.closest("[data-act]");
+  const a = button?.dataset.act;
   if (!a) return;
   const [act, id, item] = a.split(":");
   try {
-    if (act === "sso") return location.assign(security.sso_login_url);
-    if (act === "trust") return await trustClick(id, item, e.target.closest("[data-act]"));
+    if (Object.hasOwn(changes, act)) {
+      const change = changes[act](id, item);
+      if (change) await perform(button, change[0], { ...change[1], done: refresh });
+      return;
+    }
+    if (act === "sso")
+      return await perform(button, async () => location.assign(security.sso_login_url), { success: "ssoOpening" });
+    if (act === "trust") return await trustClick(id, item, button);
     if (act === "newInvite") {
       show(t("newInvite"), form(
         field(t("customInvite"), "code", "text", 'maxlength="128"') +
         field(t("maxUses"), "max_uses", "number", 'required min="1" value="1"') +
         field(t("expiryDays"), "expires_in_days", "number", 'min="1" max="36500"') +
         field(t("notes"), "note", "text", ""), t("newInvite")));
-      return submit(async b => {
-        await admin("invites", {
-          code: b.code.trim() || undefined, max_uses: Number(b.max_uses),
-          expires_in_days: Number(b.expires_in_days) || undefined, note: b.note,
-        });
-        modal.close();
-        await render();
-      });
+      return submit((b) => admin("invites", {
+        code: b.code.trim() || undefined, max_uses: Number(b.max_uses),
+        expires_in_days: Number(b.expires_in_days) || undefined, note: b.note,
+      }), { message: "signupCreated", done: refresh });
     }
-    if (act === "copySignup") {
-      await navigator.clipboard.writeText(e.target.closest("tr").querySelector("code").textContent);
-      return toast(t("copied"));
-    }
-    if (act === "revokeSignup" || act === "approveSignup" || act === "declineSignup") {
-      if (act === "revokeSignup") await admin("invites/" + id + "/revoke", {});
-      else if (act === "approveSignup") await admin("waitlist/" + id + "/approve", {});
-      else await admin("waitlist/" + id, { status: "declined" }, "PATCH");
-      return await render();
-    }
-    if (["snapshot", "rollback", "resume"].includes(act)) {
-      if (act === "rollback") {
-        if (!confirm(t("confirmRollback"))) return;
-        await api("recovery/rollback", { snapshot_id: id });
-      } else if (act === "resume") {
-        await api("migrations/run", {});
-      } else await api("recovery/snapshots", {});
-      await render();
-      return toast(t({ snapshot: "snapshotCreated", rollback: "snapshotRestored", resume: "writesResumed" }[act]));
-    }
-    if (act === "close") {
-      modal.close();
-      modal.replaceChildren();
-      return;
-    }
+    if (act === "copySignup")
+      return await copyText(button, button.closest("tr").querySelector("code").textContent);
+    if (act === "close") return leaveModal();
     if (act === "tenant") {
       const tenant = tenants.find((x) => x.id === id) || {};
       const urls = ["core", "vibe", "bots", "pulse"];
@@ -1239,86 +997,70 @@ document.onclick = async (e) => {
               .join("") +
             "</details>",
           t("saveTenant"),
-        ) + (id ? btn(t("deleteTenant"), "drop:" + id) : ""),
+        ) + (id ? '<div class="subsection">' + btn(t("deleteTenant"), "drop:" + id, "danger") + "</div>" : ""),
       );
-      return submit(async (b) => {
+      return submit((b) => {
         b.instance_urls = {};
         for (const k of urls) {
           if (b[k]) b.instance_urls[k] = b[k];
           delete b[k];
         }
-        await admin("tenants" + (id ? "/" + id : ""), b, id ? "PATCH" : "POST");
-        modal.close();
-        await render();
+        return admin("tenants" + (id ? "/" + id : ""), b, id ? "PATCH" : "POST");
+      }, { message: "tenantSaved", done: refresh });
+    }
+    if (act === "logout")
+      return await perform(button, () => {
+        clearApps();
+        return api("auth/logout", {});
+      }, {
+        pending: "signingOut",
+        done: ({ logout_url }) => { logout_url ? location.assign(logout_url) : location.reload(); },
       });
-    }
-    if (act === "drop") {
-      if (!confirm(t("confirmTenant"))) return;
-      await admin("tenants/" + id, undefined, "DELETE");
-      modal.close();
-      return await render();
-    }
-    if (act === "logout") {
-      clearApps();
-      const { logout_url } = await api("auth/logout", {});
-      return logout_url ? location.assign(logout_url) : location.reload();
-    }
     if (["edit", "policy", "quote"].includes(act)) return billingDialog(act, id, item);
-    if (act === "remove") {
-      if (!confirm(t("confirmItem"))) return;
-      await admin("billing/" + id + "/" + item, undefined, "DELETE");
-      return await render();
+    if (["trial", "free_comp", "invite"].includes(act)) return issue(act);
+    if (act === "tab") {
+      current = Number(id);
+      clearToasts();
+      // Move the selection at once. The page follows when its data arrives.
+      for (const tab of root.querySelectorAll?.('[data-act^="tab:"]') ?? [])
+        tab.toggleAttribute("aria-current", false);
+      button.setAttribute?.("aria-current", "page");
+      await refresh();
+      globalThis.scrollTo?.(0, 0);
+      return;
     }
-    if (act === "tab") current = Number(id);
-    else if (["trial", "free_comp", "invite"].includes(act)) return issue(act);
-    else if (act === "totp") {
+    if (act === "totp") {
       const enable = !security.totp_enabled;
-      const setup = enable ? await api("auth/totp/setup", {}) : null;
-      show(
-        enable ? t("configure") : t("disable"),
-        form(
-          (setup
-            ? "<p>" + t("secret") + "</p><pre>" + esc(setup.secret) + "</pre>"
-            : "") + otp(),
-          enable ? t("enable") : t("disable"),
-        ),
-      );
-      return submit(async (b) => {
-        await api("auth/totp/" + (enable ? "enable" : "disable"), b);
-        modal.close();
-        await start();
-      });
-    } else if (act === "copy" || act === "key") {
-      await navigator.clipboard.writeText(
-        act === "key"
-          ? licenses.find((l) => l.id === id).license_key
-          : codes.find((c) => c.id === id).code,
-      );
-      return toast(t("copied"));
-    } else if (act === "delete") {
-      if (!confirm(t("confirmCode"))) return;
-      await admin("codes/" + id, undefined, "DELETE");
-    } else if (act === "14" || act === "30") {
-      const r = await admin("licenses/" + id + "/extend", {
-        days: Number(act),
-        send_email: $("#send-extension").checked,
-      });
-      toast(r.delivery ? t("extendedMail", { status: t(r.delivery) }) : t("extended"));
-    } else {
-      if (act === "revoked" && !confirm(t("confirmLicense"))) return;
-      await admin("licenses/" + id + "/status", { status: act });
+      const open = (setup) => {
+        show(
+          enable ? t("configure") : t("disable"),
+          form(
+            (setup
+              ? "<p>" + t("secret") + "</p><pre>" + esc(setup.secret) + "</pre>"
+              : "") + otp(),
+            enable ? t("enable") : t("disable"),
+          ),
+        );
+        submit((b) => api("auth/totp/" + (enable ? "enable" : "disable"), b), {
+          pending: "ui.working", message: enable ? "factorEnabled" : "factorDisabled", done: start,
+        });
+      };
+      if (enable) await perform(button, () => api("auth/totp/setup", {}), { done: open, resetMs: 0 });
+      else open();
+      return;
     }
-    await render();
+    if (act === "copy" || act === "key")
+      return await copyText(button, act === "key"
+        ? licenses.find((l) => l.id === id).license_key
+        : codes.find((c) => c.id === id).code);
   } catch (error) {
-    toast(errorText(error));
+    toastError(error);
   }
 };
 const device = [...(navigator.languages || []), navigator.language || ""]
   .map(tag => tag.toLowerCase().split("-")[0]).find(k => Object.hasOwn(locales, k));
 setLanguage(${negotiated} ? "${language}" : device || "${language}");
-start().catch((error) => {
-  if ($("#login-error")) showAuthError(errorText(error));
-  else toast(errorText(error));
-});
+BlastoUI.initTheme({ onChange: saveTheme });
+start();
 </script></body></html>`;
 }

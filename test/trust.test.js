@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 
 register("../scripts/loader.mjs", import.meta.url);
 const { handle } = await import("../src/app.ts");
@@ -315,6 +316,7 @@ async function dashboard(flags = features) {
   let poll;
   const context = {
     document, navigator: {}, URLSearchParams,
+    BlastoUI: blastoUi(),
     FormData: class {
       constructor(f) { return Object.entries(f.values); }
     },
@@ -327,7 +329,7 @@ async function dashboard(flags = features) {
     clearTimeout(ms) { if (ms === 15000) poll = null; },
   };
   const html = renderHtml("es", true);
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+  await runInNewContext(pageScript(html), context);
   const click = act => document.onclick({ target: { closest: () => ({ dataset: { act } }) } });
   await click("tab:8");
   const submit = async (kind, values) => {
@@ -337,7 +339,7 @@ async function dashboard(flags = features) {
       querySelector: selector => selector === "output" ? output : result,
     };
     await document.onsubmit({ target, preventDefault() {}, submitter: { value: "" } });
-    return { output: output.textContent, result: result.innerHTML };
+    return { output: result.textContent, result: result.innerHTML };
   };
   return {
     click, calls, document, submit, poll: () => poll?.(),

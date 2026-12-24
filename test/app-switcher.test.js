@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { checksum } = await import("../src/migrations.ts");
 const { handle } = await import("../src/app.ts");
@@ -179,6 +180,7 @@ test("dashboard collapses for zero or one app and never reuses a cache after 402
   let response;
   const context = {
     document, navigator: {}, URL, AbortController,
+    BlastoUI: blastoUi(),
     sessionStorage: {
       getItem: k => cache.get(k), setItem: (k,v) => cache.set(k,v), removeItem: k => cache.delete(k),
     },
@@ -187,7 +189,7 @@ test("dashboard collapses for zero or one app and never reuses a cache after 402
       return { ok: true, json: async () => ({authenticated:true, tenants:[], licenses:[]}) };
     },
   };
-  const script = renderHtml("en", true).split("<script>")[1].split("</script>")[0];
+  const script = pageScript(renderHtml("en", true));
   const refresh = async (status, entitled_apps) => {
     response = { status, ok: status === 200, json: async () => ({
       switcher: { current_app:"admin", revision:1, entitled_apps },
@@ -238,6 +240,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   };
   const context = {
     document, navigator:{}, URL, AbortController,
+    BlastoUI: blastoUi(),
     location: {assign: url => assigned.push(url)},
     window: {open: (...args) => opened.push(args)},
     fetch: async url => ({
@@ -248,7 +251,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
         : {authenticated:true, tenants:[], licenses:[]},
     }),
   };
-  const script = renderHtml("es", true).split("<script>")[1].split("</script>")[0];
+  const script = pageScript(renderHtml("es", true));
   await runInNewContext(script, context);
   await runInNewContext("refreshApps()", context);
   assert.match(host.innerHTML, /Sus aplicaciones de Blasto/);

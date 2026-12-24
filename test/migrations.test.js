@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { Recovery, checksum, migrations, version } =
   await import("../src/migrations.ts");
@@ -309,7 +310,8 @@ if (DatabaseSync) {
     ).text();
     const root = {},
       document = { documentElement: {}, querySelector: (s) => (s === "#root" ? root : {}) };
-    await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+    await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
       document,
       navigator: {},
       fetch,

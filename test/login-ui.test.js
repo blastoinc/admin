@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { renderHtml } = await import("../src/ui.ts");
 const { catalogs: { en, es } } = await import("../src/i18n.ts");
@@ -35,7 +36,8 @@ async function open({ lang = "en", session, login } = {}) {
     querySelector: (selector) => (elements[selector] ??= node()),
   };
   const catalog = lang === "es" ? es : en;
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+  await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
     document,
     navigator: {},
     FormData: class {
@@ -134,7 +136,8 @@ test("a session load failure still renders the login card banner", async () => {
     documentElement: {},
     querySelector: (selector) => (elements[selector] ??= node()),
   };
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+  await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
     document,
     navigator: {},
     fetch: async () => { throw new TypeError("offline"); },

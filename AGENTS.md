@@ -8,6 +8,8 @@ Follow `spec/i18n.blastospec` on every PR. Localize all UI and email copy in bot
 
 Keep the Node 22 server and Worker on the shared dispatch and API handlers. Isolate native imports from the Worker bundle. Keep PostgreSQL optional for source deployments. Preserve HMAC v1 verification and signed Ed25519 check-in behavior, including payment restoration without data loss. Maintain BlastoSpec v5, both test entrypoints and [self-hosting instructions](docs/self-hosting.md). Keep maps, credentials and TypeScript sources out of release images. Use an en dash for missing display values.
 
+Open every HTML page with `pageStart` from src/page-shell.ts. Refresh the shared styles and components with `node scripts/sync-blasto-ui.mjs PATH_TO_BRANDING/ui` and never edit src/blasto-ui.ts. Use its tokens for colors, `perform` or `BlastoUI.runAction` for buttons that call the API, and the `ui.` catalog keys for its copy. Check pages at 320px in both themes.
+
 For Trust & Guardrails, update the BlastoSpec v5 consumption and owner routes in `spec/service.blastospec` first. Gate each operation on Core discovery and keep the Core origin, bearer and allowed principal selection under server control. Keep Core network calls outside the Durable Object concurrency gate. Never persist or log lease tokens. Test older Core, partial capabilities and localized errors with fixtures.
 
 Core sign-in (src/core-sso.ts) replaces the owner session only when `CORE_SSO_URL` is set. Require operator permission from Core introspection at sign-in and on recheck. Keep calls to Core outside the gate and never throw inside work passed to `run`. Never accept local owner sessions while Core sign-in is on, and never log tokens, passwords or the client secret.

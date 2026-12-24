@@ -14,10 +14,12 @@ import { formatDateTime, timestampOptions } from "./datetime.ts";
 import { authenticate, token } from "./auth.ts";
 import {
   authorize,
+  currentSession,
   handleBackchannelLogout,
   handleCallback,
   logout,
   passwordLogin,
+  profileTheme,
   ssoPath,
   startLogin,
   validateSession,
@@ -76,7 +78,7 @@ type Result = {
   notice?: [to: string, subject: string, text: string, record: string];
 };
 // Work that must wait until the gate is released.
-type Later = { later: () => Promise<Response> };
+type Later = { later: (run: Run) => Promise<Response> };
 // Ask Core about this session outside the gate, then run the route again.
 type Recheck = { recheck: CoreSession };
 const now = () => new Date().toISOString();
@@ -261,7 +263,7 @@ export async function handle(
       }
       if (result instanceof Response) return finish(result);
       check(!("recheck" in result), "SSO_UNAVAILABLE", 503);
-      if ("later" in result) return finish(await result.later());
+      if ("later" in result) return finish(await result.later(run));
       // Delivery waits outside the gate. Its record goes back through it to be committed.
       const outbox = {
         put: (key: string, value: unknown) => run(async () => s.put(key, value)),
@@ -458,6 +460,12 @@ async function route(
   if (action === "GET /api/app-switcher") {
     const data = appSwitcher(tenants(), licenses(), env, url, Date.now());
     return Response.json(data, { headers: { "Cache-Control": "no-store" } });
+  }
+  // Each operator sets their own theme, which is not Admin data. It works in safe mode too.
+  if (action === "GET /api/profile/theme" || action === "PUT /api/profile/theme") {
+    const session = env.CORE_SSO_URL ? await currentSession(s, req) : undefined;
+    const value = method === "PUT" ? b.theme_preference ?? null : undefined;
+    return { later: (run) => profileTheme(s, session, env, value, run) };
   }
   const operation = await recovery?.route(action, b);
   if (operation) return { data: operation };

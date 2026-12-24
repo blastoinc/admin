@@ -9,3 +9,4 @@ import "../test/native.test.js";
 import "../test/sso.test.js";
 import "../test/trust.test.js";
 import "../test/turnstile.test.js";
+import "../test/ui.test.js";
