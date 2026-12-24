@@ -122,6 +122,8 @@ These settings are separate from `CORE_URL` and `CORE_API_TOKEN`, which connect 
 
 **While it is on.** Local owner sessions, owner setup and Admin 2FA are off. Manage passwords, 2FA and access in Core. Admin confirms each session with Core at most every 15 seconds, so removing the operator permission takes effect within that time. Sign-out in Core reaches Admin immediately. If Core cannot be reached, operator requests return 503 `SSO_UNAVAILABLE` and sessions resume when Core is back. License checks, redemption and signup keep working.
 
+**Theme.** Each operator picks System, Light or Dark in Settings or the account menu. Admin reads `theme_preference` from Core introspection and saves it with `PUT /api/profile/theme` on Core, using the Core session as the bearer. With a Core that does not offer this, or without Core sign-in, the choice stays in the browser and is shared through a cookie with the other apps under `blasto.dev`.
+
 **Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. An existing owner keeps its password and 2FA. If there was never an owner, the first visitor creates one, so restrict access first.
 
 ## Optional Blasto Core connection

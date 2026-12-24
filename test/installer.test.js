@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { AdminDO, dispatch } = await import("../src/index.ts");
 const { catalogs: { en, es } } = await import("../src/i18n.ts");
@@ -264,7 +265,8 @@ test("the device page signs in with the real service in the language of the inst
       focus() { this.focused = true; },
       scrollIntoView() { this.scrolled = true; },
     };
-    await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+    await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
       document: { getElementById: $ },
       fetch: (path, init) => admin.app.fetch(new Request(origin + path, init)),
     });
@@ -306,5 +308,5 @@ test("the device page signs in with the real service in the language of the inst
   assert.equal(hostile.$("active").hidden, true);
   assert.equal(hostile.$("expired").hidden, false);
   assert.match(hostile.html, /<html lang="en"/);
-  assert.equal(hostile.html.split("<script>").length, 2);
+  assert.equal(hostile.html.split("<script>").length, 3);
 });

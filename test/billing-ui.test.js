@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { AdminDO } = await import("../src/index.ts");
 const { renderHtml } = await import("../src/ui.ts");
@@ -82,15 +83,16 @@ async function dashboard(backend, lang = "en") {
     innerHTML: "", open: false, output: {},
     showModal() {
       this.open = true;
-      this.form = { elements: controls(this.innerHTML), querySelector: (s) => (s === "output" ? modal.output : {}) };
+      this.form = { isConnected: true, elements: controls(this.innerHTML), querySelector: (s) => (s === "output" ? modal.output : {}) };
     },
     close() { this.open = false; },
+    replaceChildren() { this.innerHTML = ""; this.form = undefined; },
     querySelector: (s) => (s === "form" ? modal.form : modal.output),
   };
   elements["#modal"] = modal;
   const document = { documentElement: {}, querySelector: (id) => (elements[id] ??= {}) };
-  await runInNewContext(renderHtml(lang, true).split("<script>")[1].split("</script>")[0], {
-    document, navigator: {}, FormData: FakeFormData, clearTimeout,
+  await runInNewContext(pageScript(renderHtml(lang, true)), {
+    document, navigator: {}, BlastoUI: blastoUi(), FormData: FakeFormData, clearTimeout,
     setTimeout: (fn) => setTimeout(fn, 0),
     confirm: () => true,
     fetch: (url, options) => backend.request(url.slice(5), options),
@@ -203,7 +205,7 @@ test("the billing page shows Solo and Team per-seat prices and tier terms", asyn
     "calc.title", "calc.promo", "calc.override",
   ])
     assert.ok(html.includes(en[key]), key);
-  const row = (id) => html.split("<tr>").find((r) => r.includes(":" + id + '"'));
+  const row = (id) => html.split("<tr").find((r) => r.includes(":" + id + '"'));
   for (const [id, solo, monthly, annual] of [
     ["pulse", "$19.00", "$15.00", "$144.00"],
     ["vibe", "$29.00", "$25.00", "$240.00"],
@@ -212,7 +214,7 @@ test("the billing page shows Solo and Team per-seat prices and tier terms", asyn
     ["operations", "$55.00", "$45.00", "$432.00"],
     ["complete", "$69.00", "$49.00", "$470.40"],
   ]) {
-    assert.ok(row(id).includes("<td>" + solo + "</td>"), id);
+    assert.ok(row(id).includes('data-label="' + en["price.soloMonthly"] + '"><div class="cell">' + solo + '</div>'), id);
     assert.ok(row(id).includes('<span class="seat-price">' + monthly + " /seat/mo</span>"), id);
     assert.ok(row(id).includes('<span class="seat-price">' + annual + " /seat/yr</span>"), id);
   }

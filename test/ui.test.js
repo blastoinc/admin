@@ -1,0 +1,134 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
+register("../scripts/loader.mjs", import.meta.url);
+const { renderHtml } = await import("../src/ui.ts");
+const { renderDevice } = await import("../src/device-page.ts");
+const { blastoUiScript, blastoUiStyles, themeHeadSnippet } = await import("../src/blasto-ui.ts");
+const { uiStrings } = await import("../src/page-shell.ts");
+const { catalogs } = await import("../src/i18n.ts");
+
+const pages = ["en", "es"].flatMap((lang) => [renderHtml(lang, true), renderHtml(lang, false), renderDevice(lang, "ABCD-EFGH")]);
+
+test("every page starts with the theme snippet and carries the shared components", () => {
+  for (const html of pages) {
+    assert.match(html, /<html [^>]*data-module="admin" data-blasto-module="admin"><head><script>/);
+    assert.ok(html.split("<head>")[1].startsWith(themeHeadSnippet.trimEnd()));
+    assert.ok(html.includes(blastoUiStyles) && html.includes(blastoUiScript));
+    assert.match(html, /viewport-fit=cover/);
+    for (const [, code] of html.matchAll(/<script(?: data-blasto-ui)?>([\s\S]*?)<\/script>/g)) new Function(code);
+  }
+});
+
+test("both catalogs translate every string of the shared components", () => {
+  const defaults = blastoUiScript.match(/strings = \{([\s\S]*?)\n\s*\};/i)[1];
+  const keys = [...defaults.matchAll(/(\w+): "/g)].map((match) => match[1]);
+  assert.ok(keys.length > 10);
+  for (const lang of ["en", "es"])
+    assert.deepEqual(keys.filter((key) => !uiStrings(lang)[key]), []);
+});
+
+/** Runs the signed-in dashboard on stub elements. */
+async function dashboard(session = {}, profile, routes = {}) {
+  const elements = {}, ui = blastoUi(), requests = [];
+  let theme = "system";
+  ui.initTheme = (options) => {
+    ui.onChange = options.onChange ?? ui.onChange;
+    theme = options.profilePreference ?? theme;
+  };
+  ui.getPreference = () => theme;
+  const document = { documentElement: {}, querySelector: (key) => elements[key] ??= {} };
+  await runInNewContext(pageScript(renderHtml("en", true)), {
+    document, navigator: {}, BlastoUI: ui,
+    FormData: class {
+      constructor(form) { return Object.entries(form.fields); }
+    },
+    fetch: async (url, init) => {
+      requests.push([init.method, url, init.body]);
+      return { ok: true, json: async () => url === "/api/profile/theme" ? profile
+        : routes[init.method + " " + url] ?? { authenticated: true, tenants: [], licenses: [], ...session } };
+    },
+  });
+  return {
+    elements, ui, requests, theme: () => theme,
+    click: (act) => document.onclick({ target: { closest: () => ({ dataset: { act } }) } }),
+    choose: (value) => { theme = value; return ui.onChange(value); },
+  };
+}
+
+test("invite actions page through results, reset after creation and distinguish saved from sent", async () => {
+  const first = "/api/admin/invites?page=1&page_size=25";
+  const second = "/api/admin/invites?page=2&page_size=25";
+  const list = (page) => ({ data: {
+    invites: [],
+    pagination: { page, total: 26, total_pages: 2, has_prev: page === 2, has_next: page === 1 },
+  } });
+  const routes = {
+    ["GET " + first]: list(1),
+    ["GET " + second]: list(2),
+    "POST /api/admin/invites": { data: { email_sent: false, email_error: catalogs.en.signupMailFailed } },
+    "GET /api/admin/waitlist": { data: { requests: [] } },
+    "POST /api/admin/waitlist/abc/approve": { data: { email_sent: true } },
+  };
+  const { click, elements, requests, ui } = await dashboard({}, undefined, routes);
+  await click("tab:6");
+  assert.match(elements["#root"].innerHTML, /data-act="invitePrev"[^>]* disabled/);
+  await click("inviteNext");
+  assert.equal(requests.at(-1)[1], second);
+  assert.match(elements["#root"].innerHTML, /data-act="inviteNext"[^>]* disabled/);
+  await click("invitePrev");
+  assert.equal(requests.at(-1)[1], first);
+  await click("inviteNext");
+
+  const form = {
+    isConnected: true, querySelector: () => ({}),
+    fields: { code: "", max_uses: "1", email: " guest@example.org " },
+  };
+  const modal = Object.assign(elements["#modal"], {
+    showModal() { this.open = true; }, close() { this.open = false; },
+    querySelector: () => form, replaceChildren() {},
+  });
+  await click("newInvite");
+  assert.ok(modal.innerHTML.includes(catalogs.en.inviteEmail));
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(modal.open, false);
+  assert.equal(JSON.parse(requests.at(-2)[2]).email, "guest@example.org");
+  assert.equal(requests.at(-1)[1], first);
+  assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailFailed);
+  assert.equal(ui.calls.at(-1)[2].kind, "warning");
+
+  form.fields.email = "";
+  routes["POST /api/admin/invites"] = { data: { email_sent: false } };
+  await click("newInvite");
+  await form.onsubmit({ preventDefault() {} });
+  assert.ok(!("email" in JSON.parse(requests.at(-2)[2])));
+  assert.equal(ui.calls.at(-1)[1], catalogs.en.signupCreated);
+
+  await click("tab:7");
+  await click("approveSignup:abc");
+  assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailSent);
+});
+
+test("Settings offers the theme control and a local owner keeps the choice in the browser", async () => {
+  const page = await dashboard();
+  const settings = catalogs.en.settings;
+  const tab = page.elements["#header"]?.innerHTML ?? Object.values(page.elements).map((e) => e.innerHTML).join("");
+  const act = [...tab.matchAll(/data-act="(tab:\d+)"[^>]*>([^<]*)/g)].find((match) => match[2].trim() === settings);
+  assert.ok(act, "Settings is in the navigation");
+  await page.click(act[1]);
+  assert.match(page.elements["#root"].innerHTML, /data-theme-control|theme-control/);
+  await page.choose("dark");
+  assert.ok(!page.requests.some(([, url]) => url === "/api/profile/theme"));
+  assert.ok(page.ui.calls.some(([, message]) => message === catalogs.en.themeSaved));
+});
+
+test("Core sign-in applies the profile theme, saves changes and reports a failed sync", async () => {
+  const user = { username: "ada", theme_preference: "dark" };
+  const page = await dashboard({ sso_enabled: true, user }, { synced: false });
+  assert.equal(page.theme(), "dark");
+  await page.choose("light");
+  assert.deepEqual(page.requests.at(-1), ["PUT", "/api/profile/theme", '{"theme_preference":"light"}']);
+  assert.ok(page.ui.calls.some(([, message]) => message === catalogs.en.themeLocal));
+});

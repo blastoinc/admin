@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 
 register("../scripts/loader.mjs", import.meta.url);
 const {
@@ -139,7 +140,7 @@ const page = async (headers) =>
 test("SSR, preference and dashboard switch update copy and trial timestamps", async () => {
   const headers = { "Accept-Language": "es-MX" };
   const html = await page(headers);
-  assert.match(html, /<html lang="es" dir="ltr">/);
+  assert.match(html, /<html lang="es" dir="ltr" data-module="admin" data-blasto-module="admin">/);
   assert.match(
     await page({ ...headers, cookie: "blasto_locale=en" }),
     /<html lang="en"/,
@@ -176,7 +177,8 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     ok: true,
     json: async () => data[url.slice(5).split("?")[0]],
   });
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+  await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
     document,
     fetch,
     navigator: {},
@@ -236,7 +238,8 @@ test("device preference localizes first-time owner setup without an HTTP languag
     ok: true,
     json: async () => ({ setup_required: true }),
   });
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+  await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
     document,
     fetch,
     navigator: { languages: ["fr", "es-419"] },

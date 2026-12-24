@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
+import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { AdminDO } = await import("../src/index.ts");
 const { renderHtml } = await import("../src/ui.ts");
@@ -44,6 +45,12 @@ function client(settings = {}) {
       assert.equal(gated, false, "Core must be called outside the gate");
       calls.push({ path: url.pathname, form });
       if (core.down) throw Error("offline");
+      if (url.pathname === "/api/profile/theme") {
+        assert.equal(request.headers.get("Authorization"), "Bearer core-sid");
+        if (!core.profile) return new Response(null, { status: 404 });
+        if (request.method === "PUT") Object.assign(core.profile, JSON.parse([...form.keys()][0]));
+        return Response.json(core.profile);
+      }
       if (url.pathname === "/.well-known/jwks.json")
         return Response.json({ keys: [{ ...await crypto.subtle.exportKey("jwk", keys.publicKey), kid: "test" }] });
       assert.equal(request.method, "POST");
@@ -364,7 +371,8 @@ test("dashboard offers Core sign-in and follows the global sign-out address", as
     "admin/outbox": { outbox: [] },
   };
   const click = (act) => document.onclick({ target: { closest: () => ({ dataset: { act } }) } });
-  const open = (lang) => runInNewContext(renderHtml(lang, true).split("<script>")[1].split("</script>")[0], {
+  const open = (lang) => runInNewContext(pageScript(renderHtml(lang, true)), {
+    BlastoUI: blastoUi(),
     document,
     navigator: {},
     location: { assign: (url) => visited.push(url), reload: () => visited.push("reload") },
@@ -389,4 +397,35 @@ test("dashboard offers Core sign-in and follows the global sign-out address", as
   assert.ok(!elements["#root"].innerHTML.includes(en.configure));
   await click("logout");
   assert.deepEqual(visited, ["/api/auth/sso/login", logout_url]);
+});
+
+test("the theme follows the Core profile and falls back when Core does not offer it", async () => {
+  const c = client();
+  const save = (theme_preference) => c.send("profile/theme", { method: "PUT", body: { theme_preference } });
+  assert.equal((await c.send("profile/theme")).status, 401);
+  c.core.user.theme_preference = "dark";
+  await c.login();
+  assert.equal((await c.json("auth/session")).user.theme_preference, "dark");
+  let result = await (await save("light")).json();
+  assert.deepEqual([result.theme_preference, result.synced], ["light", false]);
+  c.core.profile = { theme_preference: "system" };
+  result = await c.json("profile/theme");
+  assert.deepEqual([result.theme_preference, result.synced], ["system", true]);
+  result = await (await save("light")).json();
+  assert.deepEqual([result.theme_preference, result.synced], ["light", true]);
+  assert.equal(c.core.profile.theme_preference, "light");
+  assert.equal((await c.json("auth/session")).user.theme_preference, "light");
+  const count = c.count("/api/profile/theme");
+  for (const value of ["sepia", null, undefined]) assert.equal((await save(value)).status, 400);
+  assert.equal(c.count("/api/profile/theme"), count);
+});
+
+test("the sign-in error page allows only the theme script", async () => {
+  const c = client();
+  const response = await c.callback({ code: "x", state: "y" });
+  const html = await response.text();
+  const code = html.split("<script>")[1].split("</script>")[0];
+  const hash = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(code))).toString("base64");
+  assert.equal(html.split("<script").length, 2);
+  assert.ok(response.headers.get("Content-Security-Policy").includes("script-src 'sha256-" + hash + "';"));
 });

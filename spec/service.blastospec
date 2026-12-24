@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 15,
+  "revision": 16,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -38,6 +38,14 @@
       "AdminDO or the serialized native backend owns persistent state.",
       "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
     ],
+    "blasto_wasi": {
+      "entry": "blasto/main.blasto dispatches commands through main.",
+      "routing": "blasto/routes.blasto supplies route for GET /, GET /device, GET /healthz and API requests. health returns liveness and capabilities builds GET /api/capabilities from Discovery.",
+      "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation.",
+      "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line.",
+      "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
+      "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch."
+    },
     "storage": {
       "binding": "ADMIN",
       "class": "AdminDO",
@@ -91,6 +99,7 @@
         "access_any": {"core_role": ["owner"], "app_role": ["admin", "operator"], "permissions": ["admin:read", "admin:operate", "admin:admin"]},
         "denied": {"status": 403, "error": "Operator permission required in Blasto Core"},
         "session": {"seconds": 43200, "recheck_seconds": 15, "ended_or_demoted": 401, "core_unreachable": 503},
+        "profile_theme": "Session user adds optional theme_preference from introspection. GET and PUT /api/profile/theme relay the choice to the Core profile of the signed-in operator, outside the gate. An older or unreachable Core returns 200 with synced false.",
         "replaces": ["/api/auth/setup", "/api/auth/totp/setup", "/api/auth/totp/enable", "/api/auth/totp/disable"],
         "errors": {"400": ["SSO_EXPIRED", "SSO_FAILED"], "401": ["SSO_FAILED"], "409": ["SSO_MANAGED"], "503": ["SSO_UNAVAILABLE"]}
       },
@@ -128,6 +137,21 @@
       "severity": "must"
     },
     {
+      "id": "shared-ui",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, then the shared styles. src/blasto-ui.ts is generated from blastoinc/branding ui by scripts/sync-blasto-ui.mjs and never edited by hand. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Verify both themes at 320px.",
+      "severity": "must"
+    },
+    {
+      "id": "theme-preference",
+      "rule": "theme_preference is system, light or dark and defaults to system. Browsers keep it in the blasto_theme_preference cookie and the blasto.theme_preference localStorage key and follow other tabs. Admin works without a Core profile.",
+      "severity": "must"
+    },
+    {
+      "id": "action-feedback",
+      "rule": "Buttons that call the API use perform or BlastoUI.runAction to show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Pages do not scroll sideways from 320px wide.",
+      "severity": "must"
+    },
+    {
       "id": "owner-only",
       "rule": "All admin endpoints require an authenticated owner. With CORE_SSO_URL set, only Core users with Admin operator permission qualify and local owner sessions are refused.",
       "severity": "must"
@@ -150,6 +174,11 @@
     {
       "id": "redemption",
       "rule": "Commit license, tenant, usage and audit together.",
+      "severity": "must"
+    },
+    {
+      "id": "billing-dashboard",
+      "rule": "In src/ui.ts, billingPage shows Solo flat and Team per-seat prices with mobile table labels. tierSummary and billingDialog display and edit Team and Enterprise terms. mountCalculator refreshes the itemized quote for each tier using the owner quote endpoint. Preserve calculator inputs on language changes and display localized errors. test/billing-ui.test.js uses pageScript and blastoUi from test/page.js to exercise these controls.",
       "severity": "must"
     },
     {
@@ -301,7 +330,7 @@
         "scope": "Use tenant_id or the sole tenant. With multiple unscoped tenants use the union of latest valid licenses and deployment origins only. Unknown tenants have no products.",
         "origins": "Use instance_urls then COMMAND_CENTER_URL, CORE_URL or BLASTO_CORE_URL, VIBE_URL, PULSE_URL, BOTS_URL. Operators get Admin last from ADMIN_PUBLIC_URL or the request origin. Only non-placeholder HTTPS origins or HTTP localhost and 127.0.0.1 with BLASTO_LOCAL_MODE=true.",
         "suspension": "Honor LICENSE_SUSPENDED by omitting blocked products. Return 200 even with only Admin or no destinations.",
-        "dashboard": "48px header with isolated 20px branding repo icons and a 1px dark mode ring. Public GET /app-icons/{app}.svg serves only the six bundled SVGs with caching and nosniff. Show a static Admin mark for zero or one app. Otherwise show a keyboard menu and Cmd/Ctrl+K name search. Only show entitled apps, with no LLM calls. Refresh after login, changes and focus (60s throttle). Cache per operator and scope for transient failures and clear on logout."
+        "dashboard": "52px sticky header, shared with the mobile page menu, with isolated 20px branding repo icons and a 1px dark mode ring. Public GET /app-icons/{app}.svg serves only the six bundled SVGs with caching and nosniff. Show a static Admin mark for zero or one app. Otherwise show a keyboard menu and Cmd/Ctrl+K name search. The mobile menu sheet lists the same apps. Only show entitled apps, with no LLM calls. Refresh after login, changes and focus (60s throttle). Cache per operator and scope for transient failures and clear on logout."
       },
       "endpoints": [
         {"method": "GET", "path": "/api/app-switcher", "auth": "owner", "optional": ["tenant_id"], "response": ["api_version", "switcher"], "switcher": {"current_app": "admin", "revision": "non-negative deterministic integer", "entitled_apps": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"]}, "errors": {"401": "Sign in required"}},
@@ -409,6 +438,8 @@
           "auth": "public",
           "response": ["authenticated", "setup_required", "totp_enabled", "sso_enabled", "sso_login_url", "user", "locale"]
         },
+        {"method": "GET", "path": "/api/profile/theme", "auth": "owner", "response": ["ok", "api_version", "theme_preference", "synced"], "theme_preference": ["system", "light", "dark", null]},
+        {"method": "PUT", "path": "/api/profile/theme", "auth": "owner", "required": ["theme_preference"], "response": ["ok", "api_version", "theme_preference", "synced"], "errors": {"400": "Expected system, light, dark"}},
         {"method": "GET", "path": "/api/auth/sso/login", "auth": "public", "requires": "CORE_SSO_URL", "status": 302},
         {"method": "GET", "path": "/api/auth/sso/callback", "auth": "state_cookie", "requires": "CORE_SSO_URL", "status": 302, "content_type": "text/html on errors"},
         {"method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "logout_token", "requires": "CORE_SSO_URL", "content_type": "application/x-www-form-urlencoded or application/json", "required": ["logout_token"], "response": ["ok", "api_version"]},
@@ -739,7 +770,9 @@
         { "method": "GET", "path": "/logout", "caller": "browser", "query": ["post_logout_redirect_uri"] },
         { "method": "GET", "path": "/.well-known/jwks.json" },
         { "method": "POST", "path": "/token", "grant_types": ["authorization_code", "password"] },
-        { "method": "POST", "path": "/introspect", "fields": ["token", "app"], "response": ["active", "sub", "username", "email", "core_role", "app_role", "permissions"] },
+        { "method": "POST", "path": "/introspect", "fields": ["token", "app"], "response": ["active", "sub", "username", "email", "core_role", "app_role", "permissions"], "optional_response": ["theme_preference"] },
+        { "method": "GET", "path": "/api/profile/theme", "optional": true, "auth": "Bearer Core session ID", "response": ["theme_preference"] },
+        { "method": "PUT", "path": "/api/profile/theme", "optional": true, "auth": "Bearer Core session ID", "fields": ["theme_preference"] },
         { "method": "POST", "path": "/revoke", "fields": ["token"] }
       ]
     }
