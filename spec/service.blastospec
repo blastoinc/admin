@@ -43,6 +43,7 @@
       "routing": "blasto/routes.blasto supplies route for GET /, GET /device, GET /healthz and API requests. health returns liveness and capabilities builds GET /api/capabilities from Discovery.",
       "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation.",
       "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line.",
+      "licensing": "blasto/licensing.blasto computes license status and signed check-in metadata, evaluates offline access with five minutes of issue-time tolerance and strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key.",
       "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
       "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch."
     },

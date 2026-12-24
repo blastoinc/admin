@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import { bytes } from "./auth.ts";
 export const day = 86400000;
 export const products = ["core", "vibe", "bots", "pulse", "command-center"] as const;
@@ -96,24 +97,44 @@ export async function signLicense(payload: Payload, secret: string) {
     )
   );
 }
+type TrialMetadata = {
+  is_trial: boolean;
+  is_comped: boolean;
+  trial_days_remaining: number | null;
+};
+
+export function licensePolicy(
+  p: Payload,
+  status: License["status"],
+  now: number,
+  tenantStatus?: Tenant["status"] | "missing",
+): {
+  valid: boolean;
+  status: License["status"] | "expired";
+  manifest: TrialMetadata & Pick<Manifest, "access" | "state">;
+} {
+  return JSON.parse(invoke("licensePolicy", JSON.stringify({
+    plan: p.plan ?? "", status, tenantStatus: tenantStatus ?? "", now,
+    hasExpiry: p.expires_at !== null,
+    expiry: Date.parse(p.expires_at ?? "") || 0,
+  })));
+}
+
 export function describe(
   p: Payload,
   status: License["status"] = "active",
   now = Date.now(),
+  tenantStatus?: Tenant["status"] | "missing",
 ) {
-  const remaining = p.expires_at ? Date.parse(p.expires_at) - now : Infinity;
-  const effective =
-    status === "active" && !(remaining > 0) ? "expired" : status;
+  const { valid, status: effective, manifest } = licensePolicy(p, status, now, tenantStatus);
+  const { access, state, ...metadata } = manifest;
   return {
     ok: true,
     api_version: "1",
-    valid: effective === "active",
+    valid,
     status: effective,
     plan: p.plan,
-    is_comped: p.plan === "free_comp",
-    is_trial: p.plan === "trial",
-    trial_days_remaining:
-      p.plan === "trial" ? Math.max(0, Math.ceil(remaining / day)) : null,
+    ...metadata,
     expires_at: p.expires_at,
     entitlements: p.entitlements,
     grace_until: null,
@@ -229,11 +250,8 @@ function validUrl(value: string) {
   }
 }
 
-export type Manifest = {
+export type Manifest = TrialMetadata & {
   access: "active" | "suspended_unpaid";
-  is_trial: boolean;
-  is_comped: boolean;
-  trial_days_remaining: number | null;
   plan: Plan;
   entitlements: Entitlements;
   license_id: string;
@@ -267,10 +285,15 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
 
 // Only evaluate a verified manifest bound to the expected tenant and license.
 export function accessState(m: Manifest, now = Date.now()) {
+  const issued = Date.parse(m.issuedAt);
   const due = Date.parse(m.nextCheckInAt);
-  if (m.access !== "active" || (m.state !== "active" && m.state !== "grace") ||
-      !(Date.parse(m.issuedAt) <= now + 300_000) ||
-      !(m.expires_at === null || now < Date.parse(m.expires_at)) ||
-      !(now < due + m.offlineGraceHours * 3600000)) return "suspended_unpaid";
-  return now < due ? m.state : "grace";
+  const expiry = m.expires_at === null ? 0 : Date.parse(m.expires_at);
+  const graceHours = m.offlineGraceHours;
+  // WASI integer arguments cannot represent invalid dates (NaN).
+  const validTimes = [issued, due, expiry, graceHours, now].every(Number.isSafeInteger);
+  return invoke("accessState", JSON.stringify({
+    access: m.access, state: m.state, hasExpiry: m.expires_at !== null, validTimes,
+    issued: issued || 0, due: due || 0, expiry: expiry || 0,
+    graceHours: validTimes ? graceHours : 0, now: validTimes ? now : 0,
+  })) as "active" | "grace" | "suspended_unpaid";
 }

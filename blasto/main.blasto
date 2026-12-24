@@ -1,9 +1,31 @@
+import { AccessFacts, LicenseFacts, RenewalFacts, accessState, licensePolicy, renewal } from "./licensing.blasto";
 import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blasto";
 import { route, health, Discovery, capabilities } from "./routes.blasto";
 import { locale, slug, invite, email } from "./validation.blasto";
 import { page, PageQuery } from "./pagination.blasto";
 import { inviteMail, mailStatus, InviteMailIn, MailStatusIn } from "./invite.blasto";
 import { switcherCatalog, switcherOrigin, siblingOrigin, switcherApps, switcherEntitled, switcherResolved, switcherMenuRows, SwitcherResolveIn, SwitcherEntitledIn, SwitcherOriginIn, SwitcherSiblingIn, SwitcherMenuApp } from "./switcher.blasto";
+
+function accessExample(issued: i64, expiry: i64, due: i64): string {
+    const facts: AccessFacts = {
+        access: "active", state: "active", now: 4000000, issued: issued,
+        due: due, graceHours: 1, hasExpiry: true, expiry: expiry, validTimes: true
+    };
+    return accessState(facts);
+}
+test(accessExample(4300000, 5000000, 4500000) === "active");
+test(accessExample(4300001, 5000000, 4500000) === "suspended_unpaid");
+test(accessExample(4300000, 4000000, 4500000) === "suspended_unpaid");
+test(accessExample(0, 5000000, 400001) === "grace");
+test(accessExample(0, 5000000, 400000) === "suspended_unpaid");
+
+function renewalExample(status: string, expiry: i64): string {
+    const facts: RenewalFacts = { status: status, supplied: true, validDate: true, now: 100, expiry: expiry };
+    return renewal(facts);
+}
+test(renewalExample("active", 101) === "update_expiry_only");
+test(renewalExample("active", 100) === "invalid");
+test(renewalExample("suspended", 101) === "unchanged");
 
 function example(tier: string, seats: i64, annual: boolean, packs: i64, setup: string): Line {
     const team = tier === "team";
@@ -154,6 +176,18 @@ test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core
 
 
 function main(op: string, input: string): void {
+    if (op === "accessState") {
+        const access: AccessFacts = JSON.parse(input);
+        console.log(accessState(access));
+    }
+    if (op === "licensePolicy") {
+        const license: LicenseFacts = JSON.parse(input);
+        console.log(licensePolicy(license));
+    }
+    if (op === "renewal") {
+        const request: RenewalFacts = JSON.parse(input);
+        console.log(renewal(request));
+    }
     if (op === "route") { console.log(route(input)); }
     if (op === "health") { console.log(health()); }
     if (op === "capabilities") {

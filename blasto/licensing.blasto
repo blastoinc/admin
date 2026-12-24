@@ -1,0 +1,71 @@
+export interface AccessFacts {
+    access: string;
+    state: string;
+    now: i64;
+    issued: i64;
+    due: i64;
+    graceHours: i64;
+    hasExpiry: boolean;
+    expiry: i64;
+    validTimes: boolean;
+}
+
+export function accessState(m: AccessFacts): string {
+    // Only the issue timestamp can be ahead of the local clock.
+    if (!m.validTimes || m.access !== "active" || (m.state !== "active" && m.state !== "grace") ||
+        m.issued > m.now + 300000 || (m.hasExpiry && m.now >= m.expiry) ||
+        m.now >= m.due + m.graceHours * 3600000) {
+        return "suspended_unpaid";
+    }
+    return m.now < m.due ? m.state : "grace";
+}
+
+export interface LicenseFacts {
+    plan: string;
+    tenantStatus: string;
+    status: string;
+    hasExpiry: boolean;
+    expiry: i64;
+    now: i64;
+}
+
+export function effectiveStatus(l: LicenseFacts): string {
+    if (l.tenantStatus === "missing" || l.tenantStatus === "revoked" || l.status === "revoked") {
+        return "revoked";
+    }
+    if (l.tenantStatus === "suspended" || l.tenantStatus === "suspended_unpaid") {
+        return l.tenantStatus;
+    }
+    if (l.status === "active" && l.hasExpiry && l.expiry <= l.now) { return "expired"; }
+    return l.status;
+}
+
+export function licensePolicy(l: LicenseFacts): string {
+    const remaining = l.expiry - l.now;
+    const status = effectiveStatus(l);
+    const valid = status === "active";
+    const access = valid ? "active" : "suspended_unpaid";
+    const state = status === "suspended" ? "suspended_unpaid" : status;
+    const trial = l.plan === "trial";
+    const comped = l.plan === "free_comp";
+    const day: i64 = 86400000;
+    const days = remaining > 0 ? (remaining + day - 1) / day : 0;
+    const count = trial && l.hasExpiry ? `${days}` : "null";
+    const metadata = `"is_trial":${trial},"is_comped":${comped},"trial_days_remaining":${count}`;
+    return `{"valid":${valid},"status":${JSON.stringify(status)},"manifest":{"access":"${access}","state":${JSON.stringify(state)},${metadata}}}`;
+}
+
+export interface RenewalFacts {
+    status: string;
+    supplied: boolean;
+    validDate: boolean;
+    expiry: i64;
+    now: i64;
+}
+
+export function renewal(r: RenewalFacts): string {
+    if (r.status !== "active" || !r.supplied) { return "unchanged"; }
+    if (!r.validDate || r.expiry <= r.now) { return "invalid"; }
+    // The deployed HMAC key continues to identify the stored license.
+    return "update_expiry_only";
+}

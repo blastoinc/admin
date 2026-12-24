@@ -32,6 +32,7 @@ import {
   products,
   day,
   describe,
+  licensePolicy,
   issue,
   limits,
   plans,
@@ -347,16 +348,11 @@ async function route(
     s.put("secret", generated);
     return generated;
   }
+  function tenantStatus(l: License) {
+    return s.get<Tenant>("tenant:" + l.tenant_id)?.status ?? "missing";
+  }
   function summary(l: License) {
-    const t = s.get<Tenant>("tenant:" + l.tenant_id);
-    const info = describe(
-      l,
-      !t || t.status === "revoked" || l.status === "revoked"
-        ? "revoked"
-        : t.status === "suspended" || t.status === "suspended_unpaid"
-          ? t.status
-          : l.status,
-    );
+    const info = describe(l, l.status, Date.now(), tenantStatus(l));
     return {
       ...info,
       grace_until:
@@ -395,7 +391,7 @@ async function route(
       check(l && (b.tenant_id === undefined || b.tenant_id === l.tenant_id), "Invalid input", 403);
       const { LICENSE_ED25519_PRIVATE_KEY: priv, LICENSE_ED25519_PUBLIC_KEY: pub } = env;
       check(priv && pub, "Internal error", 503);
-      const info = summary(l);
+      const info = licensePolicy(l, l.status, Date.now(), tenantStatus(l));
       const hours = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72);
       check(Number.isSafeInteger(hours) && hours >= 0 && hours <= 8760, "Internal error", 503);
       const manifest: Manifest = {
@@ -403,11 +399,7 @@ async function route(
         tenant_id: l.tenant_id,
         plan: l.plan,
         entitlements: l.entitlements,
-        is_trial: info.is_trial,
-        is_comped: info.is_comped,
-        trial_days_remaining: info.trial_days_remaining,
-        access: info.valid ? "active" : "suspended_unpaid",
-        state: info.status === "suspended" ? "suspended_unpaid" : info.status,
+        ...info.manifest,
         issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
         offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
       };
@@ -742,11 +734,13 @@ async function route(
         b.status === "restore"
           ? "active"
           : choice(b.status, ["active", "suspended", "suspended_unpaid", "revoked"] as const);
-      if (l.status === "active" && b.expires_at !== undefined) {
-        const expiry = date(b.expires_at);
-        check(expiry && Date.parse(expiry) > Date.now(), "Invalid date");
-        l.expires_at = expiry;
-      }
+      const expiry = typeof b.expires_at === "string" ? Date.parse(b.expires_at.trim()) : NaN;
+      const action = invoke("renewal", JSON.stringify({
+        status: l.status, supplied: b.expires_at !== undefined, now: Date.now(),
+        validDate: Number.isFinite(expiry), expiry: expiry || 0,
+      }));
+      check(action !== "invalid", "Invalid date");
+      if (action === "update_expiry_only") l.expires_at = date(b.expires_at);
     } else {
       check(summary(l).status !== "suspended_unpaid", "LICENSE_SUSPENDED", 402);
       check(

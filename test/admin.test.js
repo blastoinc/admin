@@ -812,6 +812,9 @@ test("signed check-in enforces payment, revocation, expiry and offline deadlines
   assert.equal(accessState(active, issued - 300_000), "active");
   assert.equal(accessState(active, issued - 300_001), "suspended_unpaid");
   assert.equal(accessState({ ...active, expires_at: active.issuedAt }, issued), "suspended_unpaid");
+  for (const field of ["issuedAt", "nextCheckInAt", "expires_at"]) {
+    assert.equal(accessState({ ...active, [field]: "invalid" }, issued), "suspended_unpaid");
+  }
   assert.equal(active.renewUrl, "https://admin.blasto.dev");
   assert.equal(active.offlineGraceHours, 72);
   assert.equal(await verifyManifest("A" + (await checkin()).signed, pub), null);
@@ -844,6 +847,9 @@ test("signed check-in enforces payment, revocation, expiry and offline deadlines
   const endpoint = "v1/licenses/checkin";
   assert.equal((await api(endpoint, {license_key: expired.license_key}, 402)).state, "expired");
   const expires_at = new Date(Date.now() + day).toISOString();
+  for (const invalid of [null, "invalid", expired.expires_at]) {
+    await api("admin/licenses/" + expired.id + "/status", { status: "active", expires_at: invalid }, 400);
+  }
   const renewed = await api("admin/licenses/" + expired.id + "/status", {
     status: "restore", expires_at,
   });
