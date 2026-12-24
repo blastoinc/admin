@@ -1,3 +1,4 @@
+import { appSwitcherScript, appSwitcherStyles } from "./app-switcher-ui.ts";
 import { catalogs } from "./i18n.ts";
 import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
@@ -397,6 +398,7 @@ nav button {
 }
 .auth form output { display: none; }
 ${trustStyles}
+${appSwitcherStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
 <div id="root"></div><dialog id="modal"></dialog><div role="status" id="toast"></div>
 <script>
@@ -436,14 +438,15 @@ document.onchange = (event) => {
     else toast(t("requestFailed"));
   });
 };
-const brand =
-  '<div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>Blasto Admin</div>';
+const adminIcon = '<svg width="20" height="20" aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>';
+const brand = '<div class="brand">' + adminIcon + 'Blasto Admin</div>';
 const esc = (x) =>
   String(x ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+${appSwitcherScript}
 function updateLabels() {
   names = {
     free_comp: t("free_comp"),
@@ -477,9 +480,12 @@ async function api(path, body, method, headers = {}, csv = false) {
   if (r.ok && csv) return r.blob();
   const data = await r.json();
   if (!r.ok) {
+    if ((r.status === 401 || r.status === 402) && security?.authenticated) clearApps();
     if (r.status === 401 && !data.code && security?.authenticated) location.reload();
     throw new ApiError(data.message || t("requestFailed"));
   }
+  if ((body || method === "DELETE") &&
+      (/^admin\/(tenants|licenses)(\/|$)/.test(path) || path === "recovery/rollback")) clearApps();
   return data;
 }
 const admin = (p, b, m) => api("admin/" + p, b, m);
@@ -860,7 +866,7 @@ async function render() {
   if (tab !== current || language !== lang || generation !== trustGeneration) return;
   root.innerHTML =
     "<header>" +
-    brand +
+    '<div id="apps">' + staticMark + '</div>' +
     "<nav>" +
     tabs
       .map(
@@ -883,6 +889,7 @@ async function render() {
     "</div></div>" +
     (tab ? '<section class="panel">' + content + "</section>" : content) +
     "</main>";
+  mountApps();
   if (tab === 8 && trustFlags) await refreshTrust();
   if (!tab) {
     rows();
@@ -1252,6 +1259,7 @@ document.onclick = async (e) => {
       return await render();
     }
     if (act === "logout") {
+      clearApps();
       const { logout_url } = await api("auth/logout", {});
       return logout_url ? location.assign(logout_url) : location.reload();
     }

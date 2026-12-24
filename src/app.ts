@@ -1,3 +1,4 @@
+import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { signupRoute, signup } from "./signup.ts";
 import { installer, installerRoute } from "./installer.ts";
@@ -301,7 +302,7 @@ async function route(
   atomic: Atomic,
   locale: Language,
   recovery?: Recovery,
-): Promise<Result | Later | Recheck> {
+): Promise<Result | Later | Recheck | Response> {
   const path = url.pathname,
     method = req.method,
     action = method + " " + path;
@@ -453,6 +454,10 @@ async function route(
         };
       return auth;
     }
+  }
+  if (action === "GET /api/app-switcher") {
+    const data = appSwitcher(tenants(), licenses(), env, url, Date.now());
+    return Response.json(data, { headers: { "Cache-Control": "no-store" } });
   }
   const operation = await recovery?.route(action, b);
   if (operation) return { data: operation };

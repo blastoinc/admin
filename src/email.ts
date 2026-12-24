@@ -10,6 +10,10 @@ export interface Config {
   EMAIL_FROM?: string;
   WAITLIST_ALERT_EMAIL?: string;
   ADMIN_PUBLIC_URL?: string;
+  COMMAND_CENTER_URL?: string;
+  VIBE_URL?: string;
+  PULSE_URL?: string;
+  BOTS_URL?: string;
   BLASTO_LOCAL_MODE?: string;
   LICENSE_SIGNING_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;

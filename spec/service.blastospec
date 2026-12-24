@@ -257,7 +257,16 @@
         },
         "storage": "Only SHA-256 hashes of device codes, email codes and access tokens. Never in the outbox, audit history or logs."
       },
+      "app_switcher": {
+        "contract": "blastoinc/branding contracts/app-switcher-v1.json",
+        "canonical_order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
+        "scope": "Use tenant_id or the sole tenant. With multiple unscoped tenants use the union of latest valid licenses and deployment origins only. Unknown tenants have no products.",
+        "origins": "Use instance_urls then COMMAND_CENTER_URL, CORE_URL or BLASTO_CORE_URL, VIBE_URL, PULSE_URL, BOTS_URL. Operators get Admin last from ADMIN_PUBLIC_URL or the request origin. Only non-placeholder HTTPS origins or HTTP localhost and 127.0.0.1 with BLASTO_LOCAL_MODE=true.",
+        "suspension": "Honor LICENSE_SUSPENDED by omitting blocked products. Return 200 even with only Admin or no destinations.",
+        "dashboard": "48px header with isolated 20px branding repo icons and a 1px dark mode ring. Public GET /app-icons/{app}.svg serves only the six bundled SVGs with caching and nosniff. Show a static Admin mark for zero or one app. Otherwise show a keyboard menu and Cmd/Ctrl+K name search. Only show entitled apps, with no LLM calls. Refresh after login, changes and focus (60s throttle). Cache per operator and scope for transient failures and clear on logout."
+      },
       "endpoints": [
+        {"method": "GET", "path": "/api/app-switcher", "auth": "owner", "optional": ["tenant_id"], "response": ["api_version", "switcher"], "switcher": {"current_app": "admin", "revision": "non-negative deterministic integer", "entitled_apps": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"]}, "errors": {"401": "Sign in required"}},
         {"method": "POST", "path": "/api/v1/installer/device", "auth": "public", "required": ["client"], "optional": ["language"], "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/installer/device/token", "auth": "device_code", "required": ["device_code"], "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/installer/device/code", "auth": "user_code", "required": ["user_code", "email"], "optional": ["cf-turnstile-response"], "response": ["ok", "api_version", "data"]},
