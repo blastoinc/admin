@@ -1,0 +1,35 @@
+import { flag, int, unhandled, answer, Answer } from "./command.blasto";
+
+/// Three crashes within five minutes roll Admin back.
+export function crashThreshold(): i64 { return 3; }
+
+export function crashWindow(): i64 { return 300000; }
+
+export function componentHealth(component: string, crashes: i64, safe: boolean): string {
+    const local = component === "admin";
+    if (local && safe) { return "safe_mode"; }
+    if (crashes > 0) { return "degraded"; }
+    return local ? "healthy" : "unknown";
+}
+
+export function rolloutStatus(component: string, crashes: i64, safe: boolean): string {
+    if (safe) { return "paused"; }
+    if (crashes > 0) { return "held"; }
+    return component === "admin" ? "current" : "unknown";
+}
+
+/// Snapshots hold license data only. Any other key marks a damaged or foreign snapshot.
+export function snapshotKey(key: string): boolean {
+    return key === "billing" || key.startsWith("tenant:") || key.startsWith("license:") ||
+        key.startsWith("code:") || key.startsWith("audit:");
+}
+
+export function recoveryCommand(op: string, a: string[]): Answer {
+    if (op === "recovery.threshold") { return answer(crashThreshold().toString()); }
+    if (op === "recovery.window") { return answer(crashWindow().toString()); }
+    if (op === "recovery.health") { return answer(componentHealth(a[0], int(a, 1), flag(a, 2))); }
+    if (op === "recovery.rollout") { return answer(rolloutStatus(a[0], int(a, 1), flag(a, 2))); }
+    if (op === "recovery.loop") { return answer((int(a, 0) >= crashThreshold() && !flag(a, 1)).toString()); }
+    if (op === "recovery.keys") { return answer(a.every(snapshotKey).toString()); }
+    return unhandled();
+}

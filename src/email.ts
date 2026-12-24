@@ -1,3 +1,4 @@
+import { call } from "./rules.ts";
 export interface Config {
   OBJECTS?: import("./adapters/object-storage.ts").Objects;
   EMAIL?: SendEmail | import("./adapters/email.ts").Mailer;
@@ -30,25 +31,13 @@ export async function deliver(
   record = value,
 ) {
   const compose = (content: string) => {
-    const text =
-      subject +
-      "\n\n" +
-      content +
-      "\n\n" +
-      (env.ADMIN_PUBLIC_URL || "https://admin.blasto.dev");
-    const html =
-      '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">' +
-      text
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;") +
-      "</pre>";
+    const text = call("mail.text", subject, content, env.ADMIN_PUBLIC_URL || "");
     return {
-      from: env.EMAIL_FROM || "admin@blasto.dev",
+      from: call("mail.sender", env.EMAIL_FROM || ""),
       to,
       subject,
       text,
-      html,
+      html: call("mail.html", text),
     };
   };
   if (env.EMAIL && env.EMAIL_FROM) {

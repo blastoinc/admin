@@ -1,7 +1,8 @@
 import type { Config } from "./email.ts";
 import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
-import { describe, type License, type Product, type Tenant } from "./licensing.ts";
+import { licenseStates, type License, type Product, type Tenant } from "./licensing.ts";
+import { recall } from "./rules.ts";
 import { invoke } from "./blasto-runtime.ts";
 
 type CatalogApp = {
@@ -117,14 +118,16 @@ export function appSwitcher(
   const scope = id === null ? tenants : tenants.filter(t => t.id === id);
   const tenant = scope.length === 1 ? scope[0] : undefined;
   const eligible = new Set(scope.filter(t =>
-    ["active", "trial", "comped"].includes(t.status)).map(t => t.id));
+    recall("license.tenantActive", t.status) === "true").map(t => t.id));
   const products = new Set<Product>();
   const selected = [];
-  for (const l of licenses) {
+  const candidates = licenses.filter((l) => eligible.has(l.tenant_id));
+  const states = licenseStates(candidates.map((l) => [l, "active"]), now);
+  for (const [i, l] of candidates.entries()) {
     if (!eligible.has(l.tenant_id)) continue;
-    const valid = describe(l, l.status, now).valid;
-    // Never fall through a payment suspension to an earlier grant.
-    if (!valid && l.status !== "suspended_unpaid" && l.status !== "suspended") continue;
+    const { valid } = states[i];
+    // A suspension also ends the search, so it never falls through to an earlier grant.
+    if (recall("license.switcher", valid, l.status) === "skip") continue;
     eligible.delete(l.tenant_id);
     selected.push([l.id, l.issued_at, l.expires_at, l.status, l.entitlements]);
     if (valid) for (const product of l.entitlements.products) products.add(product);

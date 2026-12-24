@@ -1,0 +1,66 @@
+// Shared helpers for commands. The host sends facts as a JSON list of strings.
+
+/// The decision about a request. An empty error allows it.
+export interface Verdict { error: string; status: i64; }
+
+export function refuse(error: string, status: i64): string {
+    const verdict: Verdict = { error: error, status: status };
+    return JSON.stringify(verdict);
+}
+
+export function allow(): string { return refuse("", 200); }
+
+/// Refuse unless the condition holds.
+export function need(ok: boolean, error: string, status: i64): string {
+    return ok ? allow() : refuse(error, status);
+}
+
+/// What a command table returns. known is separate from text, so any text is a valid result.
+export interface Answer { known: boolean; text: string; }
+
+export function answer(text: string): Answer { return { known: true, text: text }; }
+
+/// Marks an operation that no command table handles. main never prints it.
+export function unhandled(): Answer { return { known: false, text: "" }; }
+
+export function flag(a: string[], i: u32): boolean { return a[i] === "true"; }
+
+export function int(a: string[], i: u32): i64 { return i64(a[i]); }
+
+/// True when the text is not empty and every character is in the set.
+export function only(text: string, set: string): boolean {
+    if (text === "") { return false; }
+    for (let i: u32 = 0; i < text.length; i++) {
+        if (!set.includes(text.charAt(i))) { return false; }
+    }
+    return true;
+}
+
+/// Letters, digits, _ and -, the characters of record IDs.
+export function wordChars(): string {
+    return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+}
+
+/// Match text against a shape where 0 stands for any digit.
+export function shaped(text: string, shape: string): boolean {
+    if (text.length !== shape.length) { return false; }
+    for (let i: u32 = 0; i < shape.length; i++) {
+        const want = shape.charAt(i);
+        const have = text.charAt(i);
+        if (want === "0" ? !"0123456789".includes(have) : have !== want) { return false; }
+    }
+    return true;
+}
+
+export function padded(text: string, width: i64): string {
+    const missing = width - text.chars();
+    return missing > 0 ? "0".repeat(missing) + text : text;
+}
+
+/// Divide and round half up, also below zero. The divisor is positive.
+export function rounded(n: i64, divisor: i64): i64 {
+    const twice = 2 * n + divisor;
+    const size = 2 * divisor;
+    const whole = twice / size;
+    return twice % size < 0 ? whole - 1 : whole;
+}

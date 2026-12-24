@@ -1,5 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { connect as secureConnect } from "node:tls";
+import { flag } from "../rules.ts";
 
 export interface Mailer {
   send(mail: {from: string; to: string; subject: string; text: string}): Promise<void>;
@@ -11,8 +12,8 @@ export function smtp(env: Record<string, string | undefined>,
   const { SMTP_HOST: host, SMTP_USER: user, SMTP_PASS: pass } = env;
   const secure = env.SMTP_SECURE !== "false";
   const port = Number(env.SMTP_PORT || (secure ? 465 : 25));
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 ||
-      !!user !== !!pass || (user && !secure)) throw Error("Invalid SMTP configuration");
+  if (!host || !flag("request.smtp", true, !!user, !!pass, secure, Number.isInteger(port) ? port : 0))
+    throw Error("Invalid SMTP configuration");
   return {
     async send({from,to,subject,text}) {
       if (![from,to].every(x => /^[^\s<>@\x00-\x1f]+@[^\s<>@\x00-\x1f]+$/.test(x)))

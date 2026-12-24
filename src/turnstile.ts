@@ -1,4 +1,4 @@
-import { check, Failure } from "./input.ts";
+import { call, Failure, flag, rule } from "./rules.ts";
 
 export interface TurnstileConfig {
   TURNSTILE_SITE_KEY?: string;
@@ -16,9 +16,12 @@ export function turnstileSiteKey(env: TurnstileConfig = {}) {
 
 /** True when Turnstile must be verified, including partial configuration. */
 export function turnstileEnforced(env: TurnstileConfig = {}) {
-  return env.TURNSTILE_REQUIRED === "true" ||
-    present(env.TURNSTILE_SITE_KEY) || present(env.TURNSTILE_SECRET_KEY);
+  return flag("turnstile.enforced", present(env.TURNSTILE_SITE_KEY),
+    present(env.TURNSTILE_SECRET_KEY), env.TURNSTILE_REQUIRED === "true");
 }
+
+/** The challenge that a request must solve, or empty text. */
+export const turnstileAction = (action: string) => call("turnstile.action", action);
 
 function expectedHostnames(env: TurnstileConfig, hostname: string) {
   const hosts = new Set<string>();
@@ -41,13 +44,10 @@ export async function verifyTurnstile(
   expectedAction: string,
   hostname = "",
 ) {
-  const site = present(env.TURNSTILE_SITE_KEY);
-  const secret = present(env.TURNSTILE_SECRET_KEY);
-  if (!site && !secret && env.TURNSTILE_REQUIRED !== "true") return;
-  const secretKey = env.TURNSTILE_SECRET_KEY?.trim();
-  check(site && secretKey, "TURNSTILE_MISCONFIGURED", 403);
-  check(typeof token === "string" && token.length > 0 && token.length <= 2048, "TURNSTILE_REQUIRED", 400);
-  const responseToken = token as string;
+  if (!turnstileEnforced(env)) return;
+  const responseToken = typeof token === "string" ? token : "";
+  rule("turnstile.token", present(env.TURNSTILE_SITE_KEY), present(env.TURNSTILE_SECRET_KEY),
+    typeof token === "string", responseToken.length);
   let result: { success?: unknown; hostname?: unknown; action?: unknown };
   try {
     const response = await fetch(siteverify, {
@@ -55,7 +55,7 @@ export async function verifyTurnstile(
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       signal: AbortSignal.timeout(10_000),
       body: new URLSearchParams({
-        secret: secretKey,
+        secret: env.TURNSTILE_SECRET_KEY!.trim(),
         response: responseToken,
         ...(ip && ip !== "unknown" ? { remoteip: ip } : {}),
       }),
@@ -65,13 +65,7 @@ export async function verifyTurnstile(
   } catch {
     throw new Failure("TURNSTILE_FAILED", 403);
   }
-  const hosts = expectedHostnames(env, hostname);
-  check(
-    result.success === true &&
-      result.action === expectedAction &&
-      typeof result.hostname === "string" &&
-      hosts.has(result.hostname.toLowerCase()),
-    "TURNSTILE_FAILED",
-    403,
-  );
+  const text = (value: unknown) => typeof value === "string" ? value : "";
+  rule("turnstile.result", result.success === true, text(result.action), expectedAction,
+    text(result.hostname), ...expectedHostnames(env, hostname));
 }

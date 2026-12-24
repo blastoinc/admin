@@ -1,12 +1,15 @@
 import { invoke } from "./blasto-runtime.ts";
 import type { KeyValues } from "./adapters/storage.ts";
+import { random } from "./auth.ts";
 import { check, choice, date, email, Failure, num, str, type Body } from "./input.ts";
 import { normalizeLanguage, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
 import { formatDateTime } from "./datetime.ts";
 import { day } from "./licensing.ts";
+import { call, flag, millis, read, recall, rule } from "./rules.ts";
 
-export const signupRoute = /^\/api\/(?:v1\/)?(?:waitlist|invites\/(?:validate|redeem))$/;
+/** The operation of a signup request, as named in blasto/routes.blasto. */
+export type SignupRoute = { operation: string; group: string; id: string; action: string };
 const states = ["pending", "approved", "declined", "archived"] as const;
 type SignupInvite = {
   id: string;
@@ -49,42 +52,41 @@ function expiry(b: Body, previous: string | null = null) {
     return new Date(Date.now() + day * num(b.expires_in_days, 1, 36500)).toISOString();
   }
   if (b.expires_at === undefined) return previous;
-  check(b.expires_at === null || /^\d{4}-\d\d-\d\d(?:T|$)/.test(str(b.expires_at)), "Invalid date");
+  if (b.expires_at !== null) rule("field.dated", str(b.expires_at));
   return date(b.expires_at);
 }
 
 // Expiry sorts first so each request can reclaim stale counters in bounded work.
-function charge(s: KeyValues, bucket: string, limit: number, minutes: number) {
+function charge(s: KeyValues, name: string, subject: string) {
   const now = Date.now();
-  const size = minutes * 60000;
-  const end = (Math.floor(now / size) + 1) * size;
-  const key = "signup-rate:" + end + ":" + bucket;
+  const { key, end, limit } = read<{ key: string; end: number; limit: number }>("limit.window", now, name, subject);
   const count = s.get<number>(key) ?? 0;
-  if (count >= limit) return Math.ceil((end - now) / 1000);
-  s.put(key, count + 1);
-  return 0;
+  const retry = Number(call("limit.retry", count, limit, end, now));
+  if (!retry) s.put(key, count + 1);
+  return retry;
 }
 // Throw outside the transaction so that the count is kept.
-export function throttle(s: KeyValues, atomic: <T>(fn: () => T) => T, bucket: string, limit: number, minutes: number) {
+export function throttle(s: KeyValues, atomic: <T>(fn: () => T) => T, name: string, subject: string) {
   const retry = atomic(() => {
     for (const [key] of s.list({ prefix: "signup-rate:", limit: 8 })) {
-      if (Number(key.split(":")[1]) > Date.now()) break;
+      if (!flag("limit.ended", key, Date.now())) break;
       s.delete(key);
     }
-    return charge(s, bucket, limit, minutes);
+    return charge(s, name, subject);
   });
   if (retry) throw new Failure("RATE_LIMITED", 429, retry);
 }
 /** Waitlist entries of this address that are pending or were invited. */
 export function waitlisted(s: KeyValues, address: string) {
   return Array.from(s.list<Entry>({ prefix: "waitlist:" }), ([, entry]) => entry)
-    .filter((entry) => entry.email === address && ["pending", "approved"].includes(entry.status));
+    .filter((entry) => entry.email === address && recall("signup.waiting", entry.status) === "true");
 }
 
 export function signup(
   s: SyncKvStorage,
   url: URL,
   method: string,
+  to: SignupRoute,
   b: Body,
   locale: Language,
   audit: (id: string, event: string) => void,
@@ -96,21 +98,18 @@ export function signup(
   mail?: [string, string, string];
   inviteMail?: boolean;
 } {
-  if (method === "POST" && signupRoute.test(url.pathname)) {
-    if (url.pathname.endsWith("/waitlist")) {
-      throttle(s, atomic, "wait:" + ip, 10, 60);
-      throttle(s, atomic, "email:" + email(b.email), 5, 60);
-    } else if (url.pathname.endsWith("/redeem")) throttle(s, atomic, "redeem:" + ip, 60, 10);
-    else throttle(s, atomic, "validate:" + ip, 30, 10);
+  if (to.operation === "signup") {
+    check(method === "POST", "Not found", 404);
+    throttle(s, atomic, to.action === "waitlist" ? "wait" : to.action, ip);
+    if (to.action === "waitlist") throttle(s, atomic, "email", email(b.email));
   }
-  return atomic(() => applySignup(s, url, method, b, locale, audit));
+  return atomic(() => applySignup(s, url, to, b, locale, audit));
 }
 
 function applySignup(
-  s: SyncKvStorage, url: URL, method: string, b: Body, locale: Language,
+  s: SyncKvStorage, url: URL, { operation, group, id, action }: SignupRoute, b: Body, locale: Language,
   audit: (id: string, event: string) => void,
 ) {
-  const path = url.pathname.replace("/api/v1/", "/api/");
   const now = new Date().toISOString();
   const result = (data: object) => ({ data: { data } });
   const all = <T extends { created_at: string }>(prefix: string) =>
@@ -139,10 +138,8 @@ function applySignup(
     return [mail.to, mail.subject, mail.text];
   }
   function create(options: Body, waitlist_id?: string) {
-    const random = Array.from(crypto.getRandomValues(new Uint8Array(8)),
-      (byte) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[byte % 32]).join("");
     const rawCode = options.code === undefined
-      ? "BLASTO-" + random.slice(0, 4) + "-" + random.slice(4)
+      ? call("auth.code", "invite", ...random(8))
       : str(options.code, 1, 65536).toUpperCase();
     check(rawCode.length <= 64 && !rawCode.includes("\0"));
     const code = invoke("invite", rawCode);
@@ -180,9 +177,8 @@ function applySignup(
     };
   }
 
-  if (signupRoute.test(path)) {
-    check(method === "POST", "Not found", 404);
-    if (path === "/api/waitlist") {
+  if (operation === "signup") {
+    if (action === "waitlist") {
       const address = email(b.email);
       const pendingKey = "pending-email:" + address;
       const previousId = s.get<string>(pendingKey);
@@ -212,16 +208,15 @@ function applySignup(
       ];
       return { ...response, alert };
     }
-    check(b.code !== undefined && b.code !== null && b.code !== "", "INVITE_REQUIRED");
-    check(typeof b.code === "string", "INVITE_INVALID", 404);
-    const code = b.code.trim().toUpperCase();
-    check(code, "INVITE_REQUIRED");
-    const invite = code.length <= 384 && find(code);
+    const code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    rule("signup.code", b.code !== undefined && b.code !== null && b.code !== "",
+      typeof b.code === "string", !code);
+    // Storage refuses keys far longer than any code.
+    const invite = code.length <= 384 ? find(code) : undefined;
+    rule("signup.invite", !!invite, !!invite?.revoked_at, !!invite?.expires_at,
+      millis(invite?.expires_at), Date.now(), invite?.uses_count ?? 0, invite?.max_uses ?? 0);
     check(invite, "INVITE_INVALID", 404);
-    check(!invite.revoked_at, "INVITE_REVOKED", 410);
-    check(!invite.expires_at || Date.parse(invite.expires_at) > Date.now(), "INVITE_EXPIRED", 410);
-    check(invite.uses_count < invite.max_uses, "INVITE_EXHAUSTED", 410);
-    const redeem = path.endsWith("/redeem");
+    const redeem = action === "redeem";
     if (redeem) {
       invite.redemptions.push({
         redeemed_at: now,
@@ -241,12 +236,9 @@ function applySignup(
     });
   }
 
-  const match = path.match(/^\/api\/admin\/(invites|waitlist)(?:\/([\w-]+)(?:\/(approve|revoke))?)?$/);
-  check(match, "Not found", 404);
-  const [, collection, id, action] = match;
-  if (collection === "invites") {
-    if (!id && method === "GET") return result(pageInvites());
-    if (!id && method === "POST") {
+  if (group === "invites") {
+    if (operation === "invites.list") return result(pageInvites());
+    if (operation === "invites.create") {
       const invite = create(b, optional(b.waitlist_id));
       return {
         ...result({ invite, email_sent: false }),
@@ -256,9 +248,8 @@ function applySignup(
     }
     const invite = s.get<SignupInvite>("invite:" + id);
     check(invite, "INVITE_INVALID", 404);
-    if ((method === "POST" && action === "revoke") || (method === "DELETE" && !action))
-      invite.revoked_at ??= now;
-    else if (method === "PATCH" && !action) {
+    if (operation === "invites.revoke") invite.revoked_at ??= now;
+    else if (operation === "invites.update") {
       if (b.max_uses !== undefined) invite.max_uses = num(b.max_uses, Math.max(1, invite.uses_count));
       invite.note = optional(b.note) ?? invite.note;
       invite.expires_at = expiry(b, invite.expires_at);
@@ -267,7 +258,7 @@ function applySignup(
     audit(id, "signupChanged");
     return result({ invite });
   }
-  if (!id && method === "GET") {
+  if (operation === "waitlist.list") {
     const status = url.searchParams.get("status");
     return result({ requests: all<Entry>("waitlist:").filter((r) => !status || status === r.status) });
   }
@@ -277,14 +268,14 @@ function applySignup(
   const pendingKey = "pending-email:" + request.email;
   const pendingId = s.get<string>(pendingKey);
   let invite: SignupInvite | undefined;
-  if (method === "DELETE" && !action) {
+  if (operation === "waitlist.delete") {
     if (pendingId === id) s.delete(pendingKey);
     s.delete(key);
     s.delete("waitlist-alerted:" + request.email);
     audit(id, "waitChanged");
     return result({ deleted: true });
   }
-  if (method === "POST" && action === "approve") {
+  if (operation === "waitlist.approve") {
     invite = request.invite_id
       ? s.get<SignupInvite>("invite:" + request.invite_id)
       : create({
@@ -297,19 +288,19 @@ function applySignup(
     request.status = "approved";
     request.invite_code = invite.code;
     request.invite_id = invite.id;
-  } else if (method === "PATCH" && !action) {
+  } else if (operation === "waitlist.update") {
     if (b.status !== undefined) request.status = choice(b.status, states);
-    if (request.status === "pending")
-      check(!pendingId || pendingId === id, "Invalid input", 409);
+    rule("signup.pending", request.status, pendingId ?? "", id);
     if (b.note !== undefined) request.note = str(b.note);
   } else throw new Failure("Not found", 404);
-  if (request.status === "pending") s.put(pendingKey, id);
-  else if (pendingId === id) s.delete(pendingKey);
+  const index = call("signup.index", request.status, pendingId ?? "", id);
+  if (index === "set") s.put(pendingKey, id);
+  if (index === "clear") s.delete(pendingKey);
   request.updated_at = now;
   s.put(key, request);
   if (invite?.email) s.put("invite:" + invite.id, invite);
   audit(id, "waitChanged");
-  if (method === "POST" && action === "approve")
+  if (operation === "waitlist.approve")
     return {
       ...result({ request, invite, email_sent: false }),
       inviteMail: true,

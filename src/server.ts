@@ -8,14 +8,12 @@ import { localDatabase, postgres, sqlite, type Backend } from "./adapters/storag
 import { mirror } from "./adapters/mirror.ts";
 import { localObjects, s3 } from "./adapters/object-storage.ts";
 import { smtp } from "./adapters/email.ts";
+import { call, rule } from "./rules.ts";
 
-const backend = env.STORAGE_BACKEND || (!env.DATABASE_URL ? "sqlite" :
-  env.DATABASE_URL.startsWith("mysql:") ? "mysql" : "postgres");
+const backend = call("request.nativeDatabase", env.STORAGE_BACKEND || "", env.DATABASE_URL || "");
 const objects = env.OBJECT_STORAGE_BACKEND || "local";
-if (!["local","s3"].includes(objects) || !["sqlite","postgres","mysql"].includes(backend) ||
-    (backend !== "sqlite" && !env.DATABASE_URL)) throw Error("Invalid native storage configuration");
 // D1 and Hyperdrive are Worker bindings. Refuse to start on a different store than the one chosen.
-if (env.BLASTO_DATABASE) throw Error("BLASTO_DATABASE applies to Workers. Use STORAGE_BACKEND=mysql here.");
+rule("request.nativeStorage", backend, env.DATABASE_URL || "", objects, env.BLASTO_DATABASE || "");
 const origin = new URL(env.ADMIN_PUBLIC_URL || "http://localhost:8080").origin;
 const config = {
   ...env, ADMIN_PUBLIC_URL: origin,

@@ -1,6 +1,7 @@
 import type { KeyValues, AdminStorage } from "./adapters/storage.ts";
 import { normalizeBilling, type Billing } from "./billing.ts";
 import { bool, check, choice, Failure, str, type Body } from "./input.ts";
+import { call, flag } from "./rules.ts";
 
 export const version = {
   api_version: "2026-12-22",
@@ -11,8 +12,8 @@ export const version = {
   ],
 };
 const components = ["core", "admin", "bots", "vibe", "pulse"];
-const threshold = 3,
-  windowMs = 300000;
+const threshold = Number(call("recovery.threshold")),
+  windowMs = Number(call("recovery.window"));
 export const bootstrap = [
   "CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at INTEGER NOT NULL,status TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS migration_locks(lock_key TEXT PRIMARY KEY,owner TEXT NOT NULL,acquired_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
@@ -67,6 +68,17 @@ function capture(kv: KeyValues) {
   const billing = kv.get("billing"); // Includes deals, policy and bundles.
   if (billing !== undefined) entries.push(["billing", billing]);
   return entries;
+}
+/** Accepts only pairs whose keys belong in a snapshot. */
+function validEntries(entries: unknown): entries is [string, unknown][] {
+  if (!Array.isArray(entries)) return false;
+  for (let i = 0; i < entries.length; i += 500) {
+    const pairs: unknown[] = entries.slice(i, i + 500);
+    const keys = pairs.map((pair) =>
+      Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" ? pair[0] : "");
+    if (!flag("recovery.keys", ...keys)) return false;
+  }
+  return true;
 }
 type Snapshot = {
   id: string;
@@ -197,19 +209,7 @@ export class Recovery {
       409,
     );
     const entries = JSON.parse(state);
-    check(
-      Array.isArray(entries) &&
-        entries.every(
-          (pair) =>
-            Array.isArray(pair) &&
-            pair.length === 2 &&
-            typeof pair[0] === "string" &&
-            (pair[0] === "billing" ||
-              prefixes.some((p) => pair[0].startsWith(p))),
-        ),
-      "Invalid snapshot",
-      409,
-    );
+    check(validEntries(entries), "Invalid snapshot", 409);
     const current = capture(this.kv);
     // Preserve newer data for owner review without marking it as healthy.
     if (recovery && JSON.stringify(current) !== state)
@@ -389,25 +389,11 @@ export class Recovery {
           since,
         )[0].n,
       );
-      const local = component === "admin";
       return {
         component,
         crashes,
-        health:
-          local && this.safe
-            ? "safe_mode"
-            : crashes
-              ? "degraded"
-              : local
-                ? "healthy"
-                : "unknown",
-        rollout_status: this.safe
-          ? "paused"
-          : crashes
-            ? "held"
-            : local
-              ? "current"
-              : "unknown",
+        health: call("recovery.health", component, crashes, this.safe),
+        rollout_status: call("recovery.rollout", component, crashes, this.safe),
       };
     });
   }
@@ -472,7 +458,7 @@ export class Recovery {
           (c) => c.component === component,
         )!.crashes;
         const snapshot_id =
-          crashes >= threshold && !this.safe
+          flag("recovery.loop", crashes, this.safe)
             ? await this.recover("crash_loop", component)
             : null;
         return { ...this.health(), component, crashes, threshold, snapshot_id };

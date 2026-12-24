@@ -1,3 +1,5 @@
+import { need, flag, int, shaped, unhandled, answer, Answer } from "./command.blasto";
+
 export function locale(tag: string): string {
     const primary = tag.trim().toLowerCase().split("-")[0] ?? "";
     return primary === "en" || primary === "es" ? primary : "";
@@ -38,4 +40,55 @@ export function email(raw: string): string {
         if ((domain.charAt(j) ?? "") === ".") { return address; }
     }
     return "";
+}
+
+export function textError(isText: boolean, trimmed: i64, length: i64, min: i64, max: i64): string {
+    return isText && trimmed >= min && length <= max ? "" : "Invalid text or missing required field";
+}
+
+export function integerError(whole: boolean, value: i64, min: i64, max: i64): string {
+    return whole && value >= min && value <= max ? "" : `Expected integer between ${min} and ${max}`;
+}
+
+export function choiceError(isText: boolean, value: string, options: string[]): string {
+    return isText && options.includes(value) ? "" : "Expected " + options.join(", ");
+}
+
+/// Same check as choiceError, with the options as one line-separated text so a catalog of any
+/// size never passes more than 1,024 list items to a call. An unknown value reports the options
+/// it could have named, shortened when listing them all would exceed the output limit of a call.
+export function choiceTextError(isText: boolean, value: string, options: string): string {
+    // A value holding the separator could span two options, so it is never one option.
+    if (isText && !value.includes("\n") && ("\n" + options + "\n").includes("\n" + value + "\n")) { return ""; }
+    const listed = options.replaceAll("\n", ", ");
+    if (listed.bytes() <= 60000) { return "Expected " + listed; }
+    const kept = listed.slice(0, 60000);
+    return "Expected " + kept + ", ...";
+}
+
+export function listError(isList: boolean, length: i64, distinct: i64): string {
+    return isList && length <= 100 && distinct === length ? "" : "Expected unique list";
+}
+
+export function passwordError(isText: boolean, length: i64): string {
+    return isText && length >= 12 && length <= 256 ? "" : "Use 12–256 password characters";
+}
+
+/// A calendar date, alone or followed by a time.
+export function dated(text: string): boolean {
+    return shaped(text.slice(0, 10), "0000-00-00") && (text.length === 10 || text.slice(10, 11) === "T");
+}
+
+export function invalidField(error: string): string { return need(error === "", error, 400); }
+
+export function fieldCommand(op: string, a: string[]): Answer {
+    if (op === "field.text") { return answer(invalidField(textError(flag(a, 0), int(a, 1), int(a, 2), int(a, 3), int(a, 4)))); }
+    if (op === "field.integer") { return answer(invalidField(integerError(flag(a, 0), int(a, 1), int(a, 2), int(a, 3)))); }
+    if (op === "field.boolean") { return answer(need(flag(a, 0), "Expected boolean", 400)); }
+    if (op === "field.choice") { return answer(invalidField(choiceError(flag(a, 0), a[1], a.slice(2, a.length)))); }
+    if (op === "field.choiceText") { return answer(invalidField(choiceTextError(flag(a, 0), a[1], a[2]))); }
+    if (op === "field.list") { return answer(invalidField(listError(flag(a, 0), int(a, 1), int(a, 2)))); }
+    if (op === "field.password") { return answer(invalidField(passwordError(flag(a, 0), int(a, 1)))); }
+    if (op === "field.dated") { return answer(need(dated(a[0]), "Invalid date", 400)); }
+    return unhandled();
 }

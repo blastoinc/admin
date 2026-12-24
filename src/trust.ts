@@ -1,6 +1,7 @@
 import { errorMessage } from "./i18n.ts";
-import { check, Failure, object, type Body } from "./input.ts";
+import { check, Failure, type Body } from "./input.ts";
 import type { Language } from "./languages.ts";
+import { call, encoded, flag, read, rule } from "./rules.ts";
 
 export interface CoreConfig {
   CORE_URL?: string;
@@ -10,23 +11,23 @@ export interface CoreConfig {
   BLASTO_CORE_USER_IDS?: string;
 }
 
+// The lists, routes and request rules live in blasto/trust.blasto.
+const words = (name: string) => call("trust.words", name).split(" ");
 export const trustOptions = {
-  risks: ["read", "write_reversible", "high_risk"],
-  statuses: ["pending", "approved", "denied", "consumed", "cancelled"],
-  surfaces: ["api", "web", "desktop", "mobile", "admin", "carplay", "worker", "pulse", "vibe"],
-  metrics: ["spend_usd", "tokens", "tool_calls", "outbound_actions"],
-  periods: ["daily", "monthly"],
-  scopes: ["user", "tenant", "bot"],
-  stopScopes: ["user", "bot", "store", "org", "tenant", "global"],
-  targeted: ["bot", "store", "org"],
-  signals: ["error", "invariant"],
+  risks: words("risks"),
+  statuses: words("statuses"),
+  surfaces: words("surfaces"),
+  metrics: words("metrics"),
+  periods: words("periods"),
+  scopes: words("scopes"),
+  stopScopes: words("stopScopes"),
+  targeted: words("targeted"),
+  signals: words("signals"),
 };
-
-const flags = [
-  "risk_tiers", "approvals", "hard_caps", "audit", "undo", "scoped_leases",
-  "secret_redaction", "kill_switch", "dry_run", "circuit_breakers",
-] as const;
-type Feature = typeof flags[number];
+const flags = words("flags") as Feature[];
+type Feature = "risk_tiers" | "approvals" | "hard_caps" | "audit" | "undo" | "scoped_leases" |
+  "secret_redaction" | "kill_switch" | "dry_run" | "circuit_breakers";
+type Route = { feature: Feature | ""; fields: string; result: string };
 type Capabilities = Record<Feature, boolean> & { api_version: "v1"; base: "/api/trust" };
 const noStore = { "Cache-Control": "no-store" };
 
@@ -43,40 +44,14 @@ async function discover(origin: string): Promise<Capabilities | null> {
     capabilities?: { trust_guardrails?: Partial<Capabilities> };
   }>();
   const trust = data.capabilities?.trust_guardrails;
-  if (data.ok === false || data.api_version !== "2026-12-22" || trust?.api_version !== "v1" ||
-      trust.base !== "/api/trust") return null;
+  if (!trust || !flag("trust.contract", data.ok !== false, String(data.api_version), String(trust.api_version), String(trust.base)))
+    return null;
   const result = {} as Capabilities;
-  result.api_version = trust.api_version;
-  result.base = trust.base;
+  result.api_version = "v1";
+  result.base = "/api/trust";
   for (const flag of flags) result[flag] = trust[flag] === true;
   return result;
 }
-
-const auditQuery = "actor bot tenant action risk_tier surface from to q limit";
-const context = "bot_id task_id store_id org_id";
-const routes: Record<string, [Feature, string, string]> = {
-  // Capability, permitted query or body fields, and v1 success fields.
-  "GET approvals": ["approvals", "status bot user risk_tier", "approvals"],
-  "POST approvals/:id/approve": ["approvals", "reason", "approval"],
-  "POST approvals/:id/deny": ["approvals", "reason", "approval"],
-  "GET caps": ["hard_caps", "", "policies"],
-  "PUT caps": ["hard_caps", "scope bot_id daily monthly", "policy audit_id"],
-  "GET usage": ["hard_caps", "bot_id", "headroom alerts frozen"],
-  "GET audit": ["audit", auditQuery, "entries"],
-  "GET audit/export": ["audit", auditQuery + " format", "entries"],
-  "POST audit/:id/undo": ["undo", "reason", "undone audit_id"],
-  "POST leases": ["scoped_leases", context + " scopes ttl_seconds", "lease lease_token audit_id"],
-  "POST leases/verify": ["scoped_leases", context + " scopes lease_token", "valid lease"],
-  "POST leases/:id/revoke": ["scoped_leases", "reason", "lease"],
-  "GET kill-switch": ["kill_switch", "", "paused stops"],
-  "POST kill-switch/pause": ["kill_switch", "scope scope_id reason", "stop drained"],
-  "POST kill-switch/resume": ["kill_switch", "scope scope_id reason", "resumed"],
-  "GET breakers": ["circuit_breakers", "", "rules alerts"],
-  "PUT breakers": ["circuit_breakers", "bot_id service signal threshold window_seconds", "rule"],
-  "POST breakers/:id/reset": ["circuit_breakers", "reason", "rule"],
-  "POST dry-run": ["dry_run", context + " action payload risk_tier usage approval_id lease_token",
-    "action risk_tier decision code approval headroom preview side_effects audit_id"],
-};
 
 function routePath(path: string) {
   const parts = path.split("/");
@@ -87,85 +62,54 @@ function routePath(path: string) {
   } catch {
     throw new Failure("Invalid ID");
   }
-  check(id && id !== "." && id !== "..", "Invalid ID");
+  rule("trust.id", id);
   const [group, , op] = parts;
   return { key: group + "/:id/" + op, path: group + "/" + encodeURIComponent(id) + "/" + op };
 }
 
-function validText(value: unknown) {
-  return typeof value === "string" && !!value.trim();
+// The shortest text of a finite number, written without an exponent.
+function plainDecimal(v: number) {
+  const text = String(v);
+  const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/.exec(text);
+  if (!match) return text;
+  const [, sign, whole, fraction = "", exponent] = match;
+  const digits = whole + fraction, point = whole.length + Number(exponent);
+  if (point <= 0) return sign + "0." + "0".repeat(-point) + digits;
+  if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
+  return sign + digits.slice(0, point) + "." + digits.slice(point);
 }
-
-function integer(n: unknown, max: number) {
-  return typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max;
+// Describe each value to Blasto by its kind, text and size or amount.
+function described(name: string, v: unknown) {
+  const row = (kind: string, text = "", value = 0) => ({ name, kind, text, value });
+  if (typeof v === "string") return row(v.trim() ? "text" : "blank", v, v.length);
+  if (Array.isArray(v)) return row("list", "", v.length);
+  if (v && typeof v === "object") return row("object");
+  if (typeof v !== "number") return row("other");
+  if (Number.isSafeInteger(v)) return row("integer", "", v);
+  // JSON reads 1e309 as Infinity, which would reach Core as null.
+  if (!Number.isFinite(v)) return row("other");
+  // Blasto decides how many decimals money may have. Send the plain decimal text.
+  return row("number", plainDecimal(v), Math.sign(v));
 }
-
-function validateMetrics(input: unknown) {
-  for (const [key, n] of Object.entries(object(input))) {
-    check(trustOptions.metrics.includes(key) && typeof n === "number" && n >= 0);
-    check(key === "spend_usd"
-      ? Number.isFinite(n) && Number(n.toFixed(6)) === n
-      : Number.isSafeInteger(n));
-  }
-}
-
 function writeBody(key: string, fields: string, input: Body) {
   const { locale, surface, ...b } = input;
   check(surface === undefined || surface === "admin");
-  const allowed = fields.split(" ");
-  for (const name of Object.keys(b)) check(allowed.includes(name));
-  for (const name of context.split(" ").concat("scope_id", "approval_id", "lease_token"))
-    if (name in b) check(validText(b[name]));
-  if (b.reason !== undefined)
-    check(typeof b.reason === "string" && b.reason.length <= 1000);
-  if (key.endsWith("/resume") || key.endsWith("/reset")) check(validText(b.reason));
-  switch (key) {
-    case "caps":
-      check(trustOptions.scopes.some(s => s === b.scope));
-      check(b.scope === "bot" ? validText(b.bot_id) : b.bot_id === undefined);
-      for (const period of trustOptions.periods)
-        if (period in b) validateMetrics(b[period]);
-      break;
-    case "leases":
-    case "leases/verify":
-      check(validText(b.bot_id) && validText(b.task_id));
-      check(Array.isArray(b.scopes) && b.scopes.length &&
-        b.scopes.every(s => typeof s === "string" && /^[a-z0-9_-]+:[a-z0-9_-]+$/.test(s)));
-      if (key === "leases/verify") check(validText(b.lease_token));
-      if ("ttl_seconds" in b) check(integer(b.ttl_seconds, 900));
-      break;
-    case "kill-switch/pause":
-    case "kill-switch/resume":
-      check(typeof b.scope === "string" && trustOptions.stopScopes.includes(b.scope));
-      check(trustOptions.targeted.includes(b.scope) ? validText(b.scope_id) : b.scope_id === undefined);
-      break;
-    case "breakers":
-      check(validText(b.bot_id) && validText(b.service));
-      check(trustOptions.signals.some(s => s === b.signal) && integer(b.threshold, 10000));
-      if ("window_seconds" in b) check(integer(b.window_seconds, 86400));
-      break;
-    case "dry-run":
-      check(validText(b.action));
-      if ("risk_tier" in b) check(trustOptions.risks.some(r => r === b.risk_tier));
-      if ("usage" in b) validateMetrics(b.usage);
-      if ("payload" in b) object(b.payload);
-  }
-  if (key !== "caps" && key !== "breakers") b.surface = "admin";
+  const rows = Object.entries(b).flatMap(([name, v]) => [
+    described(name, v),
+    ...(name === "scopes" && Array.isArray(v) ? v.map((item) => described("scopes.item", item)) : []),
+    ...(["daily", "monthly", "usage"].includes(name) && v && typeof v === "object"
+      ? Object.entries(v).map(([metric, n]) => described(name + "." + metric, n)) : []),
+  ]);
+  check(rows.length <= 1000);
+  rule("trust.body", key, fields, encoded(rows), ...Object.keys(b));
+  if (flag("trust.tagged", key)) b.surface = "admin";
   return JSON.stringify(b);
 }
 
 function validateQuery(params: URLSearchParams, fields: string) {
-  const allowed = fields.split(" ");
-  for (const [key, value] of params) {
-    check(key && allowed.includes(key) && value && params.getAll(key).length === 1);
-    if (key === "format") check(["csv", "json"].includes(value));
-    if (key === "limit") check(/^\d+$/.test(value) && integer(Number(value), 1000));
-    if (key === "risk_tier") check(trustOptions.risks.includes(value));
-    if (key === "status") check(trustOptions.statuses.includes(value));
-    if (key === "surface") check(trustOptions.surfaces.includes(value));
-    if (key === "from" || key === "to")
-      check(value.endsWith("Z") && Number.isFinite(Date.parse(value)));
-  }
+  // No route has this many fields, so a longer query already repeats or adds one.
+  rule("trust.query", fields, ...[...params].slice(0, 20).flatMap(([name, value]) =>
+    [name, value, Number.isFinite(Date.parse(value))]));
 }
 
 function pick(data: Body, names: string) {
@@ -187,30 +131,28 @@ export async function trustRequest(
   const { key, path } = routePath(url.pathname.slice("/api/admin/trust/".length));
   const method = request.method;
   const discovery = method === "GET" && key === "capabilities";
-  const route = routes[method + " " + key];
-  check(discovery || route, "Not found", 404);
+  const { feature, fields, result } = read<Route>("trust.route", method + " " + key);
+  check(discovery || feature, "Not found", 404);
   const userIds = (env.BLASTO_CORE_USER_IDS || "").split(",").map(s => s.trim()).filter(Boolean);
   const user = request.headers.get("X-Blasto-User-Id");
-  if (user !== null && !userIds.includes(user)) return problem(locale, 403, "forbidden");
+  if (!flag("trust.principal", user !== null, user ?? "", ...userIds)) return problem(locale, 403, "forbidden");
 
   try {
     const coreUrl = env.CORE_URL || env.BLASTO_CORE_URL;
     const core = coreUrl && new URL(coreUrl);
     const token = env.CORE_API_TOKEN || env.BLASTO_CORE_TOKEN;
-    const enabled = core && core.protocol === "https:" && !core.username && !core.password &&
-      core.pathname === "/" && !core.search && !core.hash && token;
+    const enabled = core && flag("trust.origin", core.protocol, !!(core.username || core.password),
+      core.pathname, !!(core.search || core.hash), !!token);
     const trust = enabled && core ? await discover(core.origin) : null;
     if (discovery)
       return Response.json({
         ok: true, api_version: "1", trust_guardrails: trust, user_ids: trust ? userIds : [],
       }, { headers: noStore });
 
-    const [feature, fields, result] = route;
-    if (!core || !trust || !trust[feature] || (feature === "undo" && !trust.audit))
-      return problem(locale, 503, "unavailable");
-    if ((!trust.risk_tiers && ("risk_tier" in input || url.searchParams.has("risk_tier"))) ||
-        (!trust.scoped_leases && "lease_token" in input) ||
-        (!trust.approvals && "approval_id" in input))
+    if (!core || !trust || !feature || !flag("trust.ready", trust[feature],
+      feature === "undo", trust.audit,
+      "risk_tier" in input || url.searchParams.has("risk_tier"), trust.risk_tiers,
+      "lease_token" in input, trust.scoped_leases, "approval_id" in input, trust.approvals))
       return problem(locale, 503, "unavailable");
     validateQuery(url.searchParams, method === "GET" ? fields : "");
     const csv = url.searchParams.get("format") === "csv";
@@ -234,12 +176,11 @@ export async function trustRequest(
       } });
     }
     const data = await response.json<Body>();
-    if (data.api_version === "v1") {
-      if (response.status === 200 && data.ok === true)
-        return Response.json({ ok: true, api_version: "v1", ...pick(data, result) }, { headers: noStore });
-      if (!response.ok && data.ok === false && typeof data.code === "string")
-        return problem(locale, response.status, data.code, data);
-    }
+    const answer = call("trust.reply", data.api_version === "v1" ? "v1" : "", response.status,
+      data.ok === true, data.ok === false, typeof data.code === "string");
+    if (answer === "pass")
+      return Response.json({ ok: true, api_version: "v1", ...pick(data, result) }, { headers: noStore });
+    if (answer === "refuse") return problem(locale, response.status, data.code as string, data);
     return problem(locale, 502, "upstream");
   } catch (e) {
     if (e instanceof Failure) return problem(locale, 400, "invalid_request");
