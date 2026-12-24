@@ -6,6 +6,7 @@ import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { renderHtml } = await import("../src/ui.ts");
 const { renderDevice } = await import("../src/device-page.ts");
+const { renderTopbar, topbarScript } = await import("../src/topbar.ts");
 const { blastoUiScript, blastoUiStyles, themeHeadSnippet } = await import("../src/blasto-ui.ts");
 const { uiStrings } = await import("../src/page-shell.ts");
 const { catalogs } = await import("../src/i18n.ts");
@@ -29,8 +30,36 @@ test("every page starts with the theme snippet and carries the shared components
     assert.match(html, /▾/);
     for (const name of ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
       assert.ok(html.includes(name));
+    assert.match(html, /tabindex="-1"/);
     assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
   }
+});
+
+test("top bar keyboard navigation skips unconfigured apps", () => {
+  const html = renderTopbar("en", [
+    { id: "core", name: "Blasto Core", icon_key: "core", web_url: "https://core.team.test", uri_scheme: null, sso_handoff: false },
+    { id: "admin", name: "Blasto Admin", icon_key: "admin", web_url: "https://admin.team.test", uri_scheme: null, sso_handoff: false },
+  ]);
+  assert.match(html, /aria-disabled="true"/);
+  const focused = [];
+  const row = (name, disabled) => ({
+    name, focus() { focused.push(name); },
+    getAttribute: (key) => key === "aria-disabled" && disabled ? "true" : key === "aria-current" && name === "admin" ? "page" : null,
+  });
+  const items = [row("command", true), row("core", false), row("vibe", true), row("admin", false)];
+  const trigger = { focus() { focused.push("trigger"); }, setAttribute() {} };
+  const menu = { hidden: true, querySelectorAll: () => items, addEventListener(type, fn) { this["on" + type] = fn; } };
+  const host = { querySelector: () => trigger, contains: () => true };
+  const document = {
+    getElementById: (id) => id === "apps" ? host : menu,
+    querySelector: (id) => id === "#apps" ? host : menu,
+    addEventListener() {},
+  };
+  runInNewContext(topbarScript, { document, location: { hostname: "admin.team.test" } });
+  trigger.onclick();
+  assert.deepEqual(focused, ["core"]);
+  menu.onkeydown({ key: "ArrowDown", target: items[1], preventDefault() {} });
+  assert.deepEqual(focused, ["core", "admin"]);
 });
 
 test("signed-in dashboard keeps Sign out on the far right of the unified top bar", async () => {

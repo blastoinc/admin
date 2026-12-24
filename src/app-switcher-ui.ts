@@ -273,7 +273,10 @@ function drawApps() {
   };
   function chooseRow(e) {
     const item = e.target.closest(".app-row");
-    if (item && e.button <= 1) activate((dialog.open ? matches : apps)[item.dataset.index], e);
+    if (item && e.button <= 1) {
+      e.preventDefault?.();
+      activate((dialog.open ? matches : apps)[item.dataset.index], e);
+    }
   }
   const listen = signal ? { signal } : undefined;
   host.addEventListener?.("click", chooseRow, listen);

@@ -284,7 +284,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   menu.onkeydown(key("ArrowDown", 5));
   assert.equal(focused, menu.children[0]);
   const click = (index, button = 0) => host.onauxclick({
-    button, target:{closest: () => ({dataset:{index}})},
+    button, target:{closest: () => ({dataset:{index}})}, preventDefault() { this.prevented = true; },
   });
   click(5);
   assert.equal(focused, trigger);

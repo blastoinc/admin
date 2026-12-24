@@ -43,8 +43,9 @@ function menuRows(language: Language, resolved: SwitcherApp[]) {
     const current = app.id === "admin";
     const href = app.web_url ? ' href="' + escape(app.web_url) + '"' : "";
     const tag = app.web_url || current ? "a" : "span";
-    return "<" + tag + ' class="app-row" role="menuitem"' + href +
-      (current ? ' aria-current="page"' : "") + ">" + appIcon(app.id) + escape(app.name) +
+    return "<" + tag + ' class="app-row" role="menuitem" tabindex="-1"' + href +
+      (current ? ' aria-current="page"' : "") +
+      (!app.web_url && !current ? ' aria-disabled="true"' : "") + ">" + appIcon(app.id) + escape(app.name) +
       (current ? '<svg aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4 4 8-8"/></svg>' : "") +
       "</" + tag + ">";
   }).join("");
@@ -74,7 +75,8 @@ export const topbarScript = String.raw`
   const menu = document.getElementById?.("blasto-app-switcher-menu") || document.querySelector?.("#blasto-app-switcher-menu");
   const trigger = host?.querySelector?.("button.app-mark, button");
   if (!host || !menu || !trigger) return;
-  const rows = () => [...(menu.querySelectorAll?.(".app-row") || [])];
+  const allRows = () => [...(menu.querySelectorAll?.(".app-row") || [])];
+  const rows = () => allRows().filter((row) => row.getAttribute?.("aria-disabled") !== "true");
   function closeMenu() {
     menu.hidden = true;
     trigger.setAttribute?.("aria-expanded", "false");
@@ -109,7 +111,7 @@ export const topbarScript = String.raw`
     }
   });
   const hostName = globalThis.location?.hostname || "";
-  for (const row of rows()) {
+  for (const row of allRows()) {
     if (row.getAttribute?.("href") || row.getAttribute?.("aria-current") === "page") continue;
     const id = (row.querySelector?.("img")?.getAttribute?.("src") || "").match(/\/app-icons\/([a-z-]+)\.svg/)?.[1];
     const sibling = id && (${siblingOrigin.toString()})(id, hostName);
@@ -118,6 +120,7 @@ export const topbarScript = String.raw`
     if (!link) continue;
     link.className = "app-row";
     link.setAttribute("role", "menuitem");
+    link.setAttribute("tabindex", "-1");
     link.setAttribute("href", sibling);
     link.innerHTML = row.innerHTML;
     row.replaceWith?.(link);
