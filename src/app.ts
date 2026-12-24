@@ -48,6 +48,7 @@ import {
   normalizeBilling,
   quote,
   updatePolicy,
+  updateTiers,
   type Billing,
 } from "./billing.ts";
 import { deliver, type Config } from "./email.ts";
@@ -517,11 +518,15 @@ async function route(
   );
   if (
     action === "PUT /api/admin/billing/policy" ||
+    action === "PUT /api/admin/billing/tiers" ||
     (match && ["POST", "PATCH", "DELETE"].includes(method))
   ) {
     let key = "policy";
     if (match) key = change(billing, match[1], match[2], method, b);
-    else billing.policy = updatePolicy(billing.policy, b);
+    else if (path.endsWith("/tiers")) {
+      key = "tiers";
+      billing.tiers = updateTiers(billing.tiers, b);
+    } else billing.policy = updatePolicy(billing.policy, b);
     atomic(() => {
       s.put("billing", billing);
       audit(key);
