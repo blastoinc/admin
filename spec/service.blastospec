@@ -137,6 +137,11 @@
       "severity": "must"
     },
     {
+      "id": "login-error-banner",
+      "rule": "Failed owner login, setup, TOTP, Turnstile, Core SSO and installer device sign-in show a high-contrast red alert banner on the login card with role alert and assertive live updates. Keep the message localized and free of internal details.",
+      "severity": "must"
+    },
+    {
       "id": "trust-guardrails",
       "rule": "Only the owner can use the Core client. Restrict calls to configured principals and discovered v1 capabilities. Core owns enforcement, identity, immutable history and redaction. Never persist or log bearer or lease tokens.",
       "severity": "must"

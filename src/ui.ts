@@ -357,6 +357,46 @@ nav button {
 .auth #language { margin: 12px 0; }
 #estimate:empty { display: none; }
 .cf-turnstile { margin: 12px 0; }
+.auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 18px 0 8px;
+  padding: 16px 18px;
+  border: 3px solid #7f1d1d;
+  border-radius: 12px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  box-shadow: 0 0 0 3px #fecaca;
+}
+.auth-error[hidden] { display: none; }
+.auth-error svg {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+}
+.auth-error strong,
+.auth-error .auth-error-text,
+.auth-error p,
+.auth-error span {
+  color: #fff;
+}
+.auth-error strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 800;
+}
+.auth-error .auth-error-text,
+.auth-error p {
+  display: block;
+  margin: 6px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.auth form output { display: none; }
 ${trustStyles}
 ${appSwitcherStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
@@ -393,7 +433,10 @@ document.onchange = (event) => {
   setLanguage(event.target.value);
   document.cookie = "blasto_locale=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax";
   $("#toast").textContent = "";
-  return display().catch(() => toast(t("requestFailed")));
+  return display().catch((error) => {
+    if (!security?.authenticated) showAuthError(errorText(error));
+    else toast(t("requestFailed"));
+  });
 };
 const adminIcon = '<svg width="20" height="20" aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>';
 const brand = '<div class="brand">' + adminIcon + 'Blasto Admin</div>';
@@ -470,6 +513,32 @@ function errorText(error) {
   if (error instanceof ApiError) return error.message;
   return error instanceof SyntaxError ? t("Invalid JSON") : t("requestFailed");
 }
+const authErrorIcon =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg>';
+function authErrorBanner() {
+  return '<div id="login-error" class="auth-error" role="alert" aria-live="assertive" tabindex="-1" hidden>' +
+    authErrorIcon + '<div><strong>' + t("loginFailed") + '</strong><p class="auth-error-text"></p></div></div>';
+}
+function showAuthError(message) {
+  const banner = $("#login-error");
+  if (!banner) {
+    toast(message);
+    return;
+  }
+  banner.hidden = false;
+  const text = banner.querySelector?.(".auth-error-text");
+  if (text) text.textContent = message;
+  else banner.textContent = message;
+  banner.scrollIntoView?.({ block: "center", inline: "nearest" });
+  banner.focus?.();
+}
+function clearAuthError() {
+  const banner = $("#login-error");
+  if (!banner) return;
+  banner.hidden = true;
+  const text = banner.querySelector?.(".auth-error-text");
+  if (text) text.textContent = "";
+}
 const turnstileSiteKey = ${JSON.stringify(siteKey)};
 let turnstileId;
 function resetTurnstile() {
@@ -497,9 +566,11 @@ function submit(fn) {
     const button = f.querySelector(".primary");
     button.disabled = true;
     try {
+      if (!modal.open) clearAuthError();
       await fn(Object.fromEntries(new FormData(f)));
     } catch (error) {
-      f.querySelector("output").textContent = errorText(error);
+      if (!modal.open && $("#login-error")) showAuthError(errorText(error));
+      else f.querySelector("output").textContent = errorText(error);
       resetTurnstile();
     } finally {
       button.disabled = false;
@@ -512,15 +583,25 @@ function show(title, body) {
   modal.showModal();
 }
 async function start() {
-  security = await api("auth/session");
-  await display();
+  try {
+    security = await api("auth/session");
+    await display();
+  } catch (error) {
+    if (security?.authenticated) throw error;
+    security ??= { authenticated: false, setup_required: false, totp_enabled: false, sso_enabled: false };
+    try {
+      await display();
+    } catch {}
+    showAuthError(errorText(error));
+  }
 }
 async function display() {
   if (!security.authenticated && security.sso_enabled) {
     root.innerHTML =
       '<section class="panel auth">' +
       brand + switcher() +
-      "<h1>" + t("login") + "</h1><p>" + t("ssoHelp") + "</p><br>" +
+      "<h1>" + t("login") + "</h1><p>" + t("ssoHelp") + "</p>" +
+      authErrorBanner() +
       btn(t("ssoLogin"), "sso", true) +
       "</section>";
   } else if (!security.authenticated) {
@@ -535,6 +616,7 @@ async function display() {
         ? t("setupHelp")
         : t("loginHelp")) +
       "</p>" +
+      authErrorBanner() +
       form(
         field(t("username"), "username") +
           field(
@@ -1234,6 +1316,9 @@ document.onclick = async (e) => {
 const device = [...(navigator.languages || []), navigator.language || ""]
   .map(tag => tag.toLowerCase().split("-")[0]).find(k => Object.hasOwn(locales, k));
 setLanguage(${negotiated} ? "${language}" : device || "${language}");
-start().catch((error) => toast(errorText(error)));
+start().catch((error) => {
+  if ($("#login-error")) showAuthError(errorText(error));
+  else toast(errorText(error));
+});
 </script></body></html>`;
 }
