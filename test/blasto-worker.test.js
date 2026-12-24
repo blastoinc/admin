@@ -241,6 +241,10 @@ test("large catalogs accept bundle and deal changes", () => {
     assert.throws(() => change(structuredClone(billing), "deals", undefined, "POST",
       { code: "SAVE", type: "percent_off", value: 10, applicable_skus: ["nope"] }),
       (error) => error.status === 400 && error.message.startsWith("Expected "));
+    // A value that joins two product IDs with the option separator is not a product.
+    assert.throws(() => change(structuredClone(billing), "bundles", undefined, "POST",
+      { id: "pair", name: "Pair", products: [ids[0] + "\n" + ids[1], ids[2] + "\n" + ids[3]], bundle_discount_pct: 10 }),
+      (error) => error.status === 400 && error.message.startsWith("Expected "));
     assert.equal(catalog(bundled).products.length, size);
   }
 });

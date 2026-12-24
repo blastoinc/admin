@@ -58,7 +58,8 @@ export function choiceError(isText: boolean, value: string, options: string[]): 
 /// size never passes more than 1,024 list items to a call. An unknown value reports the options
 /// it could have named, shortened when listing them all would exceed the output limit of a call.
 export function choiceTextError(isText: boolean, value: string, options: string): string {
-    if (isText && ("\n" + options + "\n").includes("\n" + value + "\n")) { return ""; }
+    // A value holding the separator could span two options, so it is never one option.
+    if (isText && !value.includes("\n") && ("\n" + options + "\n").includes("\n" + value + "\n")) { return ""; }
     const listed = options.replaceAll("\n", ", ");
     if (listed.bytes() <= 60000) { return "Expected " + listed; }
     const kept = listed.slice(0, 60000);
