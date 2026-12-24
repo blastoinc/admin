@@ -15,7 +15,13 @@ export function slug(id: string): boolean {
 export function invite(raw: string): string {
     const code = raw.trim().toUpperCase();
     if (code.length < 6 || code.length > 64 || code.startsWith("-") || code.startsWith("_")) { return ""; }
-    return slug(code.toLowerCase()) ? code : "";
+    // Check the uppercased code directly. Lowercasing can map non-ASCII
+    // characters such as the Kelvin sign (U+212A) onto ASCII letters.
+    for (let i = 0; i < code.length; i++) {
+        const c = code.charAt(i) ?? "";
+        if (!"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".includes(c)) { return ""; }
+    }
+    return code;
 }
 
 export function email(raw: string): string {

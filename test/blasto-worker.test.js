@@ -11,6 +11,10 @@ test("WASI runs isolated commands, normalizes inputs and rejects malformed argum
   assert.equal(invoke("email", " María@Example.org "), "maría@example.org");
   assert.equal(invoke("email", "a@b"), "");
   assert.equal(invoke("invite", "test_1"), "TEST_1");
+  // Non-ASCII letters must not pass invite validation (Kelvin sign U+212A lowercases to "k").
+  assert.equal(invoke("invite", "BLASTO-K1"), "");
+  assert.equal(invoke("invite", "blasto-K-1234"), "");
+  assert.equal(invoke("invite", "BLASTO-K1"), "BLASTO-K1");
   assert.equal(invoke("slug", "core"), "false");
   assert.throws(() => invoke("email", "bad\0@example.org"));
   assert.throws(() => invoke("quote", "{}"));
