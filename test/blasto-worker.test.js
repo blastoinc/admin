@@ -8,7 +8,8 @@ const { invoke } = await import("../src/blasto-runtime.ts");
 const { default: worker, AdminDO } = await import("../src/index.ts");
 const { call, Failure, rule } = await import("../src/rules.ts");
 const { licenseStates } = await import("../src/licensing.ts");
-const { availability } = await import("../src/billing.ts");
+const { availability, catalog, initialBilling } = await import("../src/billing.ts");
+const { negotiatedLanguage } = await import("../src/languages.ts");
 
 test("WASI runs isolated commands, normalizes inputs and rejects malformed arguments", () => {
   assert.equal(invoke("locale", "ES-mx"), "es");
@@ -204,4 +205,52 @@ test("license batches keep their order beyond one Blasto call", () => {
     active: i % 2 === 0, expires_at: null, max_redemptions: i % 5 ? null : 1, redemptions_count: 1,
   })));
   assert.ok(open.length === rows.length && open.every((value, i) => value === (i % 2 === 0 && i % 5 > 0)));
+});
+
+test("a question mark is an ordinary command result", () => {
+  assert.equal(call("mail.sender", "?"), "?");
+  assert.equal(call("billing.name", "?"), "?");
+  assert.equal(call("auth.cookie", "blasto_locale=?", "blasto_locale"), "?");
+  assert.equal(negotiatedLanguage(new Request("https://admin.blasto.dev", {
+    headers: { cookie: "blasto_locale=?", "accept-language": "es" },
+  })), "es");
+  const billing = initialBilling();
+  billing.bundles[0].name = "?";
+  assert.equal(catalog(billing).bundles[0].name, "?");
+});
+
+test("large catalogs stay within the limits of a Blasto call", () => {
+  const long = (prefix, i) => (prefix + i + "-").padEnd(64, "x");
+  for (const [size, groups] of [[3, 0], [100, 10], [500, 50], [1000, 11]]) {
+    const billing = initialBilling();
+    billing.products = Array.from({ length: size }, (_, i) => ({
+      id: long("p", i), name: "Product " + i, description: "",
+      monthly_cents: 1000 + i, team_monthly_cents: i % 2 ? 500 + i : null, annual_discount_pct: i % 3 ? null : 10,
+    }));
+    const products = billing.products.map((p) => p.id);
+    billing.bundles = Array.from({ length: groups }, (_, i) => ({
+      id: long("b", i), name: "Bundle " + i, products: i % 2 ? products : products.slice(i),
+      monthly_cents: i === 1 ? 5000 : null, team_monthly_cents: i === 1 ? 4000 : null, bundle_discount_pct: 10,
+    }));
+    const result = catalog(billing);
+    const off = (n, pct) => Math.round(n * (100 - pct) / 100);
+    const total = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
+    assert.equal(result.products.length, size);
+    billing.products.forEach((p, i) => {
+      const pct = p.annual_discount_pct ?? 20;
+      assert.equal(result.products[i].annual_cents, off(p.monthly_cents * 12, pct));
+      assert.equal(result.tiers.team.products[i].annual_cents, off((p.team_monthly_cents ?? p.monthly_cents) * 12, pct));
+    });
+    billing.bundles.forEach((b, i) => {
+      for (const [rows, priced, fixed] of [
+        [result.products, result.bundles[i], b.monthly_cents],
+        [result.tiers.team.products, result.tiers.team.bundles[i], b.team_monthly_cents],
+      ]) {
+        const members = rows.filter((p) => b.products.includes(p.id));
+        assert.equal(priced.monthly_cents, fixed ?? off(total(members, "monthly_cents"), 10));
+        assert.equal(priced.annual_cents, fixed === null ? off(total(members, "annual_cents"), 10) : off(fixed * 12, 20));
+      }
+      assert.deepEqual(result.bundles[i].products, b.products);
+    });
+  }
 });

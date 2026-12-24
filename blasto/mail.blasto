@@ -1,4 +1,4 @@
-import { unhandled } from "./command.blasto";
+import { unhandled, answer, Answer } from "./command.blasto";
 
 export function mailText(subject: string, content: string, url: string): string {
     const link = url === "" ? "https://admin.blasto.dev" : url;
@@ -14,9 +14,9 @@ export function mailSender(configured: string): string {
     return configured === "" ? "admin@blasto.dev" : configured;
 }
 
-export function mailCommand(op: string, a: string[]): string {
-    if (op === "mail.text") { return mailText(a[0], a[1], a[2]); }
-    if (op === "mail.html") { return mailHtml(a[0]); }
-    if (op === "mail.sender") { return mailSender(a[0]); }
+export function mailCommand(op: string, a: string[]): Answer {
+    if (op === "mail.text") { return answer(mailText(a[0], a[1], a[2])); }
+    if (op === "mail.html") { return answer(mailHtml(a[0])); }
+    if (op === "mail.sender") { return answer(mailSender(a[0])); }
     return unhandled();
 }

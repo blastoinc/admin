@@ -1,4 +1,4 @@
-import { flag, int, unhandled } from "./command.blasto";
+import { flag, int, unhandled, answer, Answer } from "./command.blasto";
 
 /// Three crashes within five minutes roll Admin back.
 export function crashThreshold(): i64 { return 3; }
@@ -24,12 +24,12 @@ export function snapshotKey(key: string): boolean {
         key.startsWith("code:") || key.startsWith("audit:");
 }
 
-export function recoveryCommand(op: string, a: string[]): string {
-    if (op === "recovery.threshold") { return crashThreshold().toString(); }
-    if (op === "recovery.window") { return crashWindow().toString(); }
-    if (op === "recovery.health") { return componentHealth(a[0], int(a, 1), flag(a, 2)); }
-    if (op === "recovery.rollout") { return rolloutStatus(a[0], int(a, 1), flag(a, 2)); }
-    if (op === "recovery.loop") { return (int(a, 0) >= crashThreshold() && !flag(a, 1)).toString(); }
-    if (op === "recovery.keys") { return a.every(snapshotKey).toString(); }
+export function recoveryCommand(op: string, a: string[]): Answer {
+    if (op === "recovery.threshold") { return answer(crashThreshold().toString()); }
+    if (op === "recovery.window") { return answer(crashWindow().toString()); }
+    if (op === "recovery.health") { return answer(componentHealth(a[0], int(a, 1), flag(a, 2))); }
+    if (op === "recovery.rollout") { return answer(rolloutStatus(a[0], int(a, 1), flag(a, 2))); }
+    if (op === "recovery.loop") { return answer((int(a, 0) >= crashThreshold() && !flag(a, 1)).toString()); }
+    if (op === "recovery.keys") { return answer(a.every(snapshotKey).toString()); }
     return unhandled();
 }

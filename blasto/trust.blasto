@@ -1,4 +1,4 @@
-import { need, flag, int, only, unhandled } from "./command.blasto";
+import { need, flag, int, only, unhandled, answer, Answer } from "./command.blasto";
 
 /// A Core operation with its capability, permitted fields and returned fields.
 export interface TrustRoute { feature: string; fields: string; result: string; }
@@ -197,22 +197,22 @@ export function trustReply(version: string, status: i64, ok: boolean, failed: bo
     return (status < 200 || status > 299) && failed && coded ? "refuse" : "upstream";
 }
 
-export function trustCommand(op: string, a: string[]): string {
-    if (op === "trust.words") { return trustWords(a[0]); }
-    if (op === "trust.route") { return JSON.stringify(trustRoute(a[0])); }
-    if (op === "trust.id") { return need(!["", ".", ".."].includes(a[0]), "Invalid ID", 400); }
-    if (op === "trust.principal") { return (!flag(a, 0) || a.slice(2, a.length).includes(a[1])).toString(); }
+export function trustCommand(op: string, a: string[]): Answer {
+    if (op === "trust.words") { return answer(trustWords(a[0])); }
+    if (op === "trust.route") { return answer(JSON.stringify(trustRoute(a[0]))); }
+    if (op === "trust.id") { return answer(need(!["", ".", ".."].includes(a[0]), "Invalid ID", 400)); }
+    if (op === "trust.principal") { return answer((!flag(a, 0) || a.slice(2, a.length).includes(a[1])).toString()); }
     if (op === "trust.ready") {
-        return trustReady(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4), flag(a, 5), flag(a, 6), flag(a, 7), flag(a, 8)).toString();
+        return answer(trustReady(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4), flag(a, 5), flag(a, 6), flag(a, 7), flag(a, 8)).toString());
     }
-    if (op === "trust.contract") { return trustContract(flag(a, 0), a[1], a[2], a[3]).toString(); }
-    if (op === "trust.origin") { return trustOrigin(a[0], flag(a, 1), a[2], flag(a, 3), flag(a, 4)).toString(); }
-    if (op === "trust.query") { return need(trustQuery(a[0], a.slice(1, a.length)), "Invalid input", 400); }
+    if (op === "trust.contract") { return answer(trustContract(flag(a, 0), a[1], a[2], a[3]).toString()); }
+    if (op === "trust.origin") { return answer(trustOrigin(a[0], flag(a, 1), a[2], flag(a, 3), flag(a, 4)).toString()); }
+    if (op === "trust.query") { return answer(need(trustQuery(a[0], a.slice(1, a.length)), "Invalid input", 400)); }
     if (op === "trust.body") {
         const fields: TrustField[] = JSON.parse(a[2]);
-        return need(trustBody(a[0], a[1], a.slice(3, a.length), fields), "Invalid input", 400);
+        return answer(need(trustBody(a[0], a[1], a.slice(3, a.length), fields), "Invalid input", 400));
     }
-    if (op === "trust.tagged") { return (a[0] !== "caps" && a[0] !== "breakers").toString(); }
-    if (op === "trust.reply") { return trustReply(a[0], int(a, 1), flag(a, 2), flag(a, 3), flag(a, 4)); }
+    if (op === "trust.tagged") { return answer((a[0] !== "caps" && a[0] !== "breakers").toString()); }
+    if (op === "trust.reply") { return answer(trustReply(a[0], int(a, 1), flag(a, 2), flag(a, 3), flag(a, 4))); }
     return unhandled();
 }

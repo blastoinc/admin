@@ -1,4 +1,4 @@
-import { only, wordChars, unhandled } from "./command.blasto";
+import { only, wordChars, unhandled, answer, Answer } from "./command.blasto";
 
 export function route(action: string): string {
     if (action === "GET /healthz") { return "health"; }
@@ -169,10 +169,10 @@ export function iconApp(path: string): string {
     return `/app-icons/${name}.svg` === path && only(name, "abcdefghijklmnopqrstuvwxyz-") ? name : "";
 }
 
-export function routeCommand(op: string, a: string[]): string {
-    if (op === "route.resolve") { return JSON.stringify(resolve(a[0], a[1])); }
-    if (op === "route.signup") { return signupPath(a[0]); }
-    if (op === "route.versioned") { return versioned(a[0]).toString(); }
-    if (op === "route.icon") { return iconApp(a[0]); }
+export function routeCommand(op: string, a: string[]): Answer {
+    if (op === "route.resolve") { return answer(JSON.stringify(resolve(a[0], a[1]))); }
+    if (op === "route.signup") { return answer(signupPath(a[0])); }
+    if (op === "route.versioned") { return answer(versioned(a[0]).toString()); }
+    if (op === "route.icon") { return answer(iconApp(a[0])); }
     return unhandled();
 }

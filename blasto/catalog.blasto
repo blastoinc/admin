@@ -1,16 +1,15 @@
-import { need, refuse, flag, int, rounded, unhandled } from "./command.blasto";
+import { need, refuse, flag, int, rounded, unhandled, answer, Answer } from "./command.blasto";
 import { integerError, invalidField } from "./validation.blasto";
 import { period } from "./billing.blasto";
 
 /// A product price. The discount applies to annual billing.
-export interface PriceRow { id: string; monthly: i64; discount: i64; annual: i64; }
+export interface PriceRow { id: string; monthly: i64; discount: i64; }
 
-/// A bundle price. A fixed price replaces the one computed from its products.
+/// A bundle to price. A fixed price replaces the one computed from its products.
 export interface BundleRow {
     products: string[];
     fixed: boolean;
     monthly: i64;
-    annual: i64;
     discount: i64;
 }
 
@@ -18,29 +17,29 @@ export interface PriceBook { discount: i64; products: PriceRow[]; bundles: Bundl
 
 export function less(amount: i64, percent: i64): i64 { return rounded(amount * (100 - percent), 100); }
 
-/// Fill in annual product prices and every bundle price. The Team book also reports what a bundle saves.
+/// Compute the annual price of each product, then the monthly price, annual price and discount
+/// of each bundle, as one list in the order of the book. Repeating the records of the book
+/// could exceed the output limit of one call. The Team book also reports what a bundle saves.
 export function priceBook(book: PriceBook, team: boolean): string {
-    let products: PriceRow[] = [];
-    let bundles: BundleRow[] = [];
-    for (const row of book.products) {
-        products.push({ id: row.id, monthly: row.monthly, discount: row.discount, annual: period(row.monthly, true, row.discount) });
-    }
+    let prices: i64[] = [];
+    for (const row of book.products) { prices.push(period(row.monthly, true, row.discount)); }
     for (const bundle of book.bundles) {
         let monthly: i64 = 0;
         let annual: i64 = 0;
-        for (const row of products) {
-            if (bundle.products.includes(row.id)) {
-                monthly += row.monthly;
-                annual += row.annual;
+        for (let i: u32 = 0; i < book.products.length; i++) {
+            if (bundle.products.includes(book.products[i].id)) {
+                monthly += book.products[i].monthly;
+                annual += prices[i];
             }
         }
         const price = bundle.fixed ? bundle.monthly : less(monthly, bundle.discount);
-        const yearly = bundle.fixed ? period(bundle.monthly, true, book.discount) : less(annual, bundle.discount);
+        const total = bundle.fixed ? period(bundle.monthly, true, book.discount) : less(annual, bundle.discount);
         const saved = team && monthly > 0 ? rounded((monthly - price) * 100, monthly) : bundle.discount;
-        bundles.push({ products: bundle.products, fixed: bundle.fixed, monthly: price, annual: yearly, discount: saved });
+        prices.push(price);
+        prices.push(total);
+        prices.push(saved);
     }
-    const result: PriceBook = { discount: book.discount, products: products, bundles: bundles };
-    return JSON.stringify(result);
+    return JSON.stringify(prices);
 }
 
 /// Check active, expiry, limit and use of deals or codes in groups of four. -1 means no limit.
@@ -173,32 +172,32 @@ export function defaultCatalog(): string {
 "deals":[]}`;
 }
 
-export function billingCommand(op: string, a: string[]): string {
-    if (op === "billing.defaults") { return defaultCatalog(); }
-    if (op === "billing.annual") { return period(int(a, 0), true, int(a, 1)).toString(); }
+export function billingCommand(op: string, a: string[]): Answer {
+    if (op === "billing.defaults") { return answer(defaultCatalog()); }
+    if (op === "billing.annual") { return answer(period(int(a, 0), true, int(a, 1)).toString()); }
     if (op === "billing.prices") {
         const book: PriceBook = JSON.parse(a[1]);
-        return priceBook(book, flag(a, 0));
+        return answer(priceBook(book, flag(a, 0)));
     }
-    if (op === "billing.available") { return availability(int(a, 0), a.slice(1, a.length)); }
-    if (op === "billing.field") { return billingField(a[0], a[1], flag(a, 2), int(a, 3)); }
-    if (op === "billing.ordered") { return need(int(a, 0) <= int(a, 1), "The minimum cannot exceed the maximum", 400); }
-    if (op === "billing.monthlySeat") { return monthlySeat(int(a, 0)).toString(); }
+    if (op === "billing.available") { return answer(availability(int(a, 0), a.slice(1, a.length))); }
+    if (op === "billing.field") { return answer(billingField(a[0], a[1], flag(a, 2), int(a, 3))); }
+    if (op === "billing.ordered") { return answer(need(int(a, 0) <= int(a, 1), "The minimum cannot exceed the maximum", 400)); }
+    if (op === "billing.monthlySeat") { return answer(monthlySeat(int(a, 0)).toString()); }
     if (op === "billing.seatPrices") {
-        return need(monthlySeat(int(a, 0)) === int(a, 1), "The monthly and annual seat prices do not match", 400);
+        return answer(need(monthlySeat(int(a, 0)) === int(a, 1), "The monthly and annual seat prices do not match", 400));
     }
-    if (op === "billing.change") { return changeVerdict(a[0], flag(a, 1)); }
-    if (op === "billing.remove") { return removeVerdict(a[0], flag(a, 1), flag(a, 2)); }
-    if (op === "billing.contents") { return need(int(a, 0) >= 2, "Choose two commercial products", 400); }
-    if (op === "billing.dealLimit") { return dealLimit(a[0]).toString(); }
-    if (op === "billing.interval") { return intervalVerdict(a[0], flag(a, 1), a[2]); }
-    if (op === "billing.selection") { return selectionVerdict(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3)); }
-    if (op === "billing.stacking") { return stackingVerdict(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4)); }
-    if (op === "billing.deal") { return dealPrice(a[0], int(a, 1), int(a, 2), flag(a, 3)).toString(); }
-    if (op === "billing.trial") { return trialDays(a[0], int(a, 1), int(a, 2)).toString(); }
-    if (op === "billing.proration") { return proration(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString(); }
-    if (op === "billing.overage") { return upgradedOverage(a[0], int(a, 1)).toString(); }
-    if (op === "billing.legacy") { return legacyBundle(a[0], int(a, 1)).toString(); }
-    if (op === "billing.name") { return bundleName(a[0]); }
+    if (op === "billing.change") { return answer(changeVerdict(a[0], flag(a, 1))); }
+    if (op === "billing.remove") { return answer(removeVerdict(a[0], flag(a, 1), flag(a, 2))); }
+    if (op === "billing.contents") { return answer(need(int(a, 0) >= 2, "Choose two commercial products", 400)); }
+    if (op === "billing.dealLimit") { return answer(dealLimit(a[0]).toString()); }
+    if (op === "billing.interval") { return answer(intervalVerdict(a[0], flag(a, 1), a[2])); }
+    if (op === "billing.selection") { return answer(selectionVerdict(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3))); }
+    if (op === "billing.stacking") { return answer(stackingVerdict(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4))); }
+    if (op === "billing.deal") { return answer(dealPrice(a[0], int(a, 1), int(a, 2), flag(a, 3)).toString()); }
+    if (op === "billing.trial") { return answer(trialDays(a[0], int(a, 1), int(a, 2)).toString()); }
+    if (op === "billing.proration") { return answer(proration(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
+    if (op === "billing.overage") { return answer(upgradedOverage(a[0], int(a, 1)).toString()); }
+    if (op === "billing.legacy") { return answer(legacyBundle(a[0], int(a, 1)).toString()); }
+    if (op === "billing.name") { return answer(bundleName(a[0])); }
     return unhandled();
 }

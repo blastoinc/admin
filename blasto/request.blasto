@@ -1,4 +1,4 @@
-import { need, refuse, flag, int, only, unhandled } from "./command.blasto";
+import { need, refuse, flag, int, only, unhandled, answer, Answer } from "./command.blasto";
 
 /// True for localhost, its subdomains, 127.0.0.1 and [::1], with an optional port.
 export function loopbackHost(raw: string): boolean {
@@ -70,17 +70,17 @@ export function smtpValid(host: boolean, user: boolean, pass: boolean, secure: b
     return host && port >= 1 && port <= 65535 && user === pass && (!user || secure);
 }
 
-export function requestCommand(op: string, a: string[]): string {
-    if (op === "request.loopback") { return loopbackHost(a[0]).toString(); }
-    if (op === "request.signupOrigin") { return signupOrigin(a[0], a[1]).toString(); }
-    if (op === "request.write") { return writeVerdict(flag(a, 0), int(a, 1)); }
-    if (op === "request.body") { return bodyVerdict(a[0], int(a, 1)); }
-    if (op === "request.size") { return need(int(a, 0) <= 65536, "Payload too large", 413); }
-    if (op === "request.safe") { return need(!flag(a, 0) || a[1] === "GET", "Blasto Admin is in safe mode", 503); }
-    if (op === "request.pagePolicy") { return pagePolicy(flag(a, 0)); }
-    if (op === "request.workerDatabase") { return workerDatabase(a[0], flag(a, 1), flag(a, 2)); }
-    if (op === "request.nativeDatabase") { return nativeDatabase(a[0], a[1]); }
-    if (op === "request.nativeStorage") { return nativeStorage(a[0], a[1], a[2], a[3]); }
-    if (op === "request.smtp") { return smtpValid(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), int(a, 4)).toString(); }
+export function requestCommand(op: string, a: string[]): Answer {
+    if (op === "request.loopback") { return answer(loopbackHost(a[0]).toString()); }
+    if (op === "request.signupOrigin") { return answer(signupOrigin(a[0], a[1]).toString()); }
+    if (op === "request.write") { return answer(writeVerdict(flag(a, 0), int(a, 1))); }
+    if (op === "request.body") { return answer(bodyVerdict(a[0], int(a, 1))); }
+    if (op === "request.size") { return answer(need(int(a, 0) <= 65536, "Payload too large", 413)); }
+    if (op === "request.safe") { return answer(need(!flag(a, 0) || a[1] === "GET", "Blasto Admin is in safe mode", 503)); }
+    if (op === "request.pagePolicy") { return answer(pagePolicy(flag(a, 0))); }
+    if (op === "request.workerDatabase") { return answer(workerDatabase(a[0], flag(a, 1), flag(a, 2))); }
+    if (op === "request.nativeDatabase") { return answer(nativeDatabase(a[0], a[1])); }
+    if (op === "request.nativeStorage") { return answer(nativeStorage(a[0], a[1], a[2], a[3])); }
+    if (op === "request.smtp") { return answer(smtpValid(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), int(a, 4)).toString()); }
     return unhandled();
 }

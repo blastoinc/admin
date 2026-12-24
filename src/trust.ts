@@ -75,6 +75,8 @@ function described(name: string, v: unknown) {
   if (v && typeof v === "object") return row("object");
   if (typeof v !== "number") return row("other");
   if (Number.isSafeInteger(v)) return row("integer", "", v);
+  // JSON reads 1e309 as Infinity, which would reach Core as null.
+  if (!Number.isFinite(v)) return row("other");
   return row(Number(v.toFixed(6)) === v ? "decimal" : "number", "", Math.sign(v));
 }
 function writeBody(key: string, fields: string, input: Body) {

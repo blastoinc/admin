@@ -1,4 +1,4 @@
-import { need, refuse, flag, int, unhandled } from "./command.blasto";
+import { need, refuse, flag, int, unhandled, answer, Answer } from "./command.blasto";
 
 export interface Entitlements {
     products: string[];
@@ -122,18 +122,18 @@ export function switcherGrant(valid: boolean, status: string): string {
     return status === "suspended" || status === "suspended_unpaid" ? "hold" : "skip";
 }
 
-export function licenseCommand(op: string, a: string[]): string {
-    if (op === "license.entitlements") { return entitlements(a[0], a.slice(1, a.length)); }
-    if (op === "license.manifest") { return manifestState(a[0]); }
-    if (op === "license.offline") { return offlineHours(flag(a, 0), int(a, 1)); }
+export function licenseCommand(op: string, a: string[]): Answer {
+    if (op === "license.entitlements") { return answer(entitlements(a[0], a.slice(1, a.length))); }
+    if (op === "license.manifest") { return answer(manifestState(a[0])); }
+    if (op === "license.offline") { return answer(offlineHours(flag(a, 0), int(a, 1))); }
     if (op === "license.access") {
-        return accessState(a[0], a[1], int(a, 2), flag(a, 3), int(a, 4), int(a, 5), int(a, 6), int(a, 7));
+        return answer(accessState(a[0], a[1], int(a, 2), flag(a, 3), int(a, 4), int(a, 5), int(a, 6), int(a, 7)));
     }
-    if (op === "license.tenant") { return tenantVerdict(a[0]); }
-    if (op === "license.tenantStatus") { return tenantStatus(a[0], a[1]); }
-    if (op === "license.code") { return redeemCode(a[0], a[1]); }
-    if (op === "license.extend") { return extendVerdict(a[0], a[1], a[2]); }
-    if (op === "license.tenantActive") { return tenantActive(a[0]).toString(); }
-    if (op === "license.switcher") { return switcherGrant(flag(a, 0), a[1]); }
+    if (op === "license.tenant") { return answer(tenantVerdict(a[0])); }
+    if (op === "license.tenantStatus") { return answer(tenantStatus(a[0], a[1])); }
+    if (op === "license.code") { return answer(redeemCode(a[0], a[1])); }
+    if (op === "license.extend") { return answer(extendVerdict(a[0], a[1], a[2])); }
+    if (op === "license.tenantActive") { return answer(tenantActive(a[0]).toString()); }
+    if (op === "license.switcher") { return answer(switcherGrant(flag(a, 0), a[1])); }
     return unhandled();
 }

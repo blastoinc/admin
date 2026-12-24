@@ -1,4 +1,4 @@
-import { need, allow, refuse, flag, int, only, padded, unhandled } from "./command.blasto";
+import { need, allow, refuse, flag, int, only, padded, unhandled, answer, Answer } from "./command.blasto";
 
 /// The value of the first cookie with this name, or empty.
 export function cookieValue(header: string, name: string): string {
@@ -106,17 +106,17 @@ export function serviceVerdict(matches: boolean, browser: boolean): string {
     return need(matches && !browser, "INVITE_SERVICE_UNAUTHORIZED", 401);
 }
 
-export function authCommand(op: string, a: string[]): string {
-    if (op === "auth.cookie") { return cookieValue(a[0], a[1]); }
-    if (op === "auth.sessionId") { return sessionId(a[0]); }
-    if (op === "auth.setCookie") { return setCookie(a[0], a[1], int(a, 2), flag(a, 3)); }
-    if (op === "auth.bearer") { return bearer(a[0]); }
-    if (op === "auth.valid") { return sessionValid(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3)).toString(); }
-    if (op === "auth.gate") { return authGate(a[0], flag(a, 1), flag(a, 2), flag(a, 3)); }
-    if (op === "auth.code") { return randomCode(a[0], a.slice(1, a.length)); }
-    if (op === "auth.secretBytes") { return secretBytes(a[0]); }
-    if (op === "auth.totp") { return totpDigits(a); }
-    if (op === "auth.serviceReady") { return need(flag(a, 0), "INVITE_SERVICE_UNAVAILABLE", 503); }
-    if (op === "auth.service") { return serviceVerdict(flag(a, 0), flag(a, 1)); }
+export function authCommand(op: string, a: string[]): Answer {
+    if (op === "auth.cookie") { return answer(cookieValue(a[0], a[1])); }
+    if (op === "auth.sessionId") { return answer(sessionId(a[0])); }
+    if (op === "auth.setCookie") { return answer(setCookie(a[0], a[1], int(a, 2), flag(a, 3))); }
+    if (op === "auth.bearer") { return answer(bearer(a[0])); }
+    if (op === "auth.valid") { return answer(sessionValid(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3)).toString()); }
+    if (op === "auth.gate") { return answer(authGate(a[0], flag(a, 1), flag(a, 2), flag(a, 3))); }
+    if (op === "auth.code") { return answer(randomCode(a[0], a.slice(1, a.length))); }
+    if (op === "auth.secretBytes") { return answer(secretBytes(a[0])); }
+    if (op === "auth.totp") { return answer(totpDigits(a)); }
+    if (op === "auth.serviceReady") { return answer(need(flag(a, 0), "INVITE_SERVICE_UNAVAILABLE", 503)); }
+    if (op === "auth.service") { return answer(serviceVerdict(flag(a, 0), flag(a, 1))); }
     return unhandled();
 }

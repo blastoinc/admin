@@ -1,4 +1,4 @@
-import { need, refuse, flag, int, unhandled } from "./command.blasto";
+import { need, refuse, flag, int, unhandled, answer, Answer } from "./command.blasto";
 
 /// The Turnstile action of a browser form, or empty for every other route.
 export function challengeAction(action: string): string {
@@ -23,12 +23,12 @@ export function solved(success: boolean, action: string, wanted: string, hostnam
     return success && action === wanted && hostname !== "" && hosts.includes(hostname.toLowerCase());
 }
 
-export function turnstileCommand(op: string, a: string[]): string {
-    if (op === "turnstile.action") { return challengeAction(a[0]); }
-    if (op === "turnstile.enforced") { return enforced(flag(a, 0), flag(a, 1), flag(a, 2)).toString(); }
-    if (op === "turnstile.token") { return tokenVerdict(flag(a, 0), flag(a, 1), flag(a, 2), int(a, 3)); }
+export function turnstileCommand(op: string, a: string[]): Answer {
+    if (op === "turnstile.action") { return answer(challengeAction(a[0])); }
+    if (op === "turnstile.enforced") { return answer(enforced(flag(a, 0), flag(a, 1), flag(a, 2)).toString()); }
+    if (op === "turnstile.token") { return answer(tokenVerdict(flag(a, 0), flag(a, 1), flag(a, 2), int(a, 3))); }
     if (op === "turnstile.result") {
-        return need(solved(flag(a, 0), a[1], a[2], a[3], a.slice(4, a.length)), "TURNSTILE_FAILED", 403);
+        return answer(need(solved(flag(a, 0), a[1], a[2], a[3], a.slice(4, a.length)), "TURNSTILE_FAILED", 403));
     }
     return unhandled();
 }

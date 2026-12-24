@@ -322,25 +322,33 @@ export function change(
 }
 type Rated = { id: string; monthly_cents: number; effective_annual_discount_pct: number };
 type Priced = { monthly_cents: number; annual_cents: number; bundle_discount_pct: number };
-/** Computes annual product prices and all bundle prices in one Blasto call. */
+/** Computes annual product prices and all bundle prices. One Blasto call covers a usual catalog. */
 function priced(c: Billing, rows: Rated[], fixed: "monthly_cents" | "team_monthly_cents") {
-  const book = {
-    discount: c.policy.annual_discount_pct,
-    products: rows.map((p) => ({
-      id: p.id, monthly: p.monthly_cents, discount: p.effective_annual_discount_pct, annual: 0,
-    })),
-    bundles: c.bundles.map((b) => ({
-      products: b.products, fixed: b[fixed] != null, monthly: b[fixed] ?? 0, annual: 0,
-      discount: b.bundle_discount_pct,
-    })),
-  };
-  const result = read<typeof book>("billing.prices", fixed === "team_monthly_cents", encoded(book));
-  return {
-    annual: result.products.map((p) => p.annual),
-    bundles: result.bundles.map((b): Priced => ({
-      bundle_discount_pct: b.discount, monthly_cents: b.monthly, annual_cents: b.annual,
-    })),
-  };
+  const products = rows.map((p) => ({
+    id: p.id, monthly: p.monthly_cents, discount: p.effective_annual_discount_pct,
+  }));
+  let annual: number[] = [];
+  const bundles: Priced[] = [];
+  // Each bundle repeats its product IDs. Small batches keep a large catalog within the 1 MiB input
+  // and 1,024 list items that a Blasto call accepts. The first call also prices the products.
+  for (let i = 0; i === 0 || i < c.bundles.length; i += 5) {
+    const book = {
+      discount: c.policy.annual_discount_pct,
+      products,
+      bundles: c.bundles.slice(i, i + 5).map((b) => ({
+        products: b.products, fixed: b[fixed] != null, monthly: b[fixed] ?? 0,
+        discount: b.bundle_discount_pct,
+      })),
+    };
+    // One annual price per product, then three values per bundle.
+    const prices = read<number[]>("billing.prices", fixed === "team_monthly_cents", encoded(book));
+    annual = prices.slice(0, rows.length);
+    for (let at = rows.length; at < prices.length; at += 3) {
+      const [monthly_cents, annual_cents, bundle_discount_pct] = prices.slice(at, at + 3);
+      bundles.push({ bundle_discount_pct, monthly_cents, annual_cents });
+    }
+  }
+  return { annual, bundles };
 }
 export function catalog(c: Billing, admin = false) {
   const annual = (monthly: number) =>

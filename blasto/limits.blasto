@@ -1,4 +1,4 @@
-import { int, unhandled } from "./command.blasto";
+import { int, unhandled, answer, Answer } from "./command.blasto";
 
 /// A fixed window. The end sorts first in the key so stale windows can be reclaimed in order.
 export interface Window { key: string; end: i64; limit: i64; }
@@ -41,11 +41,11 @@ export function attemptCount(until: i64, count: i64, now: i64): i64 {
     return used >= 10 ? 0 : used + 1;
 }
 
-export function limitCommand(op: string, a: string[]): string {
-    if (op === "limit.window") { return JSON.stringify(rateWindow(int(a, 0), a[1], a[2])); }
-    if (op === "limit.retry") { return retryAfter(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString(); }
-    if (op === "limit.ended") { return ended(a[0], int(a, 1)).toString(); }
-    if (op === "limit.bucket") { return attemptBucket(int(a, 0)); }
-    if (op === "limit.attempt") { return attemptCount(int(a, 0), int(a, 1), int(a, 2)).toString(); }
+export function limitCommand(op: string, a: string[]): Answer {
+    if (op === "limit.window") { return answer(JSON.stringify(rateWindow(int(a, 0), a[1], a[2]))); }
+    if (op === "limit.retry") { return answer(retryAfter(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
+    if (op === "limit.ended") { return answer(ended(a[0], int(a, 1)).toString()); }
+    if (op === "limit.bucket") { return answer(attemptBucket(int(a, 0))); }
+    if (op === "limit.attempt") { return answer(attemptCount(int(a, 0), int(a, 1), int(a, 2)).toString()); }
     return unhandled();
 }

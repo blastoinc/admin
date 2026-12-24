@@ -1,4 +1,4 @@
-import { need, refuse, flag, int, unhandled } from "./command.blasto";
+import { need, refuse, flag, int, unhandled, answer, Answer } from "./command.blasto";
 
 export function operatorRequired(): string { return "Operator permission required in Blasto Core"; }
 
@@ -64,19 +64,19 @@ export function theme(value: string): string {
     return ["system", "light", "dark"].includes(value) ? value : "";
 }
 
-export function ssoCommand(op: string, a: string[]): string {
-    if (op === "sso.issuer") { return issuer(a[0], a[1], a[2], a[3]); }
-    if (op === "sso.operatorRequired") { return operatorRequired(); }
-    if (op === "sso.exchange") { return exchangeVerdict(int(a, 0), a[1], flag(a, 2), a[3]); }
-    if (op === "sso.operator") { return operator(a[0], a[1], a.slice(2, a.length)).toString(); }
-    if (op === "sso.admit") { return need(flag(a, 0), operatorRequired(), 403); }
-    if (op === "sso.session") { return coreSession(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3), int(a, 4)); }
-    if (op === "sso.gate") { return coreGate(a[0], flag(a, 1)); }
+export function ssoCommand(op: string, a: string[]): Answer {
+    if (op === "sso.issuer") { return answer(issuer(a[0], a[1], a[2], a[3])); }
+    if (op === "sso.operatorRequired") { return answer(operatorRequired()); }
+    if (op === "sso.exchange") { return answer(exchangeVerdict(int(a, 0), a[1], flag(a, 2), a[3])); }
+    if (op === "sso.operator") { return answer(operator(a[0], a[1], a.slice(2, a.length)).toString()); }
+    if (op === "sso.admit") { return answer(need(flag(a, 0), operatorRequired(), 403)); }
+    if (op === "sso.session") { return answer(coreSession(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3), int(a, 4))); }
+    if (op === "sso.gate") { return answer(coreGate(a[0], flag(a, 1))); }
     if (op === "sso.claims") {
-        return claimsValid(a[0], flag(a, 1), a[2], a[3], flag(a, 4), flag(a, 5), int(a, 6), int(a, 7), int(a, 8)).toString();
+        return answer(claimsValid(a[0], flag(a, 1), a[2], a[3], flag(a, 4), flag(a, 5), int(a, 6), int(a, 7), int(a, 8)).toString());
     }
-    if (op === "sso.callback") { return callbackVerdict(flag(a, 0), a[1], flag(a, 2), flag(a, 3)); }
-    if (op === "sso.keysStale") { return keysStale(int(a, 0), flag(a, 1)).toString(); }
-    if (op === "sso.theme") { return theme(a[0]); }
+    if (op === "sso.callback") { return answer(callbackVerdict(flag(a, 0), a[1], flag(a, 2), flag(a, 3))); }
+    if (op === "sso.keysStale") { return answer(keysStale(int(a, 0), flag(a, 1)).toString()); }
+    if (op === "sso.theme") { return answer(theme(a[0])); }
     return unhandled();
 }

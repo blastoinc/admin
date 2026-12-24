@@ -15,8 +15,13 @@ export function need(ok: boolean, error: string, status: i64): string {
     return ok ? allow() : refuse(error, status);
 }
 
+/// What a command table returns. known is separate from text, so any text is a valid result.
+export interface Answer { known: boolean; text: string; }
+
+export function answer(text: string): Answer { return { known: true, text: text }; }
+
 /// Marks an operation that no command table handles. main never prints it.
-export function unhandled(): string { return "?"; }
+export function unhandled(): Answer { return { known: false, text: "" }; }
 
 export function flag(a: string[], i: u32): boolean { return a[i] === "true"; }
 

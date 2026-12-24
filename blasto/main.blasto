@@ -4,7 +4,7 @@ import { locale, slug, invite, email, fieldCommand } from "./validation.blasto";
 import { page, PageQuery } from "./pagination.blasto";
 import { inviteMail, mailStatus, InviteMailIn, MailStatusIn } from "./invite.blasto";
 import { switcherCatalog, switcherOrigin, siblingOrigin, switcherApps, switcherEntitled, switcherResolved, switcherMenuRows, SwitcherResolveIn, SwitcherEntitledIn, SwitcherOriginIn, SwitcherSiblingIn, SwitcherMenuApp } from "./switcher.blasto";
-import { unhandled } from "./command.blasto";
+import { unhandled, Answer } from "./command.blasto";
 import { languageCommand } from "./language.blasto";
 import { limitCommand } from "./limits.blasto";
 import { authCommand } from "./auth.blasto";
@@ -167,7 +167,7 @@ test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core
 test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("aria-current=\"page\"") === true);
 
 /// Hand a command to the module named by its prefix.
-function command(op: string, a: string[]): string {
+function dispatch(op: string, a: string[]): Answer {
     if (op.startsWith("field.")) { return fieldCommand(op, a); }
     if (op.startsWith("language.")) { return languageCommand(op, a); }
     if (op.startsWith("limit.")) { return limitCommand(op, a); }
@@ -185,6 +185,8 @@ function command(op: string, a: string[]): string {
     if (op.startsWith("billing.")) { return billingCommand(op, a); }
     return unhandled();
 }
+/// The text of a command, for the assertions below.
+function command(op: string, a: string[]): string { return dispatch(op, a).text; }
 
 // A verdict the way the host reads it.
 function no(error: string, status: i64): string { return `{"error":${JSON.stringify(error)},"status":${status}}`; }
@@ -443,9 +445,13 @@ test(command("billing.proration", ["5", "0", "1", "2"]) === "3");
 test(command("billing.overage", ["per_seat_cents", "500"]) === "1500");
 test(command("billing.legacy", ["complete", "25"]) === "true");
 test(command("billing.name", ["Complete bundle"]) === "Complete Bundle");
-test(command("billing.prices", ["false", "{\"discount\":20,\"products\":[{\"id\":\"a\",\"monthly\":101,\"discount\":20,\"annual\":0},{\"id\":\"b\",\"monthly\":200,\"discount\":10,\"annual\":0}],\"bundles\":[{\"products\":[\"a\",\"b\"],\"fixed\":false,\"monthly\":0,\"annual\":0,\"discount\":15}]}"]).includes("\"monthly\":256,\"annual\":2661,\"discount\":15") === true);
-test(command("field.unknown", [""]) === unhandled());
-test(command("unknown", [""]) === unhandled());
+test(command("billing.prices", ["false", "{\"discount\":20,\"products\":[{\"id\":\"a\",\"monthly\":101,\"discount\":20},{\"id\":\"b\",\"monthly\":200,\"discount\":10}],\"bundles\":[{\"products\":[\"a\",\"b\"],\"fixed\":false,\"monthly\":0,\"discount\":15}]}"]) === "[970,2160,256,2661,15]");
+// Only the command table decides whether a command is known. The text "?" is an ordinary result.
+test(dispatch("field.unknown", [""]).known === false);
+test(dispatch("unknown", [""]).known === false);
+test(dispatch("billing.name", ["?"]).known === true);
+test(command("billing.name", ["?"]) === "?");
+test(command("auth.cookie", ["blasto_locale=?", "blasto_locale"]) === "?");
 function main(op: string, input: string): void {
     if (op === "license.states") {
         const rows: LicenseRow[] = JSON.parse(input);
@@ -454,9 +460,9 @@ function main(op: string, input: string): void {
     }
     if (op.includes(".")) {
         const a: string[] = JSON.parse(input);
-        const result = command(op, a);
+        const result = dispatch(op, a);
         // No output makes the host report an unknown command as an error.
-        if (result !== unhandled()) { console.log(result); }
+        if (result.known) { console.log(result.text); }
         return;
     }
     if (op === "route") { console.log(route(input)); }

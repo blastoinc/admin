@@ -1,4 +1,4 @@
-import { flag, int, rounded, shaped, only, unhandled } from "./command.blasto";
+import { flag, int, rounded, shaped, only, unhandled, answer, Answer } from "./command.blasto";
 import { locale } from "./validation.blasto";
 
 /// The catalog entry for an API error, with the values it mentions.
@@ -90,12 +90,12 @@ export function relativeTime(ms: i64): string {
     return `${rounded(ms, 1000)} second`;
 }
 
-export function languageCommand(op: string, a: string[]): string {
-    if (op === "language.intl") { return intlLocale(a[0]); }
-    if (op === "language.timeWord") { return timeWord(a[0]); }
-    if (op === "language.accept") { return acceptLanguage(a[0]); }
-    if (op === "language.error") { return JSON.stringify(errorText(a[0], flag(a, 1))); }
-    if (op === "language.calendar") { return calendarInstant(a[0]); }
-    if (op === "language.relative") { return relativeTime(int(a, 0)); }
+export function languageCommand(op: string, a: string[]): Answer {
+    if (op === "language.intl") { return answer(intlLocale(a[0])); }
+    if (op === "language.timeWord") { return answer(timeWord(a[0])); }
+    if (op === "language.accept") { return answer(acceptLanguage(a[0])); }
+    if (op === "language.error") { return answer(JSON.stringify(errorText(a[0], flag(a, 1)))); }
+    if (op === "language.calendar") { return answer(calendarInstant(a[0])); }
+    if (op === "language.relative") { return answer(relativeTime(int(a, 0))); }
     return unhandled();
 }
