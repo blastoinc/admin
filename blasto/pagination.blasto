@@ -1,0 +1,62 @@
+export interface PageQuery {
+    page: string;
+    page_size: string;
+    limit: string;
+    total: string;
+}
+
+export interface Page {
+    ok: boolean;
+    page: i64;
+    page_size: i64;
+    total: i64;
+    total_pages: i64;
+    has_prev: boolean;
+    has_next: boolean;
+    offset: i64;
+}
+
+export function invalid(): Page {
+    const page: Page = {
+        ok: false, page: 0, page_size: 0, total: 0, total_pages: 0,
+        has_prev: false, has_next: false, offset: 0
+    };
+    return page;
+}
+
+export function whole(raw: string, fallback: i64, min: i64, max: i64): i64 {
+    const text = raw.trim();
+    if (text === "") { return fallback; }
+    if (text.startsWith("0") && text.length > 1) { return 0; }
+    if (const n = i64(text)) {
+        if (n >= min && n <= max) { return n; }
+        return 0;
+    } else {
+        return 0;
+    }
+}
+
+export function page(query: PageQuery): Page {
+    const pageNumber = whole(query.page, 1, 1, 1000000);
+    const sizeText = query.page_size.trim();
+    const limitText = query.limit.trim();
+    if (sizeText !== "" && limitText !== "" && sizeText !== limitText) { return invalid(); }
+    const sizeRaw = sizeText !== "" ? sizeText : limitText;
+    const pageSize = whole(sizeRaw, 25, 1, 100);
+    const total = whole(query.total, 0, 0, 10000000);
+    if (pageNumber === 0 || pageSize === 0) { return invalid(); }
+    if (query.total.trim() !== "" && total === 0 && query.total.trim() !== "0") { return invalid(); }
+    let totalPages: i64 = 0;
+    if (total > 0) { totalPages = (total + pageSize - 1) / pageSize; }
+    const result: Page = {
+        ok: true,
+        page: pageNumber,
+        page_size: pageSize,
+        total: total,
+        total_pages: totalPages,
+        has_prev: pageNumber > 1,
+        has_next: pageNumber < totalPages,
+        offset: (pageNumber - 1) * pageSize
+    };
+    return result;
+}

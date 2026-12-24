@@ -136,7 +136,7 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
   const data = {
     "auth/session": { authenticated: true },
     "admin/overview": {},
-    "admin/invites": { data: { invites: [{ code: "TEST", expires_at, max_uses: 1, uses_count: 0 }] } },
+    "admin/invites": { data: { invites: [{ code: "TEST", expires_at, max_uses: 1, uses_count: 0 }], pagination: { page: 1, page_size: 25, total: 1, total_pages: 1, has_prev: false, has_next: false } } },
     "admin/waitlist": { data: { requests: [{ name: "<visitor>", status: "pending" }] } },
     "admin/audit": {
       audit: [{ action: "license.extend", created_at: expires_at, id: "a" }],
@@ -156,7 +156,7 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
   };
   const fetch = async (url) => ({
     ok: true,
-    json: async () => data[url.slice(5)],
+    json: async () => data[url.slice(5).split("?")[0]],
   });
   await runInNewContext(html.split("<script>")[1].split("</script>")[0], {
     document,
@@ -192,6 +192,10 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     await openTab(6);
     assert.ok(elements["#root"].innerHTML.includes(catalog.newInvite));
     assert.ok(elements["#root"].innerHTML.includes(formatDateTime(expires_at, lang)));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.previous));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.next));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.invitePage.replace("{{page}}", "1").replace("{{pages}}", "1")));
+    assert.ok(elements["#root"].innerHTML.includes(catalog.inviteTotal.replace("{{total}}", "1")));
     await openTab(7);
     assert.ok(elements["#root"].innerHTML.includes(catalog.approveInvite));
     assert.match(elements["#root"].innerHTML, /&lt;visitor&gt;/);

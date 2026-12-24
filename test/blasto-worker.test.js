@@ -19,6 +19,25 @@ test("WASI runs isolated commands, normalizes inputs and rejects malformed argum
   assert.throws(() => invoke("email", "bad\0@example.org"));
   assert.throws(() => invoke("quote", "{}"));
   assert.equal(JSON.parse(invoke("health")).ok, true);
+  const defaults = JSON.parse(invoke("page", JSON.stringify({
+    page: "", page_size: "", limit: "", total: "0",
+  })));
+  assert.equal(defaults.ok, true);
+  assert.equal(defaults.page, 1);
+  assert.equal(defaults.page_size, 25);
+  assert.equal(defaults.total_pages, 0);
+  const second = JSON.parse(invoke("page", JSON.stringify({
+    page: "2", page_size: "10", limit: "", total: "26",
+  })));
+  assert.equal(second.offset, 10);
+  assert.equal(second.has_prev, true);
+  assert.equal(second.has_next, true);
+  assert.equal(JSON.parse(invoke("page", JSON.stringify({
+    page: "1", page_size: "10", limit: "20", total: "26",
+  }))).ok, false);
+  assert.equal(JSON.parse(invoke("page", JSON.stringify({
+    page: "01", page_size: "", limit: "", total: "1",
+  }))).ok, false);
 });
 
 test("WASI applies annual rounding per product before a computed bundle discount", () => {
