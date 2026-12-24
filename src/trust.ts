@@ -67,6 +67,17 @@ function routePath(path: string) {
   return { key: group + "/:id/" + op, path: group + "/" + encodeURIComponent(id) + "/" + op };
 }
 
+// The shortest text of a finite number, written without an exponent.
+function plainDecimal(v: number) {
+  const text = String(v);
+  const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/.exec(text);
+  if (!match) return text;
+  const [, sign, whole, fraction = "", exponent] = match;
+  const digits = whole + fraction, point = whole.length + Number(exponent);
+  if (point <= 0) return sign + "0." + "0".repeat(-point) + digits;
+  if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
+  return sign + digits.slice(0, point) + "." + digits.slice(point);
+}
 // Describe each value to Blasto by its kind, text and size or amount.
 function described(name: string, v: unknown) {
   const row = (kind: string, text = "", value = 0) => ({ name, kind, text, value });
@@ -77,7 +88,8 @@ function described(name: string, v: unknown) {
   if (Number.isSafeInteger(v)) return row("integer", "", v);
   // JSON reads 1e309 as Infinity, which would reach Core as null.
   if (!Number.isFinite(v)) return row("other");
-  return row(Number(v.toFixed(6)) === v ? "decimal" : "number", "", Math.sign(v));
+  // Blasto decides how many decimals money may have. Send the plain decimal text.
+  return row("number", plainDecimal(v), Math.sign(v));
 }
 function writeBody(key: string, fields: string, input: Body) {
   const { locale, surface, ...b } = input;

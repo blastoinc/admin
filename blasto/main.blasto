@@ -504,6 +504,10 @@ test(command("sso.operatorRequired", [""]) === "Operator permission required in 
 test(command("trust.ready", ["true", "true", "true", "true", "true", "true", "true", "true", "true"]) === "true");
 test(command("trust.route", ["GET audit"]) === "{\"feature\":\"audit\",\"fields\":\"actor bot tenant action risk_tier surface from to q limit\",\"result\":\"entries\"}");
 test(command("trust.words", ["permissions"]) === "risk_tiers approvals hard_caps audit undo scoped_leases secret_redaction kill_switch dry_run circuit_breakers");
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1.123456\",\"value\":1}]", "scope", "daily"]) === yes());
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1.1234567\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1000000000000000000000\",\"value\":1}]", "scope", "daily"]) === yes());
+test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.tokens\",\"kind\":\"number\",\"text\":\"1.5\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
 test(command("trust.contract", ["true", "2026-12-22", "v1", "/api/trust"]) === "true");
 test(command("trust.contract", ["true", "1", "1", "/api/v1"]) === "false");
 test(command("trust.tagged", ["audit"]) === "true");

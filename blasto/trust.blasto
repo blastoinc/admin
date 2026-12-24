@@ -102,6 +102,16 @@ export function within(fields: TrustField[], name: string, max: i64): boolean {
     return row.kind === "integer" && row.value > 0 && row.value <= max;
 }
 
+/// Money may have at most six decimals. "decimal" rows were classified by an older bridge.
+export function moneyAmount(row: TrustField): boolean {
+    if (row.kind === "decimal") { return true; }
+    if (row.kind !== "number") { return false; }
+    const body = row.text.startsWith("-") ? row.text.slice(1, row.text.chars()) : row.text;
+    const parts: string[] = body.split(".");
+    // A whole amount written without a decimal point, such as 1e21 expanded, has no decimals.
+    return parts.length === 1 || (parts.length === 2 && (parts[1] ?? "").length <= 6);
+}
+
 /// Limits sit under names such as daily.tokens. Money allows six decimals, the rest are whole.
 export function metricsValid(fields: TrustField[], group: string): boolean {
     if (!given(fields, group)) { return true; }
@@ -109,7 +119,7 @@ export function metricsValid(fields: TrustField[], group: string): boolean {
     for (const row of fields) {
         if (!row.name.startsWith(group + ".")) { continue; }
         const metric = row.name.stripPrefix(group + ".");
-        const amount = row.kind === "integer" || (metric === "spend_usd" && row.kind === "decimal");
+        const amount = row.kind === "integer" || (metric === "spend_usd" && moneyAmount(row));
         if (!listed(trustWords("metrics"), metric) || !amount || row.value < 0) { return false; }
     }
     return true;
