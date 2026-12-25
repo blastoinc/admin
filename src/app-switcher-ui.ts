@@ -1,9 +1,10 @@
 import { appIcons } from "./app-icons.ts";
-import { apps } from "./app-switcher.ts";
+import { webApps } from "./app-switcher.ts";
+import { switcherGridIcon } from "./topbar.ts";
 
 export const appSwitcherStyles = String.raw`
-#apps { position:relative; min-width:0; max-width:240px }
-.blasto-topbar > #apps { flex:0 1 auto }
+#apps { position:relative; min-width:44px; max-width:none; flex:none; flex-shrink:0 }
+.blasto-topbar > #apps { display:flex; flex:none; flex-shrink:0; align-items:center }
 .blasto-app-icon { width:20px; height:20px; flex:none; display:block; border-radius:var(--blasto-radius-tile) }
 :root[data-theme="dark"] .blasto-app-icon { box-shadow:0 0 0 1px rgba(169, 167, 157, 0.70) }
 @media (prefers-color-scheme: dark) {
@@ -11,31 +12,35 @@ export const appSwitcherStyles = String.raw`
 }
 #apps svg { flex:none; color:var(--muted) }
 #apps .app-mark, .blasto-app-brand {
-  display:flex; align-items:center; gap:8px; min-height:44px; max-width:100%;
-  padding:0 8px; border:1px solid transparent; border-radius:var(--blasto-radius-pill);
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  min-width:44px; min-height:44px; width:44px; height:44px; max-width:none; flex:none;
+  padding:0; border:1px solid transparent; border-radius:var(--blasto-radius-md);
   font:600 14px/20px var(--blasto-font-body); color:var(--ink); background:transparent
 }
 .blasto-app-brand { cursor:default }
-#apps span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#apps .app-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 #apps .app-mark { cursor:pointer; transition:background-color 120ms ease-out }
-#apps .app-mark svg { transition:transform 120ms }
+#apps .app-mark svg.app-grid { color:var(--ink) }
 #apps .app-mark:hover, #apps .app-row:hover { background:var(--blasto-surface-hover) }
 #apps .app-mark:active { background:var(--blasto-module-soft) }
 #apps .app-mark[aria-expanded=true] { background:var(--blasto-module-soft); border-color:var(--blasto-module-border) }
-#apps [aria-expanded=true] svg { color:var(--blasto-module-accent-text); transform:rotate(180deg) }
+#apps [aria-expanded=true] svg.app-grid { color:var(--blasto-module-accent-text) }
 #blasto-app-switcher-menu, #apps dialog {
   background:var(--blasto-surface-raised); border:1px solid var(--blasto-line-strong); box-shadow:var(--blasto-shadow-overlay)
 }
 #blasto-app-switcher-menu {
   position:absolute; top:calc(100% + 6px); left:0; z-index:1000;
-  width:min(260px, calc(100vw - 24px)); max-height:calc(100vh - 72px); max-height:calc(100dvh - 72px);
+  width:min(320px, calc(100vw - 16px)); max-height:calc(100vh - 72px); max-height:calc(100dvh - 72px);
   overflow:auto; padding:6px; border-radius:var(--blasto-radius-card)
 }
 .app-heading { padding:6px 10px 4px; color:var(--muted); font-size:11px; font-weight:600; letter-spacing:var(--blasto-tracking-eyebrow); text-transform:uppercase }
 #apps .app-row {
-  display:flex; align-items:center; gap:10px; min-height:44px; width:100%; padding:0 10px; text-align:left; cursor:pointer;
+  display:flex; align-items:center; gap:10px; min-height:48px; width:100%; padding:8px 10px; text-align:left; cursor:pointer;
   background:transparent; color:var(--ink); border:0; border-radius:var(--blasto-radius-md); font:500 14px/1.2 var(--blasto-font-body)
 }
+#apps .app-copy { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 auto }
+#apps .app-name { font-weight:600 }
+#apps .app-desc { color:var(--muted); font-size:12px; font-weight:500; white-space:normal; overflow:visible }
 #blasto-app-switcher-menu .app-row + .app-row { margin-top:2px }
 #apps .app-row[aria-checked=true] { background:var(--blasto-module-soft); font-weight:600 }
 #apps .app-row svg { margin-left:auto; color:var(--blasto-module-accent-text) }
@@ -63,10 +68,14 @@ export const appSwitcherStyles = String.raw`
 @media(min-width:768px) {
   #apps small { display:flex }
 }
-#apps .app-mark .app-chevron { font-size:12px; line-height:1; color:var(--muted) }
 #apps .app-row { text-decoration:none }
-@media(max-width:479px) {
-  #apps { max-width:min(240px, 52vw) }
+@media(max-width:430px) {
+  #apps { position:static; min-width:44px }
+  #apps .app-mark { width:44px; height:44px; min-width:44px; min-height:44px }
+  #blasto-app-switcher-menu {
+    position:absolute; top:calc(100% + 6px); left:8px; right:8px; width:auto;
+    max-height:calc(100dvh - var(--blasto-topbar-h) - env(safe-area-inset-top, 0px) - 16px)
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   #blasto-app-switcher-menu {
@@ -89,23 +98,27 @@ export const appSwitcherStyles = String.raw`
 }
 @media (prefers-reduced-motion: reduce) {
   #apps .app-mark, #apps .app-mark svg { transition:none }
-  #apps [aria-expanded=true] svg { transform:none }
 }
 `;
 
 export const appSwitcherScript = String.raw`
 const appIds = ${JSON.stringify([...appIcons.keys()])};
+const gridIcon = ${JSON.stringify(switcherGridIcon)};
 function appIcon(id) {
   return '<img class="blasto-app-icon" src="/app-icons/' + id + '.svg" width="20" height="20" alt="" aria-hidden="true">';
 }
-const appMark = appIcon("admin") + '<span>Blasto Admin</span><span class="app-chevron" aria-hidden="true">▾</span>';
-const catalogApps = ${JSON.stringify(apps.map(([id, name]) => ({ id, name, icon_key: id })))};
+const appMark = gridIcon;
+const catalogApps = ${JSON.stringify(webApps.map(([id, name]) => ({ id, name, icon_key: id })))};
+function siblingUrl(id) {
+  const siblings = typeof bootSiblings === "object" && bootSiblings ? bootSiblings : {};
+  return siblings[id] || "";
+}
 function canonicalApps(list) {
   const byId = new Map((Array.isArray(list) ? list : []).filter(safeApp).map(app => [app.id, app]));
   const boot = new Map((Array.isArray(bootApps) ? bootApps : []).filter(safeApp).map(app => [app.id, app]));
   return catalogApps.map(app => {
     const found = byId.get(app.id) ?? boot.get(app.id);
-    const web_url = found?.web_url ||
+    const web_url = found?.web_url || siblingUrl(app.id) ||
       (app.id === "admin" && globalThis.location?.origin) || "";
     return { ...app, web_url, uri_scheme: found?.uri_scheme ?? null, sso_handoff: !!found?.sso_handoff };
   });
@@ -119,8 +132,10 @@ function drawSheetApps(apps) {
       ? '<a class="nav-item" href="' + esc(app.web_url) + '">' + appIcon(app.icon_key) + esc(app.name) + '</a>'
       : '<span class="nav-item">' + appIcon(app.icon_key) + esc(app.name) + '</span>').join("");
 }
-const staticMark = '<button type="button" class="app-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu">' +
-  appMark + "</button>";
+function staticMark() {
+  return '<button type="button" class="app-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' +
+    t("switcher_aria_label") + '">' + appMark + "</button>";
+}
 let appKey, appState, appEvents, appRequest, lastAppFetch = 0;
 
 function clearApps() {
@@ -219,8 +234,10 @@ function drawApps() {
       : 'role="menuitemradio" aria-checked="' + current + '"';
     const href = !jump && app.web_url && !current ? ' href="' + esc(app.web_url) + '"' : "";
     const tag = href ? "a" : "button";
+    const desc = t("switcher_desc_" + app.id);
     return "<" + tag + (tag === "button" ? ' type="button"' : "") + ' tabindex="-1" class="app-row" data-index="' + i + '" ' +
-      role + (current ? ' aria-current="page"' : "") + href + ">" + appIcon(app.icon_key) + esc(app.name) +
+      role + (current ? ' aria-current="page"' : "") + href + ">" + appIcon(app.icon_key) +
+      '<span class="app-copy"><span class="app-name">' + esc(app.name) + '</span><span class="app-desc">' + esc(desc) + "</span></span>" +
       (current ? '<svg aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4 4 8-8"/></svg>' : "") + "</" + tag + ">";
   }
   function closeApps() {
@@ -279,7 +296,8 @@ function drawApps() {
   }
   input.oninput = () => {
     const query = input.value.trim().toLowerCase();
-    matches = apps.filter(app => app.name.toLowerCase().includes(query));
+    matches = apps.filter(app => app.name.toLowerCase().includes(query) ||
+      t("switcher_desc_" + app.id).toLowerCase().includes(query));
     status.className = matches.length ? "sr-only" : "";
     status.textContent = matches.length ? String(matches.length) : t("switcher_no_results");
     selectMatch(0);

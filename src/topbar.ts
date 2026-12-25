@@ -5,10 +5,12 @@ import type { Language } from "./languages.ts";
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
+export const switcherGridIcon = '<svg class="app-grid" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="16" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/><circle cx="16" cy="16" r="1.6"/></svg>';
+
 export const topbarStyles = String.raw`
 :root { --blasto-topbar-h: 56px; }
 .blasto-topbar { min-height: calc(var(--blasto-topbar-h) + env(safe-area-inset-top, 0px)); }
-.blasto-topbar > #apps { flex: 0 1 auto; }
+.blasto-topbar > #apps { display: flex; flex: none; flex-shrink: 0; align-items: center; }
 .blasto-topbar > .blasto-topbar-nav {
   display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 2px;
   overflow-x: auto; scrollbar-width: thin;
@@ -20,16 +22,17 @@ export const topbarStyles = String.raw`
 }
 .blasto-topbar-signout:hover { background: var(--blasto-surface-hover); }
 @media (max-width: 479px) {
+  .blasto-topbar { gap: 4px; }
   .blasto-topbar-signout { padding: 0 8px; }
 }
 `;
 
-function appIcon(id: string) {
-  return '<img class="blasto-app-icon" src="/app-icons/' + id + '.svg" width="20" height="20" alt="" aria-hidden="true">';
-}
-
-function menuRows(resolved: SwitcherApp[]) {
-  return switcherMenuRows(resolved);
+function menuRows(language: Language, resolved: SwitcherApp[]) {
+  const t = catalogs[language] as Record<string, string>;
+  return switcherMenuRows(resolved.map((app) => ({
+    ...app,
+    description: t["switcher_desc_" + app.id] ?? "",
+  })));
 }
 
 /** Shared sticky top bar: switcher, product slot, optional Sign out. */
@@ -41,9 +44,9 @@ export function renderTopbar(
   const t = catalogs[language];
   return '<header class="blasto-topbar"><div id="apps">' +
     '<button type="button" class="app-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' +
-    escape(t.switcher_aria_label) + '">' + appIcon("admin") + "<span>Blasto Admin</span><span aria-hidden=\"true\">▾</span></button>" +
+    escape(t.switcher_aria_label) + '">' + switcherGridIcon + "</button>" +
     '<div hidden role="menu" id="blasto-app-switcher-menu" aria-label="' + escape(t.switcher_menu_label) + '">' +
-    menuRows(resolved) + "</div></div>" +
+    menuRows(language, resolved) + "</div></div>" +
     '<div class="blasto-topbar-nav">' + nav + "</div>" +
     '<div class="blasto-topbar-end">' +
     (signedIn ? (signOut || '<button type="button" class="blasto-topbar-signout" id="sign-out">' + escape(t.logout) + "</button>") : "") +

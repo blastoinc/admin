@@ -98,7 +98,7 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
   const siteKey = turnstileSiteKey(env);
   const apps = switcherApps(env, url);
   if (route === "dashboard")
-    return html(renderHtml(language, !!negotiated, siteKey, apps), language, {}, siteKey);
+    return html(renderHtml(language, !!negotiated, siteKey, apps, url.hostname), language, {}, siteKey);
   if (route === "device") {
     // The link carries the language of the installer that opened it.
     const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;

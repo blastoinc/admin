@@ -26,10 +26,14 @@ test("every page starts with the theme snippet and carries the shared components
     assert.match(html, /class="blasto-topbar"/);
     assert.match(html, /class="blasto-topbar-nav"/);
     assert.match(html, /aria-haspopup="menu"/);
+    assert.match(html, /aria-label="Switch Blasto app"|aria-label="Cambiar de aplicación de Blasto"/);
+    assert.match(html, /class="app-grid"/);
     assert.match(html, /Blasto Admin/);
-    assert.match(html, /▾/);
-    for (const name of ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
+    for (const name of ["Command Center", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
       assert.ok(html.includes(name));
+    assert.equal(html.includes("Blasto Core"), false);
+    assert.match(html, /min-width:44px/);
+    assert.match(html, /@media\(max-width:430px\)/);
     assert.match(html, /tabindex="-1"/);
     assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
   }
@@ -37,16 +41,17 @@ test("every page starts with the theme snippet and carries the shared components
 
 test("top bar keyboard navigation skips unconfigured apps", () => {
   const html = renderTopbar("en", [
-    { id: "core", name: "Blasto Core", icon_key: "core", web_url: "https://core.team.test", uri_scheme: null, sso_handoff: false },
+    { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", web_url: "https://vibe.team.test", uri_scheme: "blasto-vibe://", sso_handoff: false },
     { id: "admin", name: "Blasto Admin", icon_key: "admin", web_url: "https://admin.team.test", uri_scheme: null, sso_handoff: false },
   ]);
   assert.match(html, /aria-disabled="true"/);
+  assert.match(html, /AI coding workspace/);
   const focused = [];
   const row = (name, disabled) => ({
     name, focus() { focused.push(name); },
     getAttribute: (key) => key === "aria-disabled" && disabled ? "true" : key === "aria-current" && name === "admin" ? "page" : null,
   });
-  const items = [row("command", true), row("core", false), row("vibe", true), row("admin", false)];
+  const items = [row("command", true), row("vibe", false), row("pulse", true), row("admin", false)];
   const trigger = { focus() { focused.push("trigger"); }, setAttribute() {} };
   const menu = { hidden: true, querySelectorAll: () => items, addEventListener(type, fn) { this["on" + type] = fn; } };
   const host = { querySelector: () => trigger, contains: () => true };
@@ -57,19 +62,42 @@ test("top bar keyboard navigation skips unconfigured apps", () => {
   };
   runInNewContext(topbarScript, { document, location: { hostname: "admin.team.test" } });
   trigger.onclick();
-  assert.deepEqual(focused, ["core"]);
+  assert.deepEqual(focused, ["vibe"]);
   menu.onkeydown({ key: "ArrowDown", target: items[1], preventDefault() {} });
-  assert.deepEqual(focused, ["core", "admin"]);
+  assert.deepEqual(focused, ["vibe", "admin"]);
+});
+
+test("mobile top bar keeps the nine-dot switcher visible and tappable", () => {
+  const html = renderTopbar("en", [
+    { id: "admin", name: "Blasto Admin", icon_key: "admin", web_url: "https://admin.blasto.dev", uri_scheme: null, sso_handoff: false },
+  ]);
+  assert.match(html, /id="apps"/);
+  assert.match(html, /class="app-mark"/);
+  assert.match(html, /aria-label="Switch Blasto app"/);
+  assert.match(html, /class="app-grid"/);
+  assert.doesNotMatch(html, /display:\s*none[^}]*#apps|#apps[^}]*display:\s*none/);
+  const page = renderHtml("en", true);
+  assert.match(page, /\.blasto-topbar > #apps \{ display:flex; flex:none/);
+  assert.match(page, /#apps \.app-mark[\s\S]*min-width:44px; min-height:44px/);
+  assert.match(page, /@media\(max-width:430px\)/);
+  assert.match(page, /#apps \{ position:static; min-width:44px \}/);
+  assert.match(page, /#blasto-app-switcher-menu \{\s*position:absolute; top:calc\(100% \+ 6px\); left:8px; right:8px/);
+  const guest = renderHtml("es", false);
+  assert.match(guest, /Cambiar de aplicación de Blasto/);
+  assert.match(guest, /app-grid/);
 });
 
 test("signed-in dashboard keeps Sign out on the far right of the unified top bar", async () => {
   const page = await dashboard();
   const html = page.elements["#root"].innerHTML;
   assert.match(html, /class="blasto-topbar"/);
+  assert.match(html, /<header class="blasto-topbar"><div id="apps">/);
   assert.match(html, /class="blasto-topbar-nav"/);
   assert.match(html, /class="blasto-topbar-signout"[^>]*data-act="logout"/);
   assert.match(html, />Sign out</);
   assert.match(html, /aria-haspopup="menu"/);
+  assert.match(html, /id="sheet-apps"/);
+  assert.ok(html.indexOf('id="apps"') < html.indexOf('id="menu"'));
 });
 
 test("both catalogs translate every string of the shared components", () => {

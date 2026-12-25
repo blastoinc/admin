@@ -5,7 +5,7 @@ import { route, health, Discovery, capabilities, routeCommand } from "./routes.b
 import { locale, slug, invite, email, fieldCommand } from "./validation.blasto";
 import { page, PageQuery } from "./pagination.blasto";
 import { inviteMail, mailStatus, InviteMailIn, MailStatusIn } from "./invite.blasto";
-import { switcherCatalog, switcherOrigin, siblingOrigin, switcherApps, switcherEntitled, switcherResolved, switcherMenuRows, SwitcherResolveIn, SwitcherEntitledIn, SwitcherOriginIn, SwitcherSiblingIn, SwitcherMenuApp } from "./switcher.blasto";
+import { switcherCatalog, switcherWebCatalog, switcherOrigin, switcherHostSuffix, siblingOrigin, switcherApps, switcherEntitled, switcherResolved, switcherMenuRows, SwitcherResolveIn, SwitcherEntitledIn, SwitcherOriginIn, SwitcherSiblingIn, SwitcherMenuApp } from "./switcher.blasto";
 import { unhandled, Answer } from "./command.blasto";
 import { languageCommand } from "./language.blasto";
 import { limitCommand } from "./limits.blasto";
@@ -170,23 +170,34 @@ function entitledExample(products: string[], vibe: string, instance_vibe: string
 function catalogJson(): string { return switcherCatalog(); }
 test(catalogJson().includes("command-center") === true);
 test(catalogJson().includes("Blasto Admin") === true);
+test(switcherWebCatalog().includes("command-center") === true);
+test(switcherWebCatalog().includes("\"core\"") === false);
+test(switcherWebCatalog().includes("Blasto Admin") === true);
 test(switcherOrigin("https://TEAM.test:8443/path", false) === "https://team.test:8443");
 test(switcherOrigin("https://user@team.test", true) === "");
 test(switcherOrigin("https://app.example", true) === "");
 test(switcherOrigin("http://localhost:9000/app", true) === "http://localhost:9000");
 test(switcherOrigin("http://localhost:9000", false) === "");
+test(switcherHostSuffix("admin.dev.blasto.dev") === "dev.blasto.dev");
+test(switcherHostSuffix("admin.blasto.dev") === "blasto.dev");
+test(switcherHostSuffix("localhost") === "blasto.dev");
+test(switcherHostSuffix("") === "blasto.dev");
 test(siblingOrigin("command-center", "admin.dev.blasto.dev") === "https://command.dev.blasto.dev");
 test(siblingOrigin("vibe", "admin.blasto.dev") === "https://vibe.blasto.dev");
-test(siblingOrigin("core", "admin.team.test") === "");
+test(siblingOrigin("bots", "localhost") === "https://bots.blasto.dev");
+test(siblingOrigin("core", "admin.team.test") === "https://core.blasto.dev");
 test(switcherApps(resolveExample("admin.dev.blasto.dev", "https://admin.dev.blasto.dev", "", false, false)).includes("command.dev.blasto.dev") === true);
 test(switcherApps(resolveExample("admin.dev.blasto.dev", "https://admin.dev.blasto.dev", "https://vibe.team.test", false, false)).includes("vibe.team.test") === true);
+test(switcherApps(resolveExample("localhost", "http://localhost:8787", "", true, false)).includes("bots.blasto.dev") === true);
 test(switcherApps(resolveExample("admin.team.test", "https://admin.team.test", "", false, true)).includes("\"sso_handoff\":true") === true);
 test(switcherEntitled(entitledExample(["vibe"], "https://vibe.team.test", "")).includes("vibe.team.test") === true);
 test(switcherEntitled(entitledExample(["vibe"], "https://vibe.team.test", "https://vibe.other.test/path")).includes("vibe.other.test") === true);
 test(switcherResolved(entitledExample(["vibe"], "", "https://vibe.other.test")).includes("vibe.other.test") === true);
-test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("aria-disabled=\"true\"") === true);
-test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("href=\"https://core.team.test\"") === true);
-test(switcherMenuRows([{ id: "core", name: "Blasto Core", web_url: "https://core.team.test" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test" }]).includes("aria-current=\"page\"") === true);
+test(switcherMenuRows([{ id: "vibe", name: "Blasto Vibe", web_url: "https://vibe.team.test", description: "AI coding workspace" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test", description: "Licenses, tenants and billing" }]).includes("aria-disabled=\"true\"") === true);
+test(switcherMenuRows([{ id: "vibe", name: "Blasto Vibe", web_url: "https://vibe.team.test", description: "AI coding workspace" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test", description: "Licenses, tenants and billing" }]).includes("href=\"https://vibe.team.test\"") === true);
+test(switcherMenuRows([{ id: "vibe", name: "Blasto Vibe", web_url: "https://vibe.team.test", description: "AI coding workspace" }, { id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test", description: "Licenses, tenants and billing" }]).includes("aria-current=\"page\"") === true);
+test(switcherMenuRows([{ id: "admin", name: "Blasto Admin", web_url: "https://admin.team.test", description: "Licenses, tenants and billing" }]).includes("AI coding workspace") === false);
+test(switcherMenuRows([{ id: "vibe", name: "Blasto Vibe", web_url: "https://vibe.team.test", description: "AI coding workspace" }]).includes("AI coding workspace") === true);
 
 /// Hand a command to the module named by its prefix.
 function dispatch(op: string, a: string[]): Answer {
@@ -594,10 +605,12 @@ function main(op: string, input: string): void {
         console.log(JSON.stringify(quote(q)));
     }
     if (op === "switcherCatalog") { console.log(switcherCatalog()); }
+    if (op === "switcherWebCatalog") { console.log(switcherWebCatalog()); }
     if (op === "switcherOrigin") {
         const origin: SwitcherOriginIn = JSON.parse(input);
         console.log(switcherOrigin(origin.value, origin.local));
     }
+    if (op === "switcherHostSuffix") { console.log(switcherHostSuffix(input)); }
     if (op === "siblingOrigin") {
         const sibling: SwitcherSiblingIn = JSON.parse(input);
         console.log(siblingOrigin(sibling.id, sibling.hostname));

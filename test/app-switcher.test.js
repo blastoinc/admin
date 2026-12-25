@@ -151,12 +151,32 @@ test("sibling origins fill unset URLs on the shared Blasto environments", async 
   const { siblingOrigin, switcherApps } = await import("../src/app-switcher.ts");
   assert.equal(siblingOrigin("command-center", "admin.dev.blasto.dev"), "https://command.dev.blasto.dev");
   assert.equal(siblingOrigin("vibe", "admin.blasto.dev"), "https://vibe.blasto.dev");
-  assert.equal(siblingOrigin("core", "admin.team.test"), undefined);
+  assert.equal(siblingOrigin("core", "admin.team.test"), "https://core.blasto.dev");
+  assert.equal(siblingOrigin("bots", "localhost"), "https://bots.blasto.dev");
+  const { switcherHostSuffix, switcherSiblingMap } = await import("../src/app-switcher.ts");
+  assert.equal(switcherHostSuffix("admin.dev.blasto.dev"), "dev.blasto.dev");
+  assert.equal(switcherHostSuffix("admin.blasto.dev"), "blasto.dev");
+  assert.equal(switcherHostSuffix("localhost"), "blasto.dev");
+  assert.equal(switcherHostSuffix(""), "blasto.dev");
+  assert.deepEqual(switcherSiblingMap("admin.dev.blasto.dev"), {
+    "command-center": "https://command.dev.blasto.dev",
+    vibe: "https://vibe.dev.blasto.dev",
+    pulse: "https://pulse.dev.blasto.dev",
+    bots: "https://bots.dev.blasto.dev",
+    admin: "https://admin.dev.blasto.dev",
+  });
   const apps = switcherApps({}, new URL("https://admin.dev.blasto.dev/"));
   assert.deepEqual(apps.map(app => app.web_url), [
     "https://command.dev.blasto.dev", "https://core.dev.blasto.dev", "https://vibe.dev.blasto.dev",
     "https://pulse.dev.blasto.dev", "https://bots.dev.blasto.dev", "https://admin.dev.blasto.dev",
   ]);
+  const local = switcherApps({}, new URL("http://localhost:8787/"));
+  assert.equal(local.find(app => app.id === "vibe").web_url, "https://vibe.blasto.dev");
+  assert.equal(local.find(app => app.id === "bots").web_url, "https://bots.blasto.dev");
+  assert.match(renderHtml("en", true, "", [], "admin.dev.blasto.dev"), /"vibe":"https:\/\/vibe\.dev\.blasto\.dev"/);
+  assert.match(renderHtml("en", true, "", [], ""), /"vibe":"https:\/\/vibe\.blasto\.dev"/);
+  const localAdmin = switcherApps({ BLASTO_LOCAL_MODE: "true" }, new URL("http://localhost:8787/"));
+  assert.equal(localAdmin.find(app => app.id === "admin").web_url, "http://localhost:8787");
   const configured = switcherApps({ VIBE_URL: "https://vibe.team.test" }, new URL("https://admin.dev.blasto.dev/"));
   assert.equal(configured[2].web_url, "https://vibe.team.test");
 });
@@ -180,13 +200,16 @@ test("shared dispatch serves only bundled SVG tiles and allows same-origin image
 });
 
 test("both catalogs include all switcher labels", () => {
-  for (const catalog of Object.values(catalogs))
+  for (const catalog of Object.values(catalogs)) {
     for (const key of ["aria_label", "menu_label", "sheet_title", "current_badge", "search_placeholder",
       "no_results", "shortcut_hint", "loading", "error", "retry", "opening_web", "close"])
       assert.ok(catalog["switcher_" + key]?.trim());
+    for (const id of ["command-center", "vibe", "pulse", "bots", "admin"])
+      assert.ok(catalog["switcher_desc_" + id]?.trim());
+  }
 });
 
-test("dashboard always shows the six-app switcher and never reuses a cache after 402", async () => {
+test("dashboard always shows the five-app switcher and never reuses a cache after 402", async () => {
   const elements = {}, cache = new Map();
   const document = {
     documentElement: {},
@@ -211,10 +234,15 @@ test("dashboard always shows the six-app switcher and never reuses a cache after
     }) };
     await runInNewContext("refreshApps()", context);
     assert.match(elements["#apps"].innerHTML, /Blasto Admin/);
+    assert.match(elements["#apps"].innerHTML, /aria-label="Switch Blasto app"/);
     assert.match(elements["#apps"].innerHTML, /aria-haspopup="menu"/);
     assert.match(elements["#apps"].innerHTML, /aria-expanded="false"/);
     assert.match(elements["#apps"].innerHTML, /aria-current="page"/);
-    for (const name of names) assert.match(elements["#apps"].innerHTML, new RegExp(name));
+    assert.match(elements["#apps"].innerHTML, /class="app-grid"/);
+    for (const name of ["Command Center", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
+      assert.match(elements["#apps"].innerHTML, new RegExp(name));
+    assert.doesNotMatch(elements["#apps"].innerHTML, /Blasto Core/);
+    assert.match(elements["#apps"].innerHTML, /AI coding workspace/);
   };
   await runInNewContext(script, context);
   await refresh(200, entries.slice(-1));
@@ -235,8 +263,9 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
     scrollIntoView() {},
   });
   const trigger = element(), input = element(), status = element();
-  const menu = { hidden:true, children:entries.map(element), querySelectorAll() { return this.children; } };
-  const list = { children:entries.map(element) };
+  const menuApps = entries.filter(app => app.id !== "core");
+  const menu = { hidden:true, children:menuApps.map(element), querySelectorAll() { return this.children; } };
+  const list = { children:menuApps.map(element) };
   const dialog = {
     querySelector: s => s === "input" ? input : status,
     showModal() { this.open = true; },
@@ -275,23 +304,26 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   assert.match(host.innerHTML, /Sus aplicaciones de Blasto/);
   assert.match(host.innerHTML, /aria-current="page"/);
   assert.doesNotMatch(host.innerHTML, /unsafe/);
-  assert.equal(host.innerHTML.match(/<img class="blasto-app-icon"[^>]+alt="" aria-hidden="true">/g).length, 7);
+  assert.equal(host.innerHTML.match(/<img class="blasto-app-icon"[^>]+alt="" aria-hidden="true">/g).length, 5);
+  assert.match(host.innerHTML, /aria-label="Cambiar de aplicación de Blasto"/);
+  assert.match(host.innerHTML, /Espacio de programación con IA/);
+  assert.doesNotMatch(host.innerHTML, /Blasto Core/);
   assert.match(host.innerHTML, /role="menuitemradio" aria-checked="true"/);
   const key = (key, index = 0) => ({key, target:{dataset:{index}}, preventDefault() {}});
   trigger.onclick();
   menu.onkeydown(key("ArrowUp"));
-  assert.equal(focused, menu.children[5]);
-  menu.onkeydown(key("ArrowDown", 5));
+  assert.equal(focused, menu.children[4]);
+  menu.onkeydown(key("ArrowDown", 4));
   assert.equal(focused, menu.children[0]);
   const click = (index, button = 0) => host.onauxclick({
     button, target:{closest: () => ({dataset:{index}})}, preventDefault() { this.prevented = true; },
   });
-  click(5);
+  click(4);
   assert.equal(focused, trigger);
   assert.deepEqual(assigned, []);
   trigger.onclick();
   click(1, 1);
-  assert.deepEqual(opened, [[entries[1].web_url, "_blank", "noopener,noreferrer"]]);
+  assert.deepEqual(opened, [[menuApps[1].web_url, "_blank", "noopener,noreferrer"]]);
   const prior = document.activeElement = { ...element(), isConnected:true };
   events.keydown({...key("k"), ctrlKey:true});
   dialog.onkeydown(key("Tab"));
@@ -301,7 +333,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   events.keydown({...key("k"), metaKey:true});
   assert.equal(focused, input);
   dialog.onkeydown(key("End"));
-  assert.equal(input["aria-activedescendant"], "jump-5");
+  assert.equal(input["aria-activedescendant"], "jump-4");
   dialog.onkeydown(key("Home"));
   assert.equal(input["aria-activedescendant"], "jump-0");
   input.value = "missing";
@@ -310,7 +342,7 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   input.value = "ViBe";
   input.oninput();
   dialog.onkeydown(key("Enter"));
-  assert.deepEqual(assigned, [entries[2].web_url]);
+  assert.deepEqual(assigned, [menuApps[1].web_url]);
   assert.equal(focused, prior);
   runInNewContext("clearApps()", context);
   assert.match(host.innerHTML, /aria-haspopup="menu"/);
