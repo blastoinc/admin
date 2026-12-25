@@ -291,6 +291,10 @@ async function start() {
     security = await api("auth/session");
     loadTheme();
     if (security.authenticated) return await refresh();
+    if (security.sso_auto && security.sso_login_url) {
+      location.assign(security.sso_login_url + "?auto=1");
+      return;
+    }
     await display();
   } catch (error) {
     security ??= { authenticated: false, setup_required: false, totp_enabled: false, sso_enabled: false };
@@ -301,6 +305,7 @@ async function start() {
   }
 }
 async function display() {
+  if (security.authenticated) return await refresh();
   if (!security.authenticated && security.sso_enabled) {
     root.innerHTML = guestBar() +
       '<section class="panel auth">' +

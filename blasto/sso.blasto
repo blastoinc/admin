@@ -64,6 +64,31 @@ export function theme(value: string): string {
     return ["system", "light", "dark"].includes(value) ? value : "";
 }
 
+/// Silent Core errors that mean this browser has no reusable Core session.
+export function silentError(error: string): boolean {
+    return ["login_required", "interaction_required", "consent_required"].includes(error);
+}
+
+/// Start a silent Core check only when nobody is signed in here and no hold is set.
+export function autoSso(signedIn: boolean, hold: boolean): boolean {
+    return !signedIn && !hold;
+}
+
+/// The login address asks for a silent check with auto=1.
+export function autoLogin(value: string): boolean {
+    return value === "1";
+}
+
+/// prompt=none asks Core to reuse an existing session without a login page.
+export function authorizePrompt(auto: boolean): string {
+    return auto ? "none" : "";
+}
+
+/// The state cookie marks a silent attempt so a missing Core session returns home.
+export function autoMark(auto: boolean): string {
+    return auto ? "auto" : "";
+}
+
 export function ssoCommand(op: string, a: string[]): Answer {
     if (op === "sso.issuer") { return answer(issuer(a[0], a[1], a[2], a[3])); }
     if (op === "sso.operatorRequired") { return answer(operatorRequired()); }
@@ -78,5 +103,10 @@ export function ssoCommand(op: string, a: string[]): Answer {
     if (op === "sso.callback") { return answer(callbackVerdict(flag(a, 0), a[1], flag(a, 2), flag(a, 3))); }
     if (op === "sso.keysStale") { return answer(keysStale(int(a, 0), flag(a, 1)).toString()); }
     if (op === "sso.theme") { return answer(theme(a[0])); }
+    if (op === "sso.silent") { return answer(silentError(a[0]).toString()); }
+    if (op === "sso.auto") { return answer(autoSso(flag(a, 0), flag(a, 1)).toString()); }
+    if (op === "sso.autoLogin") { return answer(autoLogin(a[0]).toString()); }
+    if (op === "sso.prompt") { return answer(authorizePrompt(flag(a, 0))); }
+    if (op === "sso.autoMark") { return answer(autoMark(flag(a, 0))); }
     return unhandled();
 }

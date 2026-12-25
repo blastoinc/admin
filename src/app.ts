@@ -21,6 +21,7 @@ import {
   handleBackchannelLogout,
   handleCallback,
   logout,
+  openPage,
   passwordLogin,
   profileTheme,
   ssoPath,
@@ -177,6 +178,8 @@ export async function handle(
       let b: Body = {};
       const action = method + " " + path;
       if (env.CORE_SSO_URL) {
+        if (action === "GET /")
+          return finish(await openPage(request, s, env, !local, run));
         if (action === "GET " + ssoPath + "login")
           return finish(await startLogin(request, env, !local));
         if (action === "GET " + ssoPath + "callback")
