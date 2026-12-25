@@ -39,8 +39,12 @@ type SwitcherEnv = {
 };
 
 const catalog = JSON.parse(invoke("switcherCatalog")) as CatalogApp[];
+const webCatalog = JSON.parse(invoke("switcherWebCatalog")) as CatalogApp[];
 
 export const apps = catalog.map((app) =>
+  [app.id, app.name, app.uri_scheme || null] as const);
+
+export const webApps = webCatalog.map((app) =>
   [app.id, app.name, app.uri_scheme || null] as const);
 
 function fromBlasto(app: BlastoSwitcherApp): SwitcherApp {
@@ -82,10 +86,20 @@ export function switcherOrigin(value: string | undefined, local: boolean) {
   return origin || undefined;
 }
 
+/** Shared Blasto environment suffix for a hostname. Localhost and other hosts use production. */
+export function switcherHostSuffix(hostname: string) {
+  return invoke("switcherHostSuffix", hostname);
+}
+
 /** Sibling origins on the shared Blasto environment, used when explicit URLs are unset. */
 export function siblingOrigin(id: string, hostname: string) {
   const origin = invoke("siblingOrigin", JSON.stringify({ id, hostname }));
   return origin || undefined;
+}
+
+/** Sibling map for the five web apps, resolved from the request hostname. */
+export function switcherSiblingMap(hostname: string) {
+  return Object.fromEntries(webApps.map(([id]) => [id, siblingOrigin(id, hostname) ?? ""]));
 }
 
 /** All six apps in canonical order, with configured URLs first and sibling origins next. */
@@ -94,9 +108,11 @@ export function switcherApps(env: SwitcherEnv, url: URL): SwitcherApp[] {
     .map(fromBlasto);
 }
 
-export function switcherMenuRows(resolved: SwitcherApp[] = []) {
+export function switcherMenuRows(
+  resolved: Array<SwitcherApp & { description?: string }> = [],
+) {
   return invoke("switcherMenuRows", JSON.stringify(resolved.map((app) => ({
-    id: app.id, name: app.name, web_url: app.web_url,
+    id: app.id, name: app.name, web_url: app.web_url, description: app.description ?? "",
   }))));
 }
 

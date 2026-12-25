@@ -58,6 +58,9 @@ test("WASI runs isolated commands, normalizes inputs and rejects malformed argum
   }))).email_error, "");
   assert.equal(JSON.parse(invoke("switcherCatalog")).map(app => app.id).join(","),
     "command-center,core,vibe,pulse,bots,admin");
+  assert.equal(JSON.parse(invoke("switcherWebCatalog")).map(app => app.id).join(","),
+    "command-center,vibe,pulse,bots,admin");
+  assert.equal(invoke("switcherHostSuffix", "localhost"), "blasto.dev");
   assert.equal(invoke("siblingOrigin", JSON.stringify({
     id: "command-center", hostname: "admin.dev.blasto.dev",
   })), "https://command.dev.blasto.dev");

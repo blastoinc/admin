@@ -1,4 +1,5 @@
-// Canonical six-app catalog, origin policy, sibling hosts and menu-row decisions.
+// Canonical catalog, origin policy, sibling hosts and menu-row decisions.
+// The API keeps six apps. The web switcher lists the five Blasto web apps.
 
 export interface SwitcherCatalogApp {
     id: string;
@@ -62,12 +63,25 @@ export interface SwitcherMenuApp {
     id: string;
     name: string;
     web_url: string;
+    description: string;
 }
 
 export function switcherCatalog(): string {
     const apps: SwitcherCatalogApp[] = [
         { id: "command-center", name: "Command Center", icon_key: "command-center", uri_scheme: "blasto-command-center://" },
         { id: "core", name: "Blasto Core", icon_key: "core", uri_scheme: "" },
+        { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", uri_scheme: "blasto-vibe://" },
+        { id: "pulse", name: "Blasto Pulse", icon_key: "pulse", uri_scheme: "blasto-pulse://" },
+        { id: "bots", name: "Blasto Bots", icon_key: "bots", uri_scheme: "blasto-bots://" },
+        { id: "admin", name: "Blasto Admin", icon_key: "admin", uri_scheme: "" },
+    ];
+    return JSON.stringify(apps);
+}
+
+/// Five web apps shown in the 9-dot switcher, in canonical order without Core.
+export function switcherWebCatalog(): string {
+    const apps: SwitcherCatalogApp[] = [
+        { id: "command-center", name: "Command Center", icon_key: "command-center", uri_scheme: "blasto-command-center://" },
         { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", uri_scheme: "blasto-vibe://" },
         { id: "pulse", name: "Blasto Pulse", icon_key: "pulse", uri_scheme: "blasto-pulse://" },
         { id: "bots", name: "Blasto Bots", icon_key: "bots", uri_scheme: "blasto-bots://" },
@@ -172,17 +186,20 @@ export function switcherOrigin(value: string, local: boolean): string {
     return port.length > 0 ? `${protocol}//${hostname}:${port}` : `${protocol}//${hostname}`;
 }
 
-/// Sibling origin on the shared Blasto environment, or empty when the host is outside it.
-export function siblingOrigin(id: string, hostname: string): string {
+/// Shared Blasto environment suffix for a hostname. Dev hosts use dev.blasto.dev.
+/// Production hosts, localhost and any other host default to blasto.dev.
+export function switcherHostSuffix(hostname: string): string {
     let host = hostname.toLowerCase();
     if (host.endsWith(".")) { host = host.slice(0, i64(host.length) - 1); }
-    let env = "";
     if (host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev")) {
-        env = "dev.blasto.dev";
-    } else if (host === "blasto.dev" || (host.endsWith(".blasto.dev") && !host.endsWith(".dev.blasto.dev"))) {
-        env = "blasto.dev";
+        return "dev.blasto.dev";
     }
-    if (env === "") { return ""; }
+    return "blasto.dev";
+}
+
+/// Sibling origin on the shared Blasto environment. Localhost and other hosts use production.
+export function siblingOrigin(id: string, hostname: string): string {
+    const env = switcherHostSuffix(hostname);
     const label = id === "command-center" ? "command" : id;
     return `https://${label}.${env}`;
 }
@@ -297,7 +314,7 @@ export function menuApp(resolved: SwitcherMenuApp[], id: string): SwitcherMenuAp
     for (const app of resolved) {
         if (app.id === id) { return app; }
     }
-    const missing: SwitcherMenuApp = { id: id, name: "", web_url: "" };
+    const missing: SwitcherMenuApp = { id: id, name: "", web_url: "", description: "" };
     return missing;
 }
 
@@ -305,10 +322,10 @@ export function appIcon(id: string): string {
     return `<img class="blasto-app-icon" src="/app-icons/${html.escape(id)}.svg" width="20" height="20" alt="" aria-hidden="true">`;
 }
 
-/// Render the six switcher rows, deciding href, current page and disabled state.
+/// Render the five web switcher rows, deciding href, current page and disabled state.
 export function switcherMenuRows(resolved: SwitcherMenuApp[]): string {
     let html = "";
-    const catalogApps: SwitcherCatalogApp[] = JSON.parse(switcherCatalog());
+    const catalogApps: SwitcherCatalogApp[] = JSON.parse(switcherWebCatalog());
     for (const catalog of catalogApps) {
         const found = menuApp(resolved, catalog.id);
         const current = catalog.id === "admin";
@@ -317,7 +334,8 @@ export function switcherMenuRows(resolved: SwitcherMenuApp[]): string {
         const currentAttr = current ? " aria-current=\"page\"" : "";
         const disabledAttr = found.web_url === "" && !current ? " aria-disabled=\"true\"" : "";
         const check = current ? "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 8l4 4 8-8\"/></svg>" : "";
-        html = `${html}<${tag} class="app-row" role="menuitem" tabindex="-1"${href}${currentAttr}${disabledAttr}>${appIcon(catalog.id)}${html.escape(catalog.name)}${check}</${tag}>`;
+        const description = found.description !== "" ? `<span class="app-desc">${html.escape(found.description)}</span>` : "";
+        html = `${html}<${tag} class="app-row" role="menuitem" tabindex="-1"${href}${currentAttr}${disabledAttr}>${appIcon(catalog.id)}<span class="app-copy"><span class="app-name">${html.escape(catalog.name)}</span>${description}</span>${check}</${tag}>`;
     }
     return html;
 }

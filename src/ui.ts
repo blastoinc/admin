@@ -7,7 +7,7 @@ import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
-import type { SwitcherApp } from "./app-switcher.ts";
+import { switcherSiblingMap, type SwitcherApp } from "./app-switcher.ts";
 
 export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = []) {
   return String.raw`${pageStart(language, "Blasto Admin")}
@@ -65,6 +65,12 @@ const esc = (x) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
+const bootSiblings = ${JSON.stringify((() => {
+    const admin = apps.find((app) => app.id === "admin")?.web_url;
+    let hostname = "admin.blasto.dev";
+    try { if (admin) hostname = new URL(admin).hostname; } catch {}
+    return switcherSiblingMap(hostname);
+  })()).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {
@@ -644,7 +650,7 @@ const barButton = (id, target, label, path) =>
   '"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="' +
   path + '"/></svg></button>';
 function guestBar() {
-  return '<header class="blasto-topbar"><div id="apps">' + staticMark + '</div>' +
+  return '<header class="blasto-topbar"><div id="apps">' + staticMark() + '</div>' +
     '<div class="blasto-topbar-nav"></div><div class="blasto-topbar-end"></div></header>';
 }
 function header(tab, title) {
@@ -652,7 +658,7 @@ function header(tab, title) {
     '<button type="button" class="' + className + '" data-act="tab:' + i + '"' + (i === tab ? ' aria-current="page"' : "") + ">" +
     label + "</button>").join("");
   const user = security.user?.username || security.user?.email;
-  return '<header class="blasto-topbar"><div id="apps">' + staticMark + '</div>' +
+  return '<header class="blasto-topbar"><div id="apps">' + staticMark() + '</div>' +
     '<div class="blasto-topbar-nav">' +
     '<span class="topbar-title"><span class="title-module">' + t("module") + " · </span>" + title + "</span>" +
     '<nav class="topbar-nav" aria-label="' + t("pages") + '">' + pages("") + "</nav>" +
