@@ -6,7 +6,7 @@ import { blastoUi, kit, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { checksum } = await import("../src/migrations.ts");
 const { handle } = await import("../src/app.ts");
-const { switcherOrigin } = await import("../src/app-switcher.ts");
+const { switcherApps, switcherOrigin } = await import("../src/app-switcher.ts");
 const { catalogs } = await import("../src/i18n.ts");
 const { renderHtml } = await import("../src/ui.ts");
 
@@ -148,7 +148,7 @@ test("origin validation rejects credentials, placeholders and non-local HTTP", (
 });
 
 test("sibling origins fill unset URLs on the shared Blasto environments", async () => {
-  const { siblingOrigin, switcherApps } = await import("../src/app-switcher.ts");
+  const { siblingOrigin } = await import("../src/app-switcher.ts");
   assert.equal(siblingOrigin("command-center", "admin.dev.blasto.dev"), "https://command.dev.blasto.dev");
   assert.equal(siblingOrigin("vibe", "admin.blasto.dev"), "https://vibe.blasto.dev");
   assert.equal(siblingOrigin("core", "admin.team.test"), "https://core.blasto.dev");
@@ -202,9 +202,12 @@ test("both catalogs include all switcher labels", () => {
       assert.equal(catalog["switcher_desc_" + app.id], app.description);
 });
 
+/** The list that the server embeds for a hostname. */
+const bootList = (hostname, env = {}) => switcherApps(env, new URL("https://" + hostname + "/"));
+
 /** Runs the dashboard and records every list it gives to the shared switcher. */
-async function dashboard({ lang = "en", hostname, apps, respond, session = {} } = {}) {
-  const elements = {}, cache = new Map(), events = {}, ui = blastoUi([], hostname);
+async function dashboard({ lang = "en", hostname = "admin.blasto.dev", apps = bootList(hostname), html, respond, session = {} } = {}) {
+  const elements = {}, cache = new Map(), events = {}, ui = blastoUi();
   const context = {
     document: {
       documentElement: {}, querySelector: key => elements[key] ??= {},
@@ -220,7 +223,7 @@ async function dashboard({ lang = "en", hostname, apps, respond, session = {} } 
       return { ok: true, json: async () => ({ authenticated: true, tenants: [], licenses: [], ...session }) };
     },
   };
-  await runInNewContext(pageScript(renderHtml(lang, true, "", apps)), context);
+  await runInNewContext(pageScript(html ?? renderHtml(lang, true, "", apps)), context);
   return {
     elements, cache, events, ui, context,
     refresh: () => runInNewContext("refreshApps()", context),
@@ -259,10 +262,45 @@ test("401, 402, server errors, network errors and empty lists never collapse the
     }
 });
 
+test("the dashboard falls back to the Blasto-resolved list that the server embedded", async () => {
+  const { dispatch } = await import("../src/index.ts");
+  const env = { VIBE_URL: "https://vibe.team.test" };
+  for (const [hostname, domain] of hosts) {
+    const response = await dispatch(new Request(`https://${hostname}/`), () => assert.fail(), env);
+    const html = await response.text();
+    const expected = origins(domain).with(2, env.VIBE_URL);
+    assert.deepEqual(bootList(hostname, env).map(app => app.web_url), expected);
+    assert.ok(html.includes("const bootApps = " + JSON.stringify(bootList(hostname, env)) + ";"));
+    for (const session of [{ authenticated: false }, {}]) {
+      const page = await dashboard({ html, session, respond: () => ({ status: 401, ok: false }) });
+      if (session.authenticated !== false) await page.refresh();
+      assert.deepEqual(page.shown().map(app => app.id), ids);
+      assert.deepEqual(page.shown().map(app => app.web_url), expected);
+    }
+  }
+});
+
+test("no Admin browser script asks the shared kit for default addresses", async () => {
+  const { renderDevice } = await import("../src/device-page.ts");
+  const { topbarScript } = await import("../src/topbar.ts");
+  const apps = bootList("admin.dev.blasto.dev");
+  assert.equal(typeof kit.getDefaultApps, "function", "the shared kit still offers it");
+  for (const lang of ["en", "es"])
+    for (const html of [renderHtml(lang, true, "", apps), renderDevice(lang, "ABCD-EFGH", "", apps)]) {
+      // The kit has its own script tag. Everything else on the page is Admin's.
+      const own = html.replace(/<script data-blasto-ui>[\s\S]*?<\/script>/, "");
+      assert.ok(own.length < html.length);
+      assert.doesNotMatch(own, /getDefaultApps/);
+      // A list that is not empty, so the kit never reaches its own default.
+      assert.ok(own.includes(JSON.stringify(apps)));
+    }
+  assert.doesNotMatch(topbarScript(apps), /getDefaultApps/);
+});
+
 test("resolved addresses replace the defaults, unsafe ones do not, and 402 drops the cached list", async () => {
   let response;
   const page = await dashboard({
-    apps: [{ ...entries[2], web_url: "https://vibe.boot.test" }], respond: () => response,
+    apps: bootList("admin.blasto.dev", { VIBE_URL: "https://vibe.boot.test" }), respond: () => response,
   });
   const vibe = () => page.shown().find(app => app.id === "vibe").web_url;
   const answer = (status, apps) => {

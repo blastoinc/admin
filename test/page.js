@@ -14,14 +14,14 @@ export const pageScript = (html) => html.split("<script>").at(-1).split("</scrip
 
 /**
  * Stands in for the vendored components, for tests that run a page without a real DOM.
- * The app lists are the real ones. Every call that draws the switcher is kept in switchers.
+ * Sorting is the real one. Every call that draws the switcher is kept in switchers.
+ * getDefaultApps is left out on purpose: Blasto resolves the app addresses, so a page that calls it fails.
  */
-export function blastoUi(calls = [], hostname = "admin.blasto.dev") {
+export function blastoUi(calls = []) {
   const noop = () => {};
   const switchers = [], sheets = [];
   return {
     calls, switchers, sheets,
-    getDefaultApps: (options) => kit.getDefaultApps({ hostname, ...options }),
     sortSwitcherApps: kit.sortSwitcherApps,
     initAppSwitcher(options) {
       switchers.push(options);

@@ -43,15 +43,14 @@ function safeApp(app) {
   } catch { return false; }
 }
 /**
- * Always the full list for this hostname, also when signed out or when the request fails or is empty.
- * Addresses that the server resolved for this deployment replace the default ones.
+ * Always the full list, also when signed out or when the request fails or is empty. The server embeds it as
+ * bootApps after blasto/switcher.blasto picked the environment and the addresses, so no routing default lives here.
+ * Addresses from the last successful request replace the embedded ones.
  */
 function switcherList() {
-  const known = new Map();
-  for (const list of [bootApps, appState?.apps ?? appState?.entitled_apps])
-    for (const app of Array.isArray(list) ? list : [])
-      if (safeApp(app)) known.set(app.id, app);
-  return BlastoUI.sortSwitcherApps(BlastoUI.getDefaultApps().map(app => known.get(app.id) ?? app), { lang });
+  const fetched = [appState?.apps, appState?.entitled_apps].find(Array.isArray) ?? [];
+  const known = new Map(fetched.filter(safeApp).map(app => [app.id, app]));
+  return BlastoUI.sortSwitcherApps(bootApps.map(app => known.get(app.id) ?? app), { lang });
 }
 function drawApps() {
   appMenu?.destroy();

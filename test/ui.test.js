@@ -105,7 +105,8 @@ async function dashboard(session = {}, profile, routes = {}) {
   };
   ui.getPreference = () => theme;
   const document = { documentElement: {}, querySelector: (key) => elements[key] ??= {} };
-  await runInNewContext(pageScript(renderHtml("en", true)), {
+  const apps = switcherApps({}, new URL("https://admin.blasto.dev/"));
+  await runInNewContext(pageScript(renderHtml("en", true, "", apps)), {
     document, navigator: {}, BlastoUI: ui,
     FormData: class {
       constructor(form) { return Object.entries(form.fields); }
