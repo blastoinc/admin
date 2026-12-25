@@ -101,10 +101,10 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
     // Core sign-in checks the Admin session first, so a signed-in browser never loads the sign-in card.
     if (env.CORE_SSO_URL) {
       return api().then((gate) => gate.status === 204
-        ? html(renderHtml(language, !!negotiated, siteKey, apps, url.hostname), language, {}, siteKey)
+        ? html(renderHtml(language, !!negotiated, siteKey, apps), language, {}, siteKey)
         : gate);
     }
-    return html(renderHtml(language, !!negotiated, siteKey, apps, url.hostname), language, {}, siteKey);
+    return html(renderHtml(language, !!negotiated, siteKey, apps), language, {}, siteKey);
   }
   if (route === "device") {
     // The link carries the language of the installer that opened it.

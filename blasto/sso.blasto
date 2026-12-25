@@ -69,7 +69,7 @@ export function silentError(error: string): boolean {
     return ["login_required", "interaction_required", "consent_required"].includes(error);
 }
 
-/// Start a silent Core check only when nobody is signed in here and no hold is set.
+/// Start a silent Core check only when nobody is signed in here and no cooldown is running.
 export function autoSso(signedIn: boolean, hold: boolean): boolean {
     return !signedIn && !hold;
 }
@@ -89,6 +89,27 @@ export function autoMark(auto: boolean): string {
     return auto ? "auto" : "";
 }
 
+/// Tabs that open together share one silent attempt, so their answers do not cancel each other.
+export function reuseState(auto: boolean, mark: string): boolean {
+    return auto && mark === autoMark(true);
+}
+
+/// What an answer from Core means: signed_out, home or continue. A second tab may answer after
+/// the first one used up the state cookie. It then follows the result instead of showing an error.
+export function callbackStep(matches: boolean, auto: boolean, error: string, signedIn: boolean): string {
+    if (silentError(error) && (auto || !matches)) { return "signed_out"; }
+    return !matches && signedIn ? "home" : "continue";
+}
+
+/// Seconds without another silent check after Core reported that nobody is signed in.
+export function holdLifetime(): i64 { return 90; }
+
+/// set, clear or keep the cooldown cookie. Starting a check never sets it. Only an answer does.
+export function holdChange(event: string): string {
+    if (event === "signed_out") { return "set"; }
+    return event === "signed_in" || event === "manual_start" ? "clear" : "keep";
+}
+
 export function ssoCommand(op: string, a: string[]): Answer {
     if (op === "sso.issuer") { return answer(issuer(a[0], a[1], a[2], a[3])); }
     if (op === "sso.operatorRequired") { return answer(operatorRequired()); }
@@ -103,7 +124,10 @@ export function ssoCommand(op: string, a: string[]): Answer {
     if (op === "sso.callback") { return answer(callbackVerdict(flag(a, 0), a[1], flag(a, 2), flag(a, 3))); }
     if (op === "sso.keysStale") { return answer(keysStale(int(a, 0), flag(a, 1)).toString()); }
     if (op === "sso.theme") { return answer(theme(a[0])); }
-    if (op === "sso.silent") { return answer(silentError(a[0]).toString()); }
+    if (op === "sso.step") { return answer(callbackStep(flag(a, 0), flag(a, 1), a[2], flag(a, 3))); }
+    if (op === "sso.reuse") { return answer(reuseState(flag(a, 0), a[1]).toString()); }
+    if (op === "sso.holdLifetime") { return answer(holdLifetime().toString()); }
+    if (op === "sso.hold") { return answer(holdChange(a[0])); }
     if (op === "sso.auto") { return answer(autoSso(flag(a, 0), flag(a, 1)).toString()); }
     if (op === "sso.autoLogin") { return answer(autoLogin(a[0]).toString()); }
     if (op === "sso.prompt") { return answer(authorizePrompt(flag(a, 0))); }

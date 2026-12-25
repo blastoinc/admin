@@ -114,6 +114,7 @@ function client(settings = {}) {
   const callback = (query) => send("auth/sso/callback?" + new URLSearchParams(query));
   return {
     core, map, jar, send, start, callback,
+    setNonce(response) { nonce = new URL(response.headers.get("location")).searchParams.get("nonce"); },
     async login() {
       const { query } = await start();
       return callback({ code: "test-code", state: query.get("state") });
@@ -431,20 +432,20 @@ test("the theme follows the Core profile and falls back when Core does not offer
   assert.equal(c.count("/api/profile/theme"), count);
 });
 
-test("the sign-in error page allows the theme and top bar scripts", async () => {
+test("the sign-in error page allows exactly its own scripts", async () => {
   const c = client();
   const response = await c.callback({ code: "x", state: "y" });
   const html = await response.text();
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
-  assert.equal(scripts.length, 2);
+  const scripts = [...html.matchAll(/<script(?: data-blasto-ui)?>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  assert.equal(scripts.length, 3);
   const hashes = await Promise.all(scripts.map(async (code) =>
     Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(code))).toString("base64")));
   const csp = response.headers.get("Content-Security-Policy");
   for (const hash of hashes) assert.ok(csp.includes("'sha256-" + hash + "'"));
   assert.match(html, /class="blasto-topbar"/);
   assert.match(html, /aria-haspopup="menu"/);
-  assert.match(html, /Blasto Admin/);
-  assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
+  assert.equal(html.match(/class="blasto-app-item"/g).length, 12, "six apps in the menu and in the mobile sheet");
+  assert.doesNotMatch(html, /class="blasto-topbar-account"/);
 });
 
 test("a signed-in browser loads the app and never starts silent Core sign-in", async () => {
@@ -462,50 +463,110 @@ test("a signed-in browser loads the app and never starts silent Core sign-in", a
   assert.match(body, /id="root"><\/div>/);
 });
 
-test("without a local session Admin starts one silent Core check and falls back without looping", async () => {
-  const c = client();
-  const first = await c.page();
-  assert.equal(first.status, 302);
-  const silent = new URL(first.headers.get("location"));
-  assert.equal(silent.origin + silent.pathname, issuer + "/authorize");
-  assert.equal(silent.searchParams.get("prompt"), "none");
-  assert.ok(c.jar.has("blasto_sso_hold") && c.jar.has("blasto_sso_state"));
+const holdHeader = (response) =>
+  response.headers.getSetCookie().find((header) => header.startsWith("blasto_sso_hold="));
+const stateOf = (response) => new URL(response.headers.get("location")).searchParams.get("state");
 
-  const missed = await c.callback({ error: "login_required", state: silent.searchParams.get("state") });
-  assert.equal(missed.status, 302);
-  assert.equal(missed.headers.get("location"), "/");
-  assert.equal(c.sessions().length, 0);
-  assert.equal(c.count("/token"), 0);
+test("the cooldown starts only after a silent check returns signed out and lasts 90 seconds", async () => {
+  for (const error of ["login_required", "interaction_required", "consent_required"])
+    for (const path of ["/", "auth/sso/login?auto=1"]) {
+      const c = client();
+      const first = await c.send(path);
+      assert.equal(first.status, 302);
+      const silent = new URL(first.headers.get("location"));
+      assert.equal(silent.origin + silent.pathname, issuer + "/authorize");
+      assert.equal(silent.searchParams.get("prompt"), "none");
+      // Nothing is held while Core is still answering.
+      assert.equal(holdHeader(first), undefined);
+      assert.ok(!c.jar.has("blasto_sso_hold") && c.jar.has("blasto_sso_state"));
+      assert.equal((await c.json("auth/session")).sso_auto, true);
 
-  const held = await c.page();
-  assert.equal(held.status, 204);
-  const session = await c.json("auth/session");
-  assert.equal(session.authenticated, false);
-  assert.equal(session.sso_auto, false);
+      const missed = await c.callback({ error, state: silent.searchParams.get("state") });
+      assert.equal(missed.status, 302);
+      assert.equal(missed.headers.get("location"), "/");
+      assert.match(holdHeader(missed), /^blasto_sso_hold=1; .*Max-Age=90; Secure$/);
+      assert.equal(c.sessions().length, 0);
+      assert.equal(c.count("/token"), 0);
 
-  const again = await c.page();
-  assert.equal(again.status, 204);
-
-  const retry = await c.start();
-  assert.equal(retry.url.searchParams.get("prompt"), null);
-  assert.ok(!c.jar.has("blasto_sso_hold"));
+      // The sign-in card shows without another check until the cooldown ends.
+      assert.equal((await c.page()).status, 204);
+      assert.equal((await c.json("auth/session")).sso_auto, false);
+      assert.equal((await c.page()).status, 204);
+      c.jar.delete("blasto_sso_hold");
+      assert.equal((await c.page()).status, 302);
+    }
 });
 
-test("logout and a declined Core check hold the sign-in card", async () => {
+test("every successful sign-in clears the cooldown", async () => {
+  const cleared = /^blasto_sso_hold=; .*Max-Age=0; Secure$/;
+  const c = client();
+  const signIns = [
+    async () => c.callback({ code: "test-code", state: (await c.start()).query.get("state") }),
+    async () => {
+      const silent = await c.send("auth/sso/login?auto=1");
+      c.setNonce(silent);
+      return c.callback({ code: "test-code", state: stateOf(silent) });
+    },
+    () => c.send("auth/login", { body: { username: "ada", password: "test password" } }),
+  ];
+  for (const signIn of signIns) {
+    c.jar.clear();
+    c.jar.set("blasto_sso_hold", "1");
+    const response = await signIn();
+    assert.ok(response.status < 400);
+    assert.match(holdHeader(response), cleared);
+    assert.ok(c.jar.has("blasto_session") && !c.jar.has("blasto_sso_hold"));
+  }
+  // Starting sign-in by hand also ends the cooldown.
+  c.jar.set("blasto_sso_hold", "1");
+  assert.match(holdHeader((await c.start()).response), cleared);
+});
+
+test("sign-out, refusals, outages and forged answers do not start a cooldown", async () => {
   const c = client();
   await c.login();
-  await c.json("auth/logout", { body: {} });
-  assert.ok(c.jar.has("blasto_sso_hold"));
-  assert.equal((await c.page()).status, 204);
-  assert.equal((await c.json("auth/session")).sso_auto, false);
+  const out = await c.send("auth/logout", { body: {} });
+  assert.equal(holdHeader(out), undefined);
+  // Core has ended its session, so the next silent check reports signed out and shows the card.
+  const again = await dispatch(new Request(origin + "/"), () => c.page(), { CORE_SSO_URL: issuer });
+  assert.equal(again.status, 302);
+  assert.equal(new URL(again.headers.get("location")).searchParams.get("prompt"), "none");
 
-  c.jar.delete("blasto_sso_hold");
-  const bounce = await dispatch(new Request(origin + "/"), () => c.page(), { CORE_SSO_URL: issuer });
-  assert.equal(bounce.status, 302);
-  const silent = new URL(bounce.headers.get("location"));
-  assert.equal(silent.searchParams.get("prompt"), "none");
-  const denied = await c.callback({ error: "access_denied", state: silent.searchParams.get("state") });
+  const denied = await c.callback({ error: "access_denied", state: stateOf(again) });
   assert.equal(denied.status, 403);
-  assert.ok(c.jar.has("blasto_sso_hold"));
-  assert.equal((await c.page()).status, 204);
+  assert.equal(holdHeader(denied), undefined);
+  const silent = await c.page();
+  c.setNonce(silent);
+  c.core.down = true;
+  const outage = await c.callback({ code: "test-code", state: stateOf(silent) });
+  assert.equal(outage.status, 503);
+  assert.equal(holdHeader(outage), undefined);
+  c.core.down = false;
+  const forged = await c.callback({ code: "test-code", state: "x" });
+  assert.equal(forged.status, 400);
+  assert.equal(holdHeader(forged), undefined);
+});
+
+test("two tabs that check at the same time both reach the result", async () => {
+  const c = client();
+  const [first, second] = [await c.page(), await c.page()];
+  assert.equal(stateOf(first), stateOf(second));
+  c.setNonce(first);
+  assert.equal((await c.callback({ code: "a", state: stateOf(first) })).headers.get("location"), "/");
+  const late = await c.callback({ code: "b", state: stateOf(second) });
+  assert.equal(late.status, 302);
+  assert.equal(late.headers.get("location"), "/");
+  assert.equal(c.sessions().length, 1);
+
+  const signedOut = client();
+  const tabs = [await signedOut.page(), await signedOut.page()];
+  for (const tab of tabs) {
+    const missed = await signedOut.callback({ error: "login_required", state: stateOf(tab) });
+    assert.equal(missed.headers.get("location"), "/");
+    assert.match(holdHeader(missed), /Max-Age=90/);
+  }
+  // Sign-in started by hand never reuses the state of a silent check.
+  const manual = client();
+  const auto = await manual.page();
+  assert.notEqual((await manual.start()).query.get("state"), stateOf(auto));
 });

@@ -5,102 +5,42 @@ import type { Language } from "./languages.ts";
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-export const switcherGridIcon = '<svg class="app-grid" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="16" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/><circle cx="16" cy="16" r="1.6"/></svg>';
+/** The three lines of the mobile menu button. */
+export const menuIconPath = "M4 7h16M4 12h16M4 17h16";
 
+// The bar, the switcher and the sheet come from the shared Blasto UI. Only Admin's additions are here.
 export const topbarStyles = String.raw`
-:root { --blasto-topbar-h: 56px; }
-.blasto-topbar { min-height: calc(var(--blasto-topbar-h) + env(safe-area-inset-top, 0px)); }
-.blasto-topbar > #apps { display: flex; flex: none; flex-shrink: 0; align-items: center; }
-.blasto-topbar > .blasto-topbar-nav {
-  display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 2px;
-  overflow-x: auto; scrollbar-width: thin;
-}
-.blasto-topbar > .blasto-topbar-end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.blasto-topbar-signout {
-  flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--blasto-radius-md);
-  background: transparent; color: var(--ink); font: 600 14px/1.2 var(--blasto-font-body); cursor: pointer;
-}
-.blasto-topbar-signout:hover { background: var(--blasto-surface-hover); }
-@media (max-width: 479px) {
-  .blasto-topbar { gap: 4px; }
-  .blasto-topbar-signout { padding: 0 8px; }
-}
+.blasto-topbar-brand > img { max-width: none; } /* keeps the logo at 24px when the title is cut off */
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.sheet-head h2 { margin: 0; font: 600 var(--blasto-text-card-title)/var(--blasto-leading-tight) var(--blasto-font-heading); }
 `;
 
-function menuRows(language: Language, resolved: SwitcherApp[]) {
+function menuRows(language: Language, resolved: SwitcherApp[], menu: boolean) {
   const t = catalogs[language] as Record<string, string>;
   return switcherMenuRows(resolved.map((app) => ({
     ...app,
     description: t["switcher_desc_" + app.id] ?? "",
-  })));
+  })), menu);
 }
 
-/** Shared sticky top bar: switcher, product slot, optional Sign out. */
-export function renderTopbar(
-  language: Language,
-  resolved: SwitcherApp[] = [],
-  { signedIn = false, nav = "", signOut = "" } = {},
-) {
+/** Shared top bar and mobile menu of the pages that work without a signed-in operator. */
+export function renderTopbar(language: Language, resolved: SwitcherApp[] = []) {
   const t = catalogs[language];
-  return '<header class="blasto-topbar"><div id="apps">' +
-    '<button type="button" class="app-mark" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' +
-    escape(t.switcher_aria_label) + '">' + switcherGridIcon + "</button>" +
-    '<div hidden role="menu" id="blasto-app-switcher-menu" aria-label="' + escape(t.switcher_menu_label) + '">' +
-    menuRows(language, resolved) + "</div></div>" +
-    '<div class="blasto-topbar-nav">' + nav + "</div>" +
-    '<div class="blasto-topbar-end">' +
-    (signedIn ? (signOut || '<button type="button" class="blasto-topbar-signout" id="sign-out">' + escape(t.logout) + "</button>") : "") +
-    "</div></header>";
+  const menu = escape(t.menu), apps = escape(t.switcher_menu_label);
+  return `<header class="blasto-topbar">` +
+    `<button type="button" class="icon-btn blasto-topbar-menu" id="menu" aria-controls="nav-sheet" aria-expanded="false" aria-label="${menu}">` +
+    `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="${menuIconPath}"/></svg></button>` +
+    `<div class="blasto-app-switcher"><button type="button" class="blasto-app-switcher-btn" data-blasto-app-switcher aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-menu" aria-label="${escape(t.switcher_aria_label)}"></button>` +
+    `<div class="blasto-app-menu" id="blasto-app-menu" role="menu" aria-label="${apps}" hidden>${menuRows(language, resolved, true)}</div></div>` +
+    `<a class="blasto-topbar-brand" href="/"><img src="/app-icons/admin.svg" alt=""><span class="blasto-topbar-name">Blasto Admin</span></a>` +
+    `<span class="blasto-topbar-spacer"></span></header>` +
+    `<div class="blasto-nav-sheet" id="nav-sheet" aria-label="${menu}" hidden><div class="sheet-head"><h2>${menu}</h2>` +
+    `<button type="button" class="icon-btn" data-blasto-nav-close aria-label="${escape(t.close)}">✕</button></div>` +
+    `<div class="blasto-app-list" data-blasto-app-list role="group" aria-label="${apps}">${menuRows(language, resolved, false)}</div></div>`;
 }
 
-export const topbarScript = String.raw`
-(function () {
-  const host = document.getElementById?.("apps") || document.querySelector?.("#apps");
-  const menu = document.getElementById?.("blasto-app-switcher-menu") || document.querySelector?.("#blasto-app-switcher-menu");
-  const trigger = host?.querySelector?.("button.app-mark, button");
-  if (!host || !menu || !trigger) return;
-  const allRows = () => [...(menu.querySelectorAll?.(".app-row") || [])];
-  const rows = () => allRows().filter((row) => row.getAttribute?.("aria-disabled") !== "true");
-  function closeMenu() {
-    menu.hidden = true;
-    trigger.setAttribute?.("aria-expanded", "false");
-  }
-  function openMenu() {
-    menu.hidden = false;
-    trigger.setAttribute?.("aria-expanded", "true");
-    rows()[0]?.focus?.();
-  }
-  trigger.onclick = () => menu.hidden ? openMenu() : closeMenu();
-  document.addEventListener?.("keydown", (event) => {
-    if (event.key === "Escape" && !menu.hidden) {
-      closeMenu();
-      trigger.focus?.();
-    }
-  });
-  document.addEventListener?.("click", (event) => {
-    if (!menu.hidden && !host.contains?.(event.target)) closeMenu();
-  }, true);
-  menu.addEventListener?.("keydown", (event) => {
-    const items = rows();
-    const i = items.indexOf(event.target);
-    if (event.key === "Escape" || event.key === "Tab") {
-      closeMenu();
-      if (event.key === "Escape") trigger.focus?.();
-      return;
-    }
-    const next = { ArrowDown: (i + 1) % items.length, ArrowUp: (i + items.length - 1) % items.length, Home: 0, End: items.length - 1 }[event.key];
-    if (Number.isInteger(next)) {
-      event.preventDefault?.();
-      items[next]?.focus?.();
-    }
-  });
-})();
+/** Connects the bar of renderTopbar. Run it after the shared Blasto UI script. */
+export const topbarScript = (resolved: SwitcherApp[] = []) => `
+BlastoUI.initNavSheet();
+BlastoUI.initAppSwitcher({ apps: ${JSON.stringify(resolved).replaceAll("<", "\\u003c")}, iconBase: "/app-icons/" });
 `;
-
-let scriptHash: Promise<string> | undefined;
-export function topbarScriptSource() {
-  return scriptHash ??= (async () => {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(topbarScript));
-    return `'sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}'`;
-  })();
-}

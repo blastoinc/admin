@@ -7,7 +7,8 @@ register("../scripts/loader.mjs", import.meta.url);
 const { renderHtml } = await import("../src/ui.ts");
 const { renderDevice } = await import("../src/device-page.ts");
 const { renderTopbar, topbarScript } = await import("../src/topbar.ts");
-const { blastoUiScript, blastoUiStyles, themeHeadSnippet } = await import("../src/blasto-ui.ts");
+const { switcherApps } = await import("../src/app-switcher.ts");
+const { blastoUiScript, blastoUiStyles, blastoUiVersion, themeHeadSnippet } = await import("../src/blasto-ui.ts");
 const { uiStrings } = await import("../src/page-shell.ts");
 const { catalogs } = await import("../src/i18n.ts");
 
@@ -22,88 +23,74 @@ test("every page starts with the theme snippet and carries the shared components
     assert.match(html, /--blasto-topbar-h: 56px/);
     for (const [, code] of html.matchAll(/<script(?: data-blasto-ui)?>([\s\S]*?)<\/script>/g)) new Function(code);
   }
-  for (const html of [renderDevice("en", "ABCD-EFGH"), renderDevice("es", "ABCD-EFGH")]) {
-    assert.match(html, /class="blasto-topbar"/);
-    assert.match(html, /class="blasto-topbar-nav"/);
-    assert.match(html, /aria-haspopup="menu"/);
-    assert.match(html, /aria-label="Switch Blasto app"|aria-label="Cambiar de aplicación de Blasto"/);
-    assert.match(html, /class="app-grid"/);
-    assert.match(html, /Blasto Admin/);
-    for (const name of ["Command Center", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
-      assert.ok(html.includes(name));
-    assert.equal(html.includes("Blasto Core"), false);
-    assert.match(html, /min-width:44px/);
-    assert.match(html, /@media\(max-width:430px\)/);
-    assert.match(html, /tabindex="-1"/);
-    assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
-  }
+  assert.equal(blastoUiVersion, "2.1.0");
 });
 
-test("top bar keyboard navigation skips unconfigured apps", () => {
-  const html = renderTopbar("en", [
-    { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", web_url: "https://vibe.team.test", uri_scheme: "blasto-vibe://", sso_handoff: false },
-    { id: "admin", name: "Blasto Admin", icon_key: "admin", web_url: "https://admin.team.test", uri_scheme: null, sso_handoff: false },
-  ]);
-  assert.match(html, /aria-disabled="true"/);
-  assert.match(html, /AI coding workspace/);
-  const focused = [];
-  const row = (name, disabled) => ({
-    name, focus() { focused.push(name); },
-    getAttribute: (key) => key === "aria-disabled" && disabled ? "true" : key === "aria-current" && name === "admin" ? "page" : null,
-  });
-  const items = [row("command", true), row("vibe", false), row("pulse", true), row("admin", false)];
-  const trigger = { focus() { focused.push("trigger"); }, setAttribute() {} };
-  const menu = { hidden: true, querySelectorAll: () => items, addEventListener(type, fn) { this["on" + type] = fn; } };
-  const host = { querySelector: () => trigger, contains: () => true };
-  const document = {
-    getElementById: (id) => id === "apps" ? host : menu,
-    querySelector: (id) => id === "#apps" ? host : menu,
-    addEventListener() {},
-  };
-  runInNewContext(topbarScript, { document, location: { hostname: "admin.team.test" } });
-  trigger.onclick();
-  assert.deepEqual(focused, ["vibe"]);
-  menu.onkeydown({ key: "ArrowDown", target: items[1], preventDefault() {} });
-  assert.deepEqual(focused, ["vibe", "admin"]);
+const appIds = ["command-center", "core", "vibe", "pulse", "bots", "admin"];
+/** The controls of a top bar, from left to right. */
+const barOrder = (html) => [...html.split("<header")[1].split("</header>")[0]
+  .matchAll(/class="[^"]*\b(blasto-(?:topbar-(?:menu|brand|title|spacer|account)|app-switcher-btn))\b/g)].map((match) => match[1]);
+const rowIds = (html) => [...html.matchAll(/data-blasto-app="([^"]+)"/g)].map((match) => match[1]);
+
+test("server-rendered pages list the same six apps in the menu and the mobile sheet", () => {
+  for (const [host, domain] of [["admin.blasto.dev", "blasto.dev"], ["admin.dev.blasto.dev", "dev.blasto.dev"]])
+    for (const lang of ["en", "es"]) {
+      const apps = switcherApps({}, new URL("https://" + host + "/device"));
+      const html = renderDevice(lang, "ABCD-EFGH", "", apps);
+      assert.ok(html.includes(renderTopbar(lang, apps)));
+      assert.deepEqual(barOrder(html), ["blasto-topbar-menu", "blasto-app-switcher-btn", "blasto-topbar-brand", "blasto-topbar-spacer"]);
+      const [menu, sheet] = [html.split('id="blasto-app-menu"')[1].split("</header>")[0], html.split('id="nav-sheet"')[1].split("<main")[0]];
+      for (const list of [menu, sheet]) {
+        assert.deepEqual(rowIds(list), appIds);
+        assert.deepEqual([...list.matchAll(/ href="([^"]+)"/g)].map((match) => match[1]).filter((url) => url !== "/"),
+          ["command", "core", "vibe", "pulse", "bots", "admin"].map((label) => "https://" + label + "." + domain));
+        for (const id of appIds) assert.ok(list.includes(catalogs[lang]["switcher_desc_" + id]));
+        assert.match(list, /data-blasto-app="admin"[^>]*aria-current="page"[\s\S]*blasto-app-item-check/);
+      }
+      assert.match(menu, /role="menuitem"/);
+      assert.doesNotMatch(sheet, /role="menuitem"/);
+      assert.ok(html.includes('aria-label="' + catalogs[lang].switcher_aria_label + '"'));
+    }
 });
 
-test("mobile top bar keeps the nine-dot switcher visible and tappable", () => {
-  const html = renderTopbar("en", [
-    { id: "admin", name: "Blasto Admin", icon_key: "admin", web_url: "https://admin.blasto.dev", uri_scheme: null, sso_handoff: false },
-  ]);
-  assert.match(html, /id="apps"/);
-  assert.match(html, /class="app-mark"/);
-  assert.match(html, /aria-label="Switch Blasto app"/);
-  assert.match(html, /class="app-grid"/);
-  assert.doesNotMatch(html, /display:\s*none[^}]*#apps|#apps[^}]*display:\s*none/);
-  const page = renderHtml("en", true);
-  assert.match(page, /\.blasto-topbar > #apps \{ display:flex; flex:none/);
-  assert.match(page, /#apps \.app-mark[\s\S]*min-width:44px; min-height:44px/);
-  assert.match(page, /@media\(max-width:430px\)/);
-  assert.match(page, /#apps \{ position:static; min-width:44px \}/);
-  assert.match(page, /#blasto-app-switcher-menu \{\s*position:absolute; top:calc\(100% \+ 6px\); left:8px; right:8px/);
-  const guest = renderHtml("es", false);
-  assert.match(guest, /Cambiar de aplicación de Blasto/);
-  assert.match(guest, /app-grid/);
+test("the top bar script connects the mobile sheet and the switcher with Admin's icons", () => {
+  const apps = switcherApps({}, new URL("https://admin.dev.blasto.dev/"));
+  const ui = blastoUi();
+  runInNewContext(topbarScript(apps), { BlastoUI: ui });
+  assert.equal(ui.sheets.length, 1);
+  assert.equal(ui.switchers[0].iconBase, "/app-icons/");
+  assert.equal(JSON.stringify(ui.switchers[0].apps), JSON.stringify(apps));
 });
 
-test("signed-in dashboard keeps Sign out on the far right of the unified top bar", async () => {
+test("the shared bar is 56px high, the menu 280px wide, and phones swap the switcher for the menu button", () => {
+  assert.match(blastoUiStyles, /--blasto-topbar-h: 56px/);
+  assert.match(blastoUiStyles, /\.blasto-app-menu \{[^}]*width: 280px/);
+  assert.match(blastoUiStyles, /:has\(> \.blasto-topbar-menu\) > :is\(\.blasto-app-switcher, [^{]*\{ display: none/);
+  // Admin does not override the shared sizes.
+  for (const html of pages)
+    assert.doesNotMatch(html.replace(blastoUiStyles, ""), /--blasto-topbar-h:|\.blasto-app-(menu|switcher)[^{}<]*\{/);
+});
+
+test("the signed-in dashboard follows the shared order and repeats the apps in the mobile sheet", async () => {
   const page = await dashboard();
   const html = page.elements["#root"].innerHTML;
-  assert.match(html, /class="blasto-topbar"/);
-  assert.match(html, /<header class="blasto-topbar"><div id="apps">/);
-  assert.match(html, /class="blasto-topbar-nav"/);
-  assert.match(html, /class="blasto-topbar-signout"[^>]*data-act="logout"/);
-  assert.match(html, />Sign out</);
-  assert.match(html, /aria-haspopup="menu"/);
-  assert.match(html, /id="sheet-apps"/);
-  assert.ok(html.indexOf('id="apps"') < html.indexOf('id="menu"'));
+  assert.deepEqual(barOrder(html), ["blasto-topbar-menu", "blasto-app-switcher-btn", "blasto-topbar-brand",
+    "blasto-topbar-title", "blasto-topbar-spacer", "blasto-topbar-account"]);
+  assert.match(html, /<img src="\/app-icons\/admin\.svg" alt=""><span class="blasto-topbar-name">Blasto Admin</);
+  assert.match(html, /class="blasto-topbar-title">Dashboard</);
+  assert.match(html, /data-act="logout">Sign out<\/button><\/div><\/header>/);
+  const sheet = html.split('id="nav-sheet"')[1].split('id="account-sheet"')[0];
+  assert.match(sheet, /data-blasto-app-list/);
+  assert.match(sheet, /class="nav-item" data-act="tab:9"/);
+  assert.match(html, /<nav class="page-nav"[^>]*><button[^>]*data-act="tab:0" aria-current="page"/);
+  assert.ok(page.ui.sheets.includes(page.elements["#nav-sheet"]) && page.ui.sheets.includes(page.elements["#account-sheet"]));
+  assert.deepEqual(Array.from(page.ui.switchers.at(-1).apps, (app) => app.id), appIds);
 });
 
 test("both catalogs translate every string of the shared components", () => {
-  const defaults = blastoUiScript.match(/strings = \{([\s\S]*?)\n\s*\};/i)[1];
+  const defaults = blastoUiScript.match(/strings = \{([\s\S]*?)\n\s*\};/i)[1].split("es: {")[0];
   const keys = [...defaults.matchAll(/(\w+): "/g)].map((match) => match[1]);
-  assert.ok(keys.length > 10);
+  assert.ok(keys.includes("switchApp") && keys.length > 20);
   for (const lang of ["en", "es"])
     assert.deepEqual(keys.filter((key) => !uiStrings(lang)[key]), []);
 });

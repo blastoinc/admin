@@ -1,4 +1,3 @@
-import { appSwitcherStyles } from "./app-switcher-ui.ts";
 import { blastoUiStyles, themeHeadSnippet } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import type { Language } from "./languages.ts";
@@ -14,21 +13,17 @@ export function pageStart(language: Language, title: string, meta = "") {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">${meta}<title>${title}</title>
 <style>
 ${blastoUiStyles}
-${appSwitcherStyles}
 ${topbarStyles}
-:root { --blasto-topbar-h: 56px; }
 body { display: flow-root; margin: 0; }</style>`;
 }
 
-let snippetHash: Promise<string> | undefined;
-/** CSP source for the theme script on pages that allow no other script. */
-export function themeScriptSource() {
-  return snippetHash ??= (async () => {
-    const code = themeHeadSnippet.split("<script>")[1].split("</script>")[0];
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
-    return `'sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}'`;
-  })();
+/** CSP source for one inline script, on pages that allow no other script. */
+export async function scriptSource(code: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+  return `'sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}'`;
 }
+export const themeScriptSource = () =>
+  scriptSource(themeHeadSnippet.split("<script>")[1].split("</script>")[0]);
 
 /** The copy of the shared components, from the "ui." keys of the catalog. */
 export const uiStrings = (language: Language) => Object.fromEntries(

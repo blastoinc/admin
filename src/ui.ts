@@ -1,4 +1,4 @@
-import { appSwitcherScript } from "./app-switcher-ui.ts";
+import { appSwitcherScript, appSwitcherStyles } from "./app-switcher-ui.ts";
 import { blastoUiScript } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import { pageStart } from "./page-shell.ts";
@@ -7,15 +7,17 @@ import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
-import { switcherSiblingMap, type SwitcherApp } from "./app-switcher.ts";
+import type { SwitcherApp } from "./app-switcher.ts";
+import { menuIconPath } from "./topbar.ts";
 
-export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = [], hostname = "") {
+export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = []) {
   return String.raw`${pageStart(language, "Blasto Admin")}
 <style>
 ${dashboardStyles}
+${appSwitcherStyles}
 ${trustStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
-<div id="root"></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog>
+<div id="root"></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog><dialog id="jump"></dialog>
 <div id="blasto-toasts" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
 <script data-blasto-ui>
 ${blastoUiScript}</script>
@@ -65,7 +67,6 @@ const esc = (x) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
-const bootSiblings = ${JSON.stringify(switcherSiblingMap(hostname)).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {
@@ -314,6 +315,7 @@ async function display() {
       authErrorBanner() +
       btn(t("ssoLogin"), "sso", true) +
       "</section>";
+    mountBar();
     drawApps();
   } else if (!security.authenticated) {
     const setup = security.setup_required;
@@ -343,6 +345,7 @@ async function display() {
       ) +
       "</section>";
     mountTurnstile($("form"), setup ? "setup" : "login");
+    mountBar();
     drawApps();
     submit((b) => {
       b.totp = b.code;
@@ -621,9 +624,9 @@ async function render(requestedPage = invitePage) {
     (tab ? '<section class="panel">' + content + "</section>" : content) +
     "</main>";
   mountApps();
-  for (const sheet of ["#nav-sheet", "#account-sheet"]) BlastoUI.initNavSheet($(sheet));
+  mountBar();
   BlastoUI.syncThemeControls();
-  root.querySelector?.('.topbar-nav [aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  root.querySelector?.('.page-nav [aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   if (active) {
     // The same control in the new page, or the title when the action removed it.
     const { act } = active.dataset;
@@ -645,31 +648,36 @@ const themeControl = (help) =>
 const sheet = (id, title, body) =>
   '<div class="blasto-nav-sheet" id="' + id + '" aria-label="' + title + '" hidden><div class="sheet-head"><h2>' + title +
   '</h2><button type="button" class="icon-btn" data-blasto-nav-close aria-label="' + t("close") + '">✕</button></div>' + body + "</div>";
-const barButton = (id, target, label, path) =>
-  '<button type="button" class="icon-btn" id="' + id + '" aria-controls="' + target + '" aria-expanded="false" aria-label="' + label +
+const barButton = (id, target, label, path, className = "") =>
+  '<button type="button" class="icon-btn' + className + '" id="' + id + '" aria-controls="' + target + '" aria-expanded="false" aria-label="' + label +
   '"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="' +
   path + '"/></svg></button>';
-function guestBar() {
-  return '<header class="blasto-topbar"><div id="apps">' + staticMark() + '</div>' +
-    '<div class="blasto-topbar-nav"></div><div class="blasto-topbar-end"></div></header>';
+/** The shared top bar in its fixed order. The menu button replaces the switcher on phones. */
+function topbar(title, account) {
+  return '<header class="blasto-topbar">' +
+    barButton("menu", "nav-sheet", t("menu"), "${menuIconPath}", " blasto-topbar-menu") +
+    '<div class="blasto-app-switcher"><button type="button" class="blasto-app-switcher-btn" data-blasto-app-switcher></button></div>' +
+    '<a class="blasto-topbar-brand" href="/"><img src="/app-icons/admin.svg" alt=""><span class="blasto-topbar-name">Blasto Admin</span></a>' +
+    (title && '<span class="blasto-topbar-title">' + title + "</span>") +
+    '<span class="blasto-topbar-spacer"></span>' +
+    (account && '<div class="blasto-topbar-account">' + account + "</div>") + "</header>";
+}
+const appList = '<div data-blasto-app-list></div>';
+const guestBar = () => topbar("", "") + sheet("nav-sheet", t("menu"), appList);
+/** Connects a new top bar and its sheets. */
+function mountBar() {
+  for (const id of ["#nav-sheet", "#account-sheet"]) BlastoUI.initNavSheet($(id));
 }
 function header(tab, title) {
   const pages = (className) => tabs.map((label, i) =>
     '<button type="button" class="' + className + '" data-act="tab:' + i + '"' + (i === tab ? ' aria-current="page"' : "") + ">" +
     label + "</button>").join("");
   const user = security.user?.username || security.user?.email;
-  return '<header class="blasto-topbar"><div id="apps">' + staticMark() + '</div>' +
-    '<div class="blasto-topbar-nav">' +
-    '<span class="topbar-title"><span class="title-module">' + t("module") + " · </span>" + title + "</span>" +
-    '<nav class="topbar-nav" aria-label="' + t("pages") + '">' + pages("") + "</nav>" +
-    "</div>" +
-    '<div class="blasto-topbar-end">' +
-    barButton("menu", "nav-sheet", t("menu"), "M4 7h16M4 12h16M4 17h16") +
-    barButton("account", "account-sheet", t("account"), "M12 4a4 4 0 1 0 .01 0M4 21a8 8 0 0 1 16 0") +
-    '<button type="button" class="blasto-topbar-signout" data-act="logout">' + t("logout") + "</button>" +
-    "</div></header>" +
-    sheet("nav-sheet", t("menu"),
-      '<div class="sheet-section"><p class="eyebrow">' + t("switcher_menu_label") + '</p><div id="sheet-apps"></div></div>' +
+  return topbar(title,
+      barButton("account", "account-sheet", t("account"), "M12 4a4 4 0 1 0 .01 0M4 21a8 8 0 0 1 16 0") +
+      '<button type="button" class="btn btn-ghost" data-act="logout">' + t("logout") + "</button>") +
+    '<nav class="page-nav" aria-label="' + t("pages") + '">' + pages("") + "</nav>" +
+    sheet("nav-sheet", t("menu"), appList +
       '<nav class="sheet-section" aria-label="' + t("pages") + '"><p class="eyebrow">' + t("pages") + "</p>" + pages("nav-item") + "</nav>") +
     sheet("account-sheet", t("account"),
       (user ? '<div class="sheet-section"><p>' + t("ssoAccount", { user: esc(user) }) + "</p></div>" : "") +
