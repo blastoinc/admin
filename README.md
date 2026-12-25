@@ -118,6 +118,6 @@ The recovery API uses version `2026-12-22` and Unix millisecond timestamps. Publ
 
 ## Invite-only signup
 
-Use Invite Codes to create and revoke signup access. Add a recipient email to send the code automatically. In Waitlist, approve a request to generate a code and email it in the requester language. If mail is not configured or sending fails, the invite stays saved and the dashboard reports that the email was not sent. Configure EMAIL and EMAIL_FROM for live delivery. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed messages.
+Use Invite Codes to create and revoke signup access. Add a recipient email to send the code automatically. In Waitlist, approve a request to generate a code and email it in the requester language. Delete removes a request in any status after confirmation. It does not revoke an invite that was already issued. If mail is not configured or sending fails, the invite stays saved and the dashboard reports that the email was not sent. Configure EMAIL and EMAIL_FROM for live delivery. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed messages.
 
 Core and product services must use the server-side BLASTO_INVITE_SERVICE_SECRET and require successful redemption before granting signup. See the [signup API contract](docs/SIGNUP.md) for caller configuration, CORS and error handling. Rate limit public submissions and invite attempts at the edge.
