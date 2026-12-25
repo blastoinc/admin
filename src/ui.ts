@@ -9,7 +9,7 @@ import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
 import { switcherSiblingMap, type SwitcherApp } from "./app-switcher.ts";
 
-export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = []) {
+export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = [], hostname = "") {
   return String.raw`${pageStart(language, "Blasto Admin")}
 <style>
 ${dashboardStyles}
@@ -65,12 +65,7 @@ const esc = (x) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
-const bootSiblings = ${JSON.stringify((() => {
-    const admin = apps.find((app) => app.id === "admin")?.web_url;
-    let hostname = "admin.blasto.dev";
-    try { if (admin) hostname = new URL(admin).hostname; } catch {}
-    return switcherSiblingMap(hostname);
-  })()).replaceAll("<", "\\u003c")};
+const bootSiblings = ${JSON.stringify(switcherSiblingMap(hostname)).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {

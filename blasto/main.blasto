@@ -181,6 +181,7 @@ test(switcherOrigin("http://localhost:9000", false) === "");
 test(switcherHostSuffix("admin.dev.blasto.dev") === "dev.blasto.dev");
 test(switcherHostSuffix("admin.blasto.dev") === "blasto.dev");
 test(switcherHostSuffix("localhost") === "blasto.dev");
+test(switcherHostSuffix("") === "blasto.dev");
 test(siblingOrigin("command-center", "admin.dev.blasto.dev") === "https://command.dev.blasto.dev");
 test(siblingOrigin("vibe", "admin.blasto.dev") === "https://vibe.blasto.dev");
 test(siblingOrigin("bots", "localhost") === "https://bots.blasto.dev");

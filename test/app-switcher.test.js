@@ -157,6 +157,7 @@ test("sibling origins fill unset URLs on the shared Blasto environments", async 
   assert.equal(switcherHostSuffix("admin.dev.blasto.dev"), "dev.blasto.dev");
   assert.equal(switcherHostSuffix("admin.blasto.dev"), "blasto.dev");
   assert.equal(switcherHostSuffix("localhost"), "blasto.dev");
+  assert.equal(switcherHostSuffix(""), "blasto.dev");
   assert.deepEqual(switcherSiblingMap("admin.dev.blasto.dev"), {
     "command-center": "https://command.dev.blasto.dev",
     vibe: "https://vibe.dev.blasto.dev",
@@ -172,6 +173,8 @@ test("sibling origins fill unset URLs on the shared Blasto environments", async 
   const local = switcherApps({}, new URL("http://localhost:8787/"));
   assert.equal(local.find(app => app.id === "vibe").web_url, "https://vibe.blasto.dev");
   assert.equal(local.find(app => app.id === "bots").web_url, "https://bots.blasto.dev");
+  assert.match(renderHtml("en", true, "", [], "admin.dev.blasto.dev"), /"vibe":"https:\/\/vibe\.dev\.blasto\.dev"/);
+  assert.match(renderHtml("en", true, "", [], ""), /"vibe":"https:\/\/vibe\.blasto\.dev"/);
   const localAdmin = switcherApps({ BLASTO_LOCAL_MODE: "true" }, new URL("http://localhost:8787/"));
   assert.equal(localAdmin.find(app => app.id === "admin").web_url, "http://localhost:8787");
   const configured = switcherApps({ VIBE_URL: "https://vibe.team.test" }, new URL("https://admin.dev.blasto.dev/"));
