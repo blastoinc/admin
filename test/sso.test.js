@@ -4,7 +4,7 @@ import { register } from "node:module";
 import { runInNewContext } from "node:vm";
 import { blastoUi, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
-const { AdminDO } = await import("../src/index.ts");
+const { AdminDO, dispatch } = await import("../src/index.ts");
 const { renderHtml } = await import("../src/ui.ts");
 const { catalogs: { en, es } } = await import("../src/i18n.ts");
 
@@ -85,7 +85,8 @@ function client(settings = {}) {
     },
   }, env);
   async function send(path, { body, headers = {}, method = body === undefined ? "GET" : "POST" } = {}) {
-    const response = await app.fetch(new Request(origin + "/api/" + path, {
+    const url = path.startsWith("/") ? origin + path : origin + "/api/" + path;
+    const response = await app.fetch(new Request(url, {
       method,
       headers: {
         cookie: [...jar].map((item) => item.join("=")).join("; "),
@@ -118,6 +119,7 @@ function client(settings = {}) {
       return callback({ code: "test-code", state: query.get("state") });
     },
     json: async (path, options) => (await send(path, options)).json(),
+    page: () => send("/"),
     sessions: () => [...map.keys()].filter((key) => key.startsWith("session:")),
     count: (path) => calls.filter((call) => call.path === path).length,
   };
@@ -136,10 +138,13 @@ test("Core sign-in uses PKCE, state and nonce and starts an operator session", a
   assert.equal(before.setup_required, false);
   assert.equal(before.sso_enabled, true);
   assert.equal(before.sso_login_url, "/api/auth/sso/login");
+  assert.equal(before.sso_auto, true);
 
   const { response, url, query } = await c.start();
   assert.equal(url.origin + url.pathname, issuer + "/authorize");
-  assert.match(response.headers.get("set-cookie"), /^blasto_sso_state=.*Max-Age=300; Secure$/);
+  assert.equal(url.searchParams.get("prompt"), null);
+  assert.match(response.headers.getSetCookie().find((header) => header.startsWith("blasto_sso_state=")),
+    /^blasto_sso_state=.*Max-Age=300; Secure$/);
   assert.deepEqual(
     ["response_type", "client_id", "redirect_uri", "scope", "code_challenge_method"].map((key) => query.get(key)),
     ["code", "admin", origin + "/api/auth/sso/callback", "openid profile email", "S256"],
@@ -158,6 +163,7 @@ test("Core sign-in uses PKCE, state and nonce and starts an operator session", a
 
   const session = await c.json("auth/session");
   assert.equal(session.authenticated, true);
+  assert.equal(session.sso_auto, false);
   assert.deepEqual(session.user, { sub: "u1", username: "ada", email: "ada@example.org", role: "operator",
     permissions: ["admin:read", "admin:operate"] });
   assert.equal((await c.send("admin/overview")).status, 200);
@@ -363,7 +369,7 @@ test("dashboard offers Core sign-in and follows the global sign-out address", as
   const visited = [], elements = {};
   const document = { documentElement: {}, querySelector: (id) => (elements[id] ??= {}) };
   const logout_url = issuer + "/logout";
-  let session = { authenticated: false, sso_enabled: true, sso_login_url: "/api/auth/sso/login" };
+  let session = { authenticated: false, sso_enabled: true, sso_auto: false, sso_login_url: "/api/auth/sso/login" };
   const data = {
     "auth/logout": { logout_url },
     "admin/tenants": { tenants: [] },
@@ -389,6 +395,11 @@ test("dashboard offers Core sign-in and follows the global sign-out address", as
     assert.ok(elements["#root"].innerHTML.includes('aria-live="assertive"'));
     assert.ok(!elements["#root"].innerHTML.includes('type="password"'));
   }
+  session = { authenticated: true, sso_enabled: true, sso_auto: false, user: { username: "ada" } };
+  await open("en");
+  assert.ok(!elements["#root"].innerHTML.includes(en.ssoLogin));
+  session = { authenticated: false, sso_enabled: true, sso_auto: false, sso_login_url: "/api/auth/sso/login" };
+  await open("en");
   await click("sso");
   session = { ...session, authenticated: true, user: { username: "<ada>" } };
   await open("en");
@@ -434,4 +445,67 @@ test("the sign-in error page allows the theme and top bar scripts", async () => 
   assert.match(html, /aria-haspopup="menu"/);
   assert.match(html, /Blasto Admin/);
   assert.doesNotMatch(html, /class="blasto-topbar-signout"/);
+});
+
+test("a signed-in browser loads the app and never starts silent Core sign-in", async () => {
+  const c = client();
+  await c.login();
+  const page = await c.page();
+  assert.equal(page.status, 204);
+  assert.equal((await c.json("auth/session")).authenticated, true);
+  const html = await dispatch(new Request(origin + "/", {
+    headers: { cookie: "blasto_session=" + c.jar.get("blasto_session") },
+  }), () => c.page(), { CORE_SSO_URL: issuer });
+  assert.equal(html.status, 200);
+  assert.equal(html.headers.get("location"), null);
+  const body = await html.text();
+  assert.match(body, /id="root"><\/div>/);
+});
+
+test("without a local session Admin starts one silent Core check and falls back without looping", async () => {
+  const c = client();
+  const first = await c.page();
+  assert.equal(first.status, 302);
+  const silent = new URL(first.headers.get("location"));
+  assert.equal(silent.origin + silent.pathname, issuer + "/authorize");
+  assert.equal(silent.searchParams.get("prompt"), "none");
+  assert.ok(c.jar.has("blasto_sso_hold") && c.jar.has("blasto_sso_state"));
+
+  const missed = await c.callback({ error: "login_required", state: silent.searchParams.get("state") });
+  assert.equal(missed.status, 302);
+  assert.equal(missed.headers.get("location"), "/");
+  assert.equal(c.sessions().length, 0);
+  assert.equal(c.count("/token"), 0);
+
+  const held = await c.page();
+  assert.equal(held.status, 204);
+  const session = await c.json("auth/session");
+  assert.equal(session.authenticated, false);
+  assert.equal(session.sso_auto, false);
+
+  const again = await c.page();
+  assert.equal(again.status, 204);
+
+  const retry = await c.start();
+  assert.equal(retry.url.searchParams.get("prompt"), null);
+  assert.ok(!c.jar.has("blasto_sso_hold"));
+});
+
+test("logout and a declined Core check hold the sign-in card", async () => {
+  const c = client();
+  await c.login();
+  await c.json("auth/logout", { body: {} });
+  assert.ok(c.jar.has("blasto_sso_hold"));
+  assert.equal((await c.page()).status, 204);
+  assert.equal((await c.json("auth/session")).sso_auto, false);
+
+  c.jar.delete("blasto_sso_hold");
+  const bounce = await dispatch(new Request(origin + "/"), () => c.page(), { CORE_SSO_URL: issuer });
+  assert.equal(bounce.status, 302);
+  const silent = new URL(bounce.headers.get("location"));
+  assert.equal(silent.searchParams.get("prompt"), "none");
+  const denied = await c.callback({ error: "access_denied", state: silent.searchParams.get("state") });
+  assert.equal(denied.status, 403);
+  assert.ok(c.jar.has("blasto_sso_hold"));
+  assert.equal((await c.page()).status, 204);
 });

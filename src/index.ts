@@ -79,7 +79,7 @@ function html(body: string, language: Language, headers: Record<string, string> 
     },
   });
 }
-export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & CoreConfig = {}) {
+export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & CoreConfig & SsoConfig = {}) {
   const url = new URL(request.url);
   const { pathname: path, searchParams } = url;
   if (request.method === "GET" && path.startsWith("/app-icons/")) {
@@ -97,8 +97,15 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
   const language = negotiated ?? DEFAULT_LANGUAGE;
   const siteKey = turnstileSiteKey(env);
   const apps = switcherApps(env, url);
-  if (route === "dashboard")
+  if (route === "dashboard") {
+    // Core sign-in checks the Admin session first, so a signed-in browser never loads the sign-in card.
+    if (env.CORE_SSO_URL) {
+      return api().then((gate) => gate.status === 204
+        ? html(renderHtml(language, !!negotiated, siteKey, apps, url.hostname), language, {}, siteKey)
+        : gate);
+    }
     return html(renderHtml(language, !!negotiated, siteKey, apps, url.hostname), language, {}, siteKey);
+  }
   if (route === "device") {
     // The link carries the language of the installer that opened it.
     const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;

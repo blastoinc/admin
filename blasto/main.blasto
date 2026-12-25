@@ -10,7 +10,7 @@ import { unhandled, Answer } from "./command.blasto";
 import { languageCommand } from "./language.blasto";
 import { limitCommand } from "./limits.blasto";
 import { authCommand } from "./auth.blasto";
-import { ssoCommand } from "./sso.blasto";
+import { ssoCommand, silentError, autoSso, autoLogin, authorizePrompt, autoMark } from "./sso.blasto";
 import { turnstileCommand } from "./turnstile.blasto";
 import { requestCommand } from "./request.blasto";
 import { signupCommand } from "./signup.blasto";
@@ -317,6 +317,17 @@ test(command("sso.callback", ["true", "access_denied", "true", "false"]) === no(
 test(command("sso.keysStale", ["10000", "false"]) === "false");
 test(command("sso.keysStale", ["10001", "false"]) === "true");
 test(command("sso.theme", ["neon"]) === "");
+test(silentError("login_required") === true);
+test(silentError("access_denied") === false);
+test(autoSso(false, false) === true);
+test(autoSso(true, false) === false);
+test(autoSso(false, true) === false);
+test(autoLogin("1") === true);
+test(autoLogin("") === false);
+test(authorizePrompt(true) === "none");
+test(authorizePrompt(false) === "");
+test(autoMark(true) === "auto");
+test(autoMark(false) === "");
 
 // Turnstile
 test(command("turnstile.action", ["POST /api/auth/login"]) === "login");

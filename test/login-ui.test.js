@@ -44,6 +44,7 @@ async function open({ lang = "en", session, login } = {}) {
       constructor() {}
       *[Symbol.iterator]() {}
     },
+    location: { assign() {} },
     fetch: async (url) => {
       if (url === "/api/auth/session")
         return { ok: true, json: async () => session ?? { authenticated: false, setup_required: false, totp_enabled: true } };
@@ -86,6 +87,62 @@ test("login, setup and SSO cards include a hidden assertive error banner", async
     assert.match(sso.elements["#root"].innerHTML, /id="login-error"[^>]*role="alert"/);
     assert.ok(sso.elements["#root"].innerHTML.includes(catalog.ssoLogin));
   }
+});
+
+test("an authenticated session loads the app and never draws the Core sign-in card", async () => {
+  const html = renderHtml("en", true);
+  const elements = {};
+  const document = {
+    documentElement: {},
+    querySelector: (selector) => (elements[selector] ??= node()),
+  };
+  await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
+    document,
+    navigator: {},
+    location: { assign() { throw new Error("signed-in session must not redirect"); } },
+    fetch: async (url) => ({
+      ok: true,
+      json: async () => url === "/api/auth/session"
+        ? { authenticated: true, sso_enabled: true, sso_auto: false, user: { username: "ada" } }
+        : { tenants: [], licenses: [], overview: {} },
+    }),
+  });
+  assert.ok(!elements["#root"].innerHTML.includes(en.ssoLogin));
+  assert.match(elements["#root"].innerHTML, /id="page-title"|tenants|workspace/i);
+});
+
+test("a silent Core check starts without drawing the sign-in card", async () => {
+  const visited = [];
+  const html = renderHtml("en", true);
+  const elements = {};
+  const document = {
+    documentElement: {},
+    querySelector: (selector) => (elements[selector] ??= node()),
+  };
+  await runInNewContext(pageScript(html), {
+    BlastoUI: blastoUi(),
+    document,
+    navigator: {},
+    location: { assign: (url) => visited.push(url) },
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        authenticated: false, sso_enabled: true, sso_auto: true, sso_login_url: "/api/auth/sso/login",
+      }),
+    }),
+  });
+  assert.deepEqual(visited, ["/api/auth/sso/login?auto=1"]);
+  assert.equal(elements["#root"]?.innerHTML ?? "", "");
+});
+
+test("after a held silent check the Core sign-in card is shown", async () => {
+  const { elements, catalog } = await open({
+    session: {
+      authenticated: false, sso_enabled: true, sso_auto: false, sso_login_url: "/api/auth/sso/login",
+    },
+  });
+  assert.ok(elements["#root"].innerHTML.includes(catalog.ssoLogin));
 });
 
 test("failed login shows the prominent red banner instead of a toast", async () => {

@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 19,
+  "revision": 20,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -102,8 +102,10 @@
         "enabled_by": "CORE_SSO_URL",
         "unset": "The local owner account and TOTP stay in use.",
         "config": {"CORE_SSO_URL": "Core issuer without a trailing slash", "CORE_SSO_CLIENT_ID": "admin by default", "CORE_SSO_CLIENT_SECRET": "secret", "CORE": "optional Worker service binding for server calls"},
-        "flow": "OpenID Connect authorization code with PKCE S256, state and nonce",
+        "flow": "OpenID Connect authorization code with PKCE S256, state and nonce. GET / with a valid Admin session serves the app. Without a session, Admin starts one silent Core check with prompt=none unless blasto_sso_hold is set. A signed-in browser never receives the Sign in with Blasto Core card.",
         "state_cookie": {"name": "blasto_sso_state", "seconds": 300},
+        "hold_cookie": {"name": "blasto_sso_hold", "seconds": 43200, "set_by": ["silent start", "failed or declined callback", "logout"], "cleared_by": ["successful callback", "interactive GET /api/auth/sso/login"]},
+        "silent": {"prompt": "none", "errors": ["login_required", "interaction_required", "consent_required"], "fallback": "GET / serves the sign-in card"},
         "access_any": {"core_role": ["owner"], "app_role": ["admin", "operator"], "permissions": ["admin:read", "admin:operate", "admin:admin"]},
         "denied": {"status": 403, "error": "Operator permission required in Blasto Core"},
         "session": {"seconds": 43200, "recheck_seconds": 15, "ended_or_demoted": 401, "core_unreachable": 503},
@@ -456,11 +458,12 @@
           "method": "GET",
           "path": "/api/auth/session",
           "auth": "public",
-          "response": ["authenticated", "setup_required", "totp_enabled", "sso_enabled", "sso_login_url", "user", "locale"]
+          "response": ["authenticated", "setup_required", "totp_enabled", "sso_enabled", "sso_login_url", "sso_auto", "user", "locale"]
         },
         {"method": "GET", "path": "/api/profile/theme", "auth": "owner", "response": ["ok", "api_version", "theme_preference", "synced"], "theme_preference": ["system", "light", "dark", null]},
         {"method": "PUT", "path": "/api/profile/theme", "auth": "owner", "required": ["theme_preference"], "response": ["ok", "api_version", "theme_preference", "synced"], "errors": {"400": "Expected system, light, dark"}},
-        {"method": "GET", "path": "/api/auth/sso/login", "auth": "public", "requires": "CORE_SSO_URL", "status": 302},
+        {"method": "GET", "path": "/", "auth": "public", "requires": "CORE_SSO_URL", "status": "200 HTML when signed in or held, otherwise 302 to silent Core sign-in"},
+        {"method": "GET", "path": "/api/auth/sso/login", "auth": "public", "requires": "CORE_SSO_URL", "status": 302, "optional": ["auto"]},
         {"method": "GET", "path": "/api/auth/sso/callback", "auth": "state_cookie", "requires": "CORE_SSO_URL", "status": 302, "content_type": "text/html on errors"},
         {"method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "logout_token", "requires": "CORE_SSO_URL", "content_type": "application/x-www-form-urlencoded or application/json", "required": ["logout_token"], "response": ["ok", "api_version"]},
         {
