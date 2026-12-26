@@ -484,6 +484,10 @@ test(command("installer.grant", ["true", "false", "false"]) === no("plan_incompl
 test(command("installer.parts", [""]) === "admin,core-safety,core,vibe,bots,pulse,command-center");
 test(command("installer.release", ["on-premise", "1", "ghcr.io/a@sha256:b"]) === yes());
 test(command("installer.release", ["cloudflare", "1", "a.tgz", "abc"]) === no("INSTALLER_RELEASE_UNAVAILABLE", 503));
+test(command("installer.update", ["cloudflare", "key"]) === yes());
+test(command("installer.update", ["on-premise", "key"]) === yes());
+test(command("installer.update", ["windows", "key"]) === no("Expected cloudflare, on-premise", 400));
+test(command("installer.update", ["cloudflare", ""]) === no("Invalid text or missing required field", 400));
 test(command("installer.file", ["GET packages/core-1.0.tgz"]) === "core-1.0.tgz");
 test(command("installer.file", ["GET packages/../core.tgz"]) === "");
 test(command("installer.link", ["5", "5", "true"]) === no("INSTALLER_LINK_INVALID", 403));

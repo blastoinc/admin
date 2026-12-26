@@ -302,7 +302,8 @@
         "fixed_windows": {
           "device": {"seconds": 600, "per_ip": 20},
           "device/code": {"seconds": 600, "per_ip": 10, "per_normalized_email": {"seconds": 3600, "limit": 5}},
-          "device/approve and device/decline": {"seconds": 600, "per_ip": 30}
+          "device/approve and device/decline": {"seconds": 600, "per_ip": 30},
+          "updates": {"seconds": 600, "per_ip": 30}
         },
         "errors": {
           "400": ["authorization_pending", "slow_down", "access_denied", "expired_token", "INSTALLER_CODE_INVALID", "TURNSTILE_REQUIRED"],
@@ -313,6 +314,7 @@
           "429": ["RATE_LIMITED"],
           "503": ["INSTALLER_RELEASE_UNAVAILABLE"]
         },
+        "updates": "An installed copy sends its license_key and target to POST updates and receives data.release as in grant, without an account or a license. The key must match a valid license of an active tenant that covers every product. release.signed is {statement, signature} from release.json, passed on unchanged and unverified. The installer verifies it with its pinned public key.",
         "storage": "Only SHA-256 hashes of device codes, email codes and access tokens. Never in the outbox, audit history or logs."
       },
       "commercial_invoices": {
@@ -373,6 +375,7 @@
         {"method": "POST", "path": "/api/v1/installer/device/approve", "auth": "user_code", "required": ["user_code", "code"], "optional": ["cf-turnstile-response"], "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/v1/installer/device/decline", "auth": "user_code", "required": ["user_code"], "response": ["ok", "api_version", "data"]},
         {"method": "GET", "path": "/api/v1/installer/grant", "auth": "installer_bearer", "query": {"target": ["cloudflare", "on-premise"]}, "response": ["ok", "api_version", "data"]},
+        {"method": "POST", "path": "/api/v1/installer/updates", "auth": "license_key", "required": ["license_key", "target"], "response": ["ok", "api_version", "data"]},
         {"method": "GET", "path": "/api/v1/installer/packages/:file", "auth": "signed_link", "content_type": "application/gzip"},
         {"method": "POST", "path": "/api/invites/validate", "auth": "public", "response": ["ok", "api_version", "data"]},
         {"method": "POST", "path": "/api/invites/redeem", "auth": "service", "response": ["ok", "api_version", "data"]},
