@@ -363,10 +363,17 @@ if (DatabaseSync) {
     await click("tab:5");
     assert.match(root.innerHTML, /Healthy/);
     assert.doesNotMatch(root.innerHTML, /Watchdog|Component updates|Migration history/);
+    await fetch("/api/recovery/crash-report", {
+      method: "POST",
+      body: JSON.stringify({ component: "admin" }),
+    });
+    await click("tab:5");
+    assert.match(root.innerHTML, /Degraded/);
+    assert.match(root.innerHTML, /Component updates/);
     await click("snapshot");
     assert.match(root.innerHTML, /data-act="rollback:/);
     await document.onchange({ target: { id: "language", value: "es" } });
-    assert.match(root.innerHTML, /Correcto/);
+    assert.match(root.innerHTML, /Degradado/);
     storage.kv.put("tenant:later", {});
     await click(root.innerHTML.match(/data-act="(rollback:[^"]+)"/)[1]);
     assert.equal(storage.kv.get("tenant:later"), undefined);

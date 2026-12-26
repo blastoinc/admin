@@ -577,9 +577,9 @@ async function render(requestedPage = invitePage) {
       return match ? t("beforeSchema", { version: match[1] }) : catalogLabel(label);
     }
     const healthy = !status.show_history;
+    const health = status.safe_mode ? "safe_mode" : healthy ? "healthy" : "degraded";
     content =
-      '<div class="pad">' + strip(status.safe_mode ? "safe_mode" : status.recovery_status === "healthy" ? "healthy" : "degraded",
-        t(status.safe_mode ? "safe_mode" : status.recovery_status === "healthy" ? "healthy" : status.recovery_status)) +
+      '<div class="pad">' + strip(health, t(health)) +
       (status.safe_mode ? "<p>" + t("writesPaused", { reason: esc(t(status.recovery_status)) }) + "</p>" : "") +
       "</div>";
     if (!healthy) {
@@ -955,12 +955,23 @@ function calculator() {
     '</h2><p id="calc-error" class="calc-error" role="alert"></p><div id="calc-results" aria-live="polite"></div></div></div>'
   );
 }
+function paintCalcFields() {
+  const active = document.activeElement,
+    name = active && active.name,
+    start = active && active.selectionStart,
+    end = active && active.selectionEnd;
+  $("#calc-fields").innerHTML = calcFields();
+  const next = name && $("#calculator")?.querySelector?.('[name="' + name + '"]');
+  if (!next?.focus) return;
+  next.focus();
+  if (start != null) next.setSelectionRange?.(start, end);
+}
 function readCalculator(form) {
   const data = new FormData(form),
     tier = data.get("tier");
   if (tier !== calc.tier) {
     calc.tier = tier;
-    $("#calc-fields").innerHTML = calcFields();
+    paintCalcFields();
     return;
   }
   if (data.has("seats")) calc.seats[tier] = data.get("seats");
@@ -969,7 +980,7 @@ function readCalculator(form) {
   const hasDeal = !!String(calc.deal_code).trim();
   if (hadDeal !== hasDeal) {
     if (!hasDeal) calc.override = false;
-    $("#calc-fields").innerHTML = calcFields();
+    paintCalcFields();
   } else calc.override = data.has("override");
   if (tier === "enterprise") $("#calc-setup").hidden = calc.setup_tier !== "custom";
   else {
@@ -1305,6 +1316,17 @@ function billingDialog(act, kind, id) {
         choices(t("bundles"), "applicable_bundles", bundles, x.applicable_bundles);
   }
   show(title, form(fields, act === "quote" ? t("calculate") : t("save")));
+  if (kind === "deals") {
+    const type = modal.querySelector('[name="type"]');
+    const amount = modal.querySelector('[name="value"]');
+    if (type && amount && "value" in type) {
+      const syncDealValue = () => {
+        amount.step = type.value === "fixed_amount_off" ? "0.01" : "1";
+      };
+      type.onchange = syncDealValue;
+      syncDealValue();
+    }
+  }
   submit(async (b) => {
     const f = modal.querySelector("form"),
       data = new FormData(f);
