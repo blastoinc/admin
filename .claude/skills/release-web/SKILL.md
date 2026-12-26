@@ -27,7 +27,7 @@ The **Deploy to dev** and **Deploy to production** workflows in GitHub Actions r
 
 Run every command from the root of the admin repository. Work in this order: core-safety, admin, core, vibe, pulse, command-center, website. Skip services that `status` shows as current.
 
-1. Deploy each service to dev: `release.mjs deploy <service> dev`.
+1. Deploy each service to dev: `release.mjs deploy <service> dev`. In a cloud session, release command-center with the workflow in "Command Center" below, for dev and for prod.
 2. Check dev in a browser: `node .claude/skills/release-web/scripts/smoke.cjs core.dev.blasto.dev admin.dev.blasto.dev vibe.dev.blasto.dev pulse.dev.blasto.dev command.dev.blasto.dev`.
 3. Deploy to prod only the services that passed: `release.mjs deploy <service> prod`.
 4. Run the same browser check without `.dev` in the names, then run `status` again.
@@ -52,14 +52,18 @@ Review changes to its `wrangler.toml` by hand, because the script skips the CI a
 
 ## Command Center
 
-Its release includes static files, which Cloudflare accepts only with a short-lived upload token. The proxy of a cloud session replaces that token, so `deploy command-center` fails there with a clear message and changes nothing. Do not work around the proxy. Report it, and tell the user to run this on a computer with Node 22, `gh`, `unzip` and `CLOUDFLARE_API_TOKEN` set:
+Its release includes static files, which Cloudflare accepts only with a short-lived upload token. The proxy of a cloud session replaces that token, so `deploy command-center` fails there and changes nothing. Do not work around the proxy. Release it with the workflows instead, after its dependencies (core-safety, admin and core) are current in the same environment:
 
 ```sh
-node .claude/skills/release-web/scripts/release.mjs deploy command-center dev
-node .claude/skills/release-web/scripts/release.mjs deploy command-center prod
+gh api -X POST repos/blastoinc/admin/actions/workflows/deploy-dev.yml/dispatches -f ref=main -F 'inputs[command-center]=true'
+gh api 'repos/blastoinc/admin/actions/workflows/deploy-dev.yml/runs?per_page=1' --jq '.workflow_runs[0]|{id,status,conclusion,created_at}'
 ```
 
-This path has not completed a release yet. Check dev closely the first time.
+A new run takes a few seconds to appear, so check that `created_at` is later than your start. Repeat the second command until the run is completed. Then check `command.dev.blasto.dev` in a browser and do the same with `deploy-production.yml`, which releases the commit that dev runs.
+
+If a run fails, read the log of the failed job: `gh api repos/blastoinc/admin/actions/runs/RUN_ID/jobs --jq '.jobs[]|{id,name,conclusion}'`, then `gh api repos/blastoinc/admin/actions/jobs/JOB_ID/logs`. If a secret is missing or expired, point the user to "Set up once" in [docs/DEPLOY.md](../../../docs/DEPLOY.md). The log of the deploy job also has the version ID for an undo. To undo from a cloud session, use the workflow as described there.
+
+On a computer with Node 22, `gh`, `unzip` and `CLOUDFLARE_API_TOKEN` set, `release.mjs deploy command-center <dev|prod>` is meant to work too, but it has not completed a release yet.
 
 ## Website
 
