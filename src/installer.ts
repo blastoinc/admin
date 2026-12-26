@@ -10,8 +10,8 @@ import { products } from "./licensing.ts";
 import { throttle, waitlisted } from "./signup.ts";
 import { call, flag, rule } from "./rules.ts";
 
-// Everything the stack installer sets up. Admin and core-safety, which guards Core, are not licensed products.
-const apps = ["admin", "core-safety", ...products] as const;
+// Everything the stack installer sets up, chosen in blasto/installer.blasto.
+const parts = () => call("installer.parts").split(",");
 // Seconds, chosen in blasto/installer.blasto.
 const seconds = (kind: "device" | "email" | "access" | "link") => Number(call("installer.lifetime", kind));
 type Device = {
@@ -59,7 +59,7 @@ async function release(objects: Objects, target: "cloudflare" | "on-premise") {
   const stored = await objects.get("installer/release.json");
   try {
     const { version, packages, images }: Release = JSON.parse(new TextDecoder().decode(stored!));
-    rule("installer.release", target, version || "", ...apps.flatMap((id) => target === "cloudflare"
+    rule("installer.release", target, version || "", ...parts().flatMap((id) => target === "cloudflare"
       ? [packages![id].file, packages![id].sha256] : [images![id]]));
     return { version, packages, images };
   } catch {
@@ -212,8 +212,8 @@ export async function installer(c: Context): Promise<Reply> {
         account: { email: access.email },
         license: { key: license.license_key, public_key, tenant_id: license.tenant_id, server: origin },
         release: { version, ...(target === "cloudflare"
-          ? { packages: Object.fromEntries(await Promise.all(apps.map(link))) }
-          : { images: Object.fromEntries(apps.map((id) => [id, images![id]])) }) },
+          ? { packages: Object.fromEntries(await Promise.all(parts().map(link))) }
+          : { images: Object.fromEntries(parts().map((id) => [id, images![id]])) }) },
       } }, { headers: { "Cache-Control": "no-store" } });
     } };
   }
