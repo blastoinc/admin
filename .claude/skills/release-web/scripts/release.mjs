@@ -145,8 +145,12 @@ async function probe(origin) {
   const out = {}
   for (const path of ['/', '/healthz', '/api/health']) {
     const r = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
-    await r.arrayBuffer()
+    const text = await r.text()
     out[path] = r.status
+    // A service in safe mode refuses writes but still answers 200.
+    if (path === '/api/health') {
+      try { const { ok, safe_mode } = JSON.parse(text); Object.assign(out, { ok, safe_mode }) } catch {}
+    }
   }
   return out
 }
@@ -191,6 +195,8 @@ async function deploy(name, env, flags) {
 
     const runtime = before.version.resources.script_runtime
     const bindings = before.version.resources.bindings
+    // CI builds the default entry, which has no MySQL driver.
+    if (bindings.some(b => b.type === 'hyperdrive')) fail(`${worker} uses Hyperdrive, but the CI bundle has no MySQL driver. Release it by hand.`)
     const metadata = {
       main_module: basename(mains[0]),
       compatibility_date: runtime.compatibility_date,
@@ -222,6 +228,7 @@ async function deploy(name, env, flags) {
 
     const origin = hostOf(s, env)
     const healthy = await probe(origin)
+    if (healthy.safe_mode) fail(`${name} ${env} is already in safe mode. Recover it before a release.`)
     if ((await live(worker)).id !== before.id) fail(`${worker} was deployed by someone else meanwhile. Start again.`)
     await switchTo(worker, uploaded.id, metadata.annotations['workers/message'])
     let after
@@ -231,6 +238,8 @@ async function deploy(name, env, flags) {
       if (JSON.stringify(after) === JSON.stringify(healthy)) break
     }
     if (JSON.stringify(after) !== JSON.stringify(healthy)) {
+      const current = await live(worker)
+      if (current.id !== uploaded.id) fail(`${name} ${env}: responses changed to ${JSON.stringify(after)}, but someone else deployed ${current.id} meanwhile. Not rolled back.`)
       await switchTo(worker, before.id, `Roll back ${name} ${env} to ${before.sha.slice(0, 7)}`)
       fail(`${name} ${env}: responses changed from ${JSON.stringify(healthy)} to ${JSON.stringify(after)}. Rolled back to ${before.id}.`)
     }

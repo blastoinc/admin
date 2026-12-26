@@ -30,9 +30,11 @@ Run every command from the root of the admin repository. Work in this order: cor
 3. Deploy to prod only the services that passed: `release.mjs deploy <service> prod`.
 4. Run the same browser check without `.dev` in the names, then run `status` again.
 
-The script takes the bundle that the "Dev stack bundle" workflow built for the exact `main` commit. It stops when a check is not green, when Wrangler files or migrations changed, when the new version would lose a setting, or when prod would get a commit that dev does not run. After the switch it compares the responses with those from before and rolls back if they differ.
+The script takes the bundle that the "Dev stack bundle" workflow built for the exact `main` commit. It stops when a check is not green, when Wrangler files or migrations changed, when the new version would lose a setting, or when prod would get a commit that dev does not run. After the switch it compares the responses and safe mode with those from before. It rolls back if they differ, unless someone else has deployed since. It refuses Workers that use Hyperdrive, because the CI bundle has no MySQL driver.
 
 When it stops, fix the cause or report it. Use `--config-reviewed` only after you read the changed files and applied what they need. Go on with the other services, but hold back services that depend on a failed one. All of them sign in through core and core-safety.
+
+The browser check needs Playwright. Cloud sessions have it. On a computer, run this once in the admin checkout: `npm install --no-save playwright && npx playwright install chromium`.
 
 ## Core Safety
 
