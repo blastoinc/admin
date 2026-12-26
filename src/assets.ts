@@ -1,4 +1,4 @@
-import { recall } from "./rules.ts";
+import { call, recall } from "./rules.ts";
 
 // Static files of the browser pages. blasto/delivery.blasto lists them and decides how long a browser may keep each one.
 // They are the same for everybody. Never register a value that depends on a request, a session or stored data.
@@ -28,8 +28,7 @@ export function assetAddress(name: string) {
 export async function assetAnswer(name: string, version: string | null, seen: string | null) {
   const file = assets.get(name)!;
   const hash = await hashed(file), etag = `"${hash}"`;
-  // Compression on the way to the browser turns the tag into a weak one.
-  const same = !!seen?.split(",").some((tag) => ["*", etag].includes(tag.trim().replace(/^W\//, "")));
+  const same = call("delivery.seen", seen ?? "", etag) === "true";
   return new Response(same ? null : file.body, {
     status: same ? 304 : 200,
     headers: {

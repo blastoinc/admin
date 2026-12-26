@@ -257,3 +257,8 @@ test("another language loads on demand, the newest choice wins and a failed file
   await other.running;
   assert.deepEqual([other.loaded, other.document.documentElement.lang], [["copy-es.js"], "es"]);
 });
+
+test("the page script leaves window.open to the app menu", () => {
+  assert.doesNotMatch(assetBody("dashboard.js"), /^(?:async )?function open\b|^(?:var|let|const) open\b/m);
+  assert.match(assetBody("dashboard.js"), /window\.open\(app\.web_url/);
+});

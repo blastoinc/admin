@@ -1576,7 +1576,7 @@ document.onclick = async (e) => {
         });
       };
       if (enable) await perform(button, () => api("auth/totp/setup", {}), { done: open, resetMs: 0 });
-      else open();
+      else openDashboard();
       return;
     }
     if (act === "copy" || act === "key")
@@ -1589,7 +1589,7 @@ document.onclick = async (e) => {
 };
 const device = [...(navigator.languages || []), navigator.language || ""]
   .map(tag => tag.toLowerCase().split("-")[0]).find(k => Object.hasOwn(locales, k));
-async function open() {
+async function openDashboard() {
   let language = languageKnown ? pageLanguage : device || pageLanguage;
   try {
     await loadCopy(language);
@@ -1600,5 +1600,5 @@ async function open() {
   BlastoUI.initTheme({ onChange: saveTheme });
   await start();
 }
-open();
+openDashboard();
 `);
