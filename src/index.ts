@@ -9,9 +9,10 @@ import type { Config } from "./email.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
-import { call, Failure } from "./rules.ts";
+import { call, Failure, recall } from "./rules.ts";
 import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
+import { assetAnswer, hashAssets } from "./assets.ts";
 import { switcherApps } from "./app-switcher.ts";
 import { turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts";
 export interface Env extends Config, SsoConfig {
@@ -72,6 +73,7 @@ function html(body: string, language: Language, headers: Record<string, string> 
   return new Response(body, {
     headers: {
       ...headers,
+      "Cache-Control": recall("delivery.cache", "page", false),
       Vary: "Accept-Language, Cookie",
       "Content-Language": language,
       "Content-Type": "text/html;charset=utf-8",
@@ -79,20 +81,26 @@ function html(body: string, language: Language, headers: Record<string, string> 
     },
   });
 }
-export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & SsoConfig = {}) {
+export async function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & SsoConfig = {}) {
   const url = new URL(request.url);
   const { pathname: path, searchParams } = url;
   if (request.method === "GET" && path.startsWith("/app-icons/")) {
     const icon = appIcons.get(call("route.icon", path));
     if (icon) return new Response(icon, { headers: {
       "Content-Type": "image/svg+xml",
-      "Cache-Control": "public, max-age=86400",
+      "Cache-Control": recall("delivery.cache", "icon", false),
       "X-Content-Type-Options": "nosniff",
     } });
   }
+  if (request.method === "GET" && path.startsWith("/assets/")) {
+    const file = recall("delivery.asset", path);
+    if (file) return assetAnswer(file, searchParams.get("v"), request.headers.get("If-None-Match"));
+  }
   const route = invoke("route", request.method + " " + path);
   if (route === "health")
-    return new Response(invoke("health"), { headers: { "Content-Type": "application/json" } });
+    return new Response(invoke("health"), { headers: {
+      "Content-Type": "application/json", "Cache-Control": recall("delivery.cache", "api", false),
+    } });
   const negotiated = negotiatedLanguage(request);
   const language = negotiated ?? DEFAULT_LANGUAGE;
   const siteKey = turnstileSiteKey(env);
@@ -100,20 +108,23 @@ export function dispatch(request: Request, api: () => Promise<Response>, env: Tu
   if (route === "dashboard") {
     // Core sign-in checks the Admin session first, so a signed-in browser never loads the sign-in card.
     if (env.CORE_SSO_URL) {
-      return api().then((gate) => gate.status === 204
-        ? html(renderHtml(language, !!negotiated, siteKey, apps), language, {}, siteKey)
-        : gate);
+      const gate = await api();
+      if (gate.status !== 204) return gate;
     }
+    await hashAssets();
     return html(renderHtml(language, !!negotiated, siteKey, apps), language, {}, siteKey);
   }
   if (route === "device") {
     // The link carries the language of the installer that opened it.
     const chosen = normalizeLanguage(searchParams.get("lang")) ?? language;
+    await hashAssets();
     return html(renderDevice(chosen, searchParams.get("code") ?? "", siteKey, apps), chosen,
-      { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }, siteKey);
+      { "Referrer-Policy": "no-referrer" }, siteKey);
   }
   if (route !== "api")
-    return new Response(translate(language, "Not found"), { status: 404 });
+    return new Response(translate(language, "Not found"), {
+      status: 404, headers: { "Cache-Control": recall("delivery.cache", "missing", false) },
+    });
   return api();
 }
 export default {

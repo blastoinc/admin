@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
-import { blastoUi, pageScript } from "./page.js";
+import { blastoUi, loadsScripts, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { Recovery, checksum, migrations, version } =
   await import("../src/migrations.ts");
@@ -349,7 +349,7 @@ if (DatabaseSync) {
     ).text();
     const root = {},
       document = { documentElement: {}, querySelector: (s) => (s === "#root" ? root : {}) };
-    await runInNewContext(pageScript(html), {
+    await runInNewContext(pageScript(html), loadsScripts({
     BlastoUI: blastoUi(),
       document,
       navigator: {},
@@ -357,7 +357,7 @@ if (DatabaseSync) {
       confirm: () => true,
       setTimeout: () => 0,
       clearTimeout: () => {},
-    });
+    }));
     const click = (act) =>
       document.onclick({ target: { closest: () => ({ dataset: { act } }) } });
     await click("tab:5");

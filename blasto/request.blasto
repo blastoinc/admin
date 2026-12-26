@@ -41,7 +41,7 @@ export function bodyVerdict(contentType: string, length: i64): string {
 export function pagePolicy(challenge: boolean): string {
     const extra = challenge ? " https://challenges.cloudflare.com" : "";
     const frame = challenge ? "; frame-src https://challenges.cloudflare.com" : "";
-    return `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'${extra}; connect-src 'self'${extra}${frame}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+    return `default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'${extra}; connect-src 'self'${extra}${frame}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 }
 
 /// d1, hyperdrive, invalid, or empty to keep state in the Durable Object.

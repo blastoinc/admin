@@ -42,6 +42,11 @@ export function sessionValid(found: boolean, sameGeneration: boolean, until: i64
     return found && sameGeneration && until > now;
 }
 
+/// The session answer carries the dashboard lists only for a confirmed operator whose page asked for them.
+export function opening(authenticated: boolean, view: string): boolean {
+    return authenticated && view === "dashboard";
+}
+
 /// Who may use an owner sign-in route before any password or code is checked.
 export function authGate(action: string, configured: boolean, authenticated: boolean, factor: boolean): string {
     if (action === "GET /api/auth/session") { return allow(); }
@@ -116,6 +121,7 @@ export function authCommand(op: string, a: string[]): Answer {
     if (op === "auth.setCookie") { return answer(setCookie(a[0], a[1], int(a, 2), flag(a, 3))); }
     if (op === "auth.bearer") { return answer(bearer(a[0])); }
     if (op === "auth.valid") { return answer(sessionValid(flag(a, 0), flag(a, 1), int(a, 2), int(a, 3)).toString()); }
+    if (op === "auth.opening") { return answer(opening(flag(a, 0), a[1]).toString()); }
     if (op === "auth.gate") { return answer(authGate(a[0], flag(a, 1), flag(a, 2), flag(a, 3))); }
     if (op === "auth.code") { return answer(randomCode(a[0], a.slice(1, a.length))); }
     if (op === "auth.secretBytes") { return answer(secretBytes(a[0])); }

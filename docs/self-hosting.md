@@ -4,6 +4,8 @@ This guide is for developers and server administrators. To install Admin without
 
 Both entrypoints serve the same dashboard, owner sessions, v1 APIs and recovery handlers. Restrict ingress to the owner until setup finishes. Use a dedicated HTTPS origin in production, set ADMIN_PUBLIC_URL to that exact origin and terminate TLS at a trusted proxy. Keep request bodies, cookies, environment values and mail out of logs. Protect backups like production credentials.
 
+Browsers keep the styles, scripts and copy below `/assets/` for a year, because their addresses change with their content. An update needs no cache purge. Pages, API answers and installer downloads are sent with `Cache-Control: no-store`. A proxy in front of Admin must keep these headers and must not add its own caching.
+
 ## Node and VPS
 
 Use a current patched Node 22 release (22.13+ for built-in SQLite without a flag). CI also exercises portable code on Node 20. From a private checkout, copy .env.example to .env, restrict file permissions, edit settings and run the following.

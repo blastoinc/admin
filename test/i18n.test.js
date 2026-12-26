@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
-import { blastoUi, pageScript } from "./page.js";
+import { blastoUi, loadsScripts, pageScript } from "./page.js";
 
 register("../scripts/loader.mjs", import.meta.url);
 const {
@@ -136,7 +136,7 @@ test("localized dates and clocks preserve calendar and wall-clock inputs", () =>
 });
 
 const page = async (headers) =>
-  worker.fetch(new Request("https://admin.blasto.dev/", { headers })).text();
+  (await worker.fetch(new Request("https://admin.blasto.dev/", { headers }))).text();
 test("SSR, preference and dashboard switch update copy and trial timestamps", async () => {
   const headers = { "Accept-Language": "es-MX" };
   const html = await page(headers);
@@ -177,12 +177,14 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     ok: true,
     json: async () => data[url.slice(5).split("?")[0]],
   });
-  await runInNewContext(pageScript(html), {
+  const loaded = [];
+  await runInNewContext(pageScript(html), loadsScripts({
     BlastoUI: blastoUi(),
     document,
     fetch,
     navigator: {},
-  });
+  }, loaded));
+  assert.deepEqual(loaded, [], "a page starts with one language");
   for (const [lang, catalog] of [
     ["es", es],
     ["en", en],
@@ -222,6 +224,7 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     if (lang === "es") {
       await document.onchange({ target: { id: "language", value: "en" } });
       assert.match(document.cookie, /blasto_locale=en/);
+      assert.deepEqual(loaded, ["copy-en.js"]);
     }
   }
 });
@@ -237,12 +240,12 @@ test("device preference localizes first-time owner setup without an HTTP languag
     ok: true,
     json: async () => ({ setup_required: true }),
   });
-  await runInNewContext(pageScript(html), {
+  await runInNewContext(pageScript(html), loadsScripts({
     BlastoUI: blastoUi(),
     document,
     fetch,
     navigator: { languages: ["fr", "es-419"] },
-  });
+  }));
   assert.equal(document.documentElement.lang, "es");
   assert.ok(elements["#root"].innerHTML.includes(es.setup));
   assert.match(elements["#root"].innerHTML, /English.*Español/);

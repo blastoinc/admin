@@ -48,6 +48,7 @@
   "switcher_search_placeholder": "Ir a una aplicación...",
   "switcher_no_results": "No hay aplicaciones coincidentes",
   "switcher_shortcut_hint": "Acceso rápido",
+  "pageLoading": "Cargando Blasto Admin…",
   "switcher_loading": "Cargando aplicaciones...",
   "switcher_error": "No se pudieron cargar las aplicaciones. Inténtelo de nuevo.",
   "switcher_retry": "Reintentar",

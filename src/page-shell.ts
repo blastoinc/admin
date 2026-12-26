@@ -1,4 +1,5 @@
-import { blastoUiStyles, themeHeadSnippet } from "./blasto-ui.ts";
+import { asset, assetAddress } from "./assets.ts";
+import { blastoUiScript, blastoUiStyles, themeHeadSnippet } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import type { Language } from "./languages.ts";
 import { topbarStyles } from "./topbar.ts";
@@ -6,15 +7,23 @@ import { topbarStyles } from "./topbar.ts";
 /** Attributes that give a page the Admin accent. The shared styles select on data-module. */
 const moduleAttributes = 'data-module="admin" data-blasto-module="admin"';
 
-/** Opens a page up to its own styles. The theme script stays first so that nothing paints before it. */
-export function pageStart(language: Language, title: string, meta = "") {
+const sharedStyles = `${blastoUiStyles}
+${topbarStyles}
+body { display: flow-root; margin: 0; }`;
+asset("blasto-ui.css", sharedStyles);
+asset("blasto-ui.js", blastoUiScript);
+export const styleLink = (name: string) => `<link rel="stylesheet" href="${assetAddress(name)}">`;
+export const uiScriptTag = () => `<script data-blasto-ui src="${assetAddress("blasto-ui.js")}"></script>`;
+
+/**
+ * Opens a page up to its own styles. The theme script stays first so that nothing paints before it.
+ * The sign-in error page keeps the shared styles inline because its policy allows no file.
+ */
+export function pageStart(language: Language, title: string, meta = "", inline = false) {
   return `<!doctype html>
 <html lang="${language}" dir="ltr" ${moduleAttributes}><head>${themeHeadSnippet.trimEnd()}
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">${meta}<title>${title}</title>
-<style>
-${blastoUiStyles}
-${topbarStyles}
-body { display: flow-root; margin: 0; }</style>`;
+${inline ? `<style>\n${sharedStyles}</style>` : styleLink("blasto-ui.css")}`;
 }
 
 /** CSP source for one inline script, on pages that allow no other script. */
