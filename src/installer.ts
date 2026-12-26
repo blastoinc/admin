@@ -14,6 +14,7 @@ import { call, flag, rule } from "./rules.ts";
 const parts = () => call("installer.parts").split(",");
 // Seconds, chosen in blasto/installer.blasto.
 const seconds = (kind: "device" | "email" | "access" | "link") => Number(call("installer.lifetime", kind));
+type Target = "cloudflare" | "on-premise";
 type Device = {
   user_code: string;
   until: number;
@@ -59,7 +60,7 @@ async function signature(secret: string, file: string, expires: number) {
   return hex(await crypto.subtle.sign("HMAC", key, bytes("installer-package:" + file + ":" + expires)));
 }
 
-async function release(objects: Objects, target: "cloudflare" | "on-premise") {
+async function release(objects: Objects, target: Target) {
   const stored = await objects.get("installer/release.json");
   try {
     const { version, packages, images, signed }: Release = JSON.parse(new TextDecoder().decode(stored!));
@@ -97,7 +98,7 @@ export async function installer(c: Context): Promise<Reply> {
   const covers = ({ entitlements }: License) =>
     products.every((product) => entitlements.products.includes(product));
   /** The parts of the current release for one target, with links that work for an hour. */
-  async function offer(target: "cloudflare" | "on-premise", secret: string) {
+  async function offer(target: Target, secret: string) {
     const { version, packages, images, signed } = await release(objects!, target);
     const expires = Date.now() + seconds("link") * 1000;
     const link = async (id: string) => {
@@ -231,11 +232,12 @@ export async function installer(c: Context): Promise<Reply> {
   // An installed copy asks for the current release with its own license, without a browser.
   if (action === "POST updates") {
     limit("update", c.ip);
-    const target = choice(b.target, ["cloudflare", "on-premise"] as const);
-    const license = await c.licensed(str(b.license_key, 1, 4096));
+    const [target, key] = [b.target, b.license_key].map((v) => typeof v === "string" ? v.trim() : "");
+    rule("installer.update", target, key);
+    const license = await c.licensed(key);
     rule("installer.grant", !!license, false, !!license && covers(license));
     const secret = c.secret();
-    return { later: async () => answer({ release: await offer(target, secret) }) };
+    return { later: async () => answer({ release: await offer(target as Target, secret) }) };
   }
 
   const file = call("installer.file", action);

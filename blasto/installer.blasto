@@ -52,6 +52,15 @@ export function releaseComplete(target: string, version: string, parts: string[]
     return true;
 }
 
+/// The places that a release is for.
+export function releaseTarget(target: string): boolean { return target === "cloudflare" || target === "on-premise"; }
+
+/// What an installed copy sends to ask for the current release. A license key is a signed text of a few hundred characters.
+export function updateRequest(target: string, key: string): string {
+    if (!releaseTarget(target)) { return refuse("Expected cloudflare, on-premise", 400); }
+    return need(key !== "" && key.length <= 4096, "Invalid text or missing required field", 400);
+}
+
 export function packageRequest(action: string): string {
     const file = action.stripPrefix("GET packages/");
     return file !== action && packageName(file) ? file : "";
@@ -77,6 +86,7 @@ export function installerCommand(op: string, a: string[]): Answer {
     if (op === "installer.release") {
         return answer(need(releaseComplete(a[0], a[1], a.slice(2, a.length)), "INSTALLER_RELEASE_UNAVAILABLE", 503));
     }
+    if (op === "installer.update") { return answer(updateRequest(a[0], a[1])); }
     if (op === "installer.file") { return answer(packageRequest(a[0])); }
     if (op === "installer.link") { return answer(linkVerdict(int(a, 0), int(a, 1), flag(a, 2))); }
     return unhandled();
