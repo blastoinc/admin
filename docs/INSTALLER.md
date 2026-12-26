@@ -34,7 +34,7 @@ Optional Cloudflare Turnstile can protect the `/device` email and code forms. Le
 {
   "version": "1.0.0",
   "packages": { "core": { "file": "blasto-core-1.0.0.tgz", "sha256": "64 hex characters" } },
-  "images": { "core": "registry.example/core:1.0.0" }
+  "images": { "core": "registry.example/core@sha256:64 hex characters" }
 }
 ```
 
