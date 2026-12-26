@@ -45,7 +45,7 @@ npx wrangler r2 object put BUCKET_NAME/installer/blasto-core-1.0.0.tgz --remote 
 npx wrangler r2 object put BUCKET_NAME/installer/release.json --remote --file release.json
 ```
 
-`packages` and `images` each need all six apps: `admin`, `core`, `bots`, `pulse`, `vibe` and `command-center`. An incomplete target returns 503 `INSTALLER_RELEASE_UNAVAILABLE`. Keep the bucket private. Admin hands out links that work for one hour.
+`packages` and `images` each need all seven parts: `admin`, `core`, `core-safety`, `bots`, `pulse`, `vibe` and `command-center`. The installer always puts `core-safety` in front of Core, so it is part of every release without being a licensed product. An incomplete target returns 503 `INSTALLER_RELEASE_UNAVAILABLE`. Keep the bucket private. Admin hands out links that work for one hour.
 
 Admin does not hand out a registry login. The images must be readable without one until Blasto has a registry that issues short-lived credentials.
 

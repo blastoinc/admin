@@ -10,8 +10,8 @@ import { products } from "./licensing.ts";
 import { throttle, waitlisted } from "./signup.ts";
 import { call, flag, rule } from "./rules.ts";
 
-// Everything the stack installer sets up. Admin itself is not a licensed product.
-const apps = ["admin", ...products] as const;
+// Everything the stack installer sets up. Admin and core-safety, which guards Core, are not licensed products.
+const apps = ["admin", "core-safety", ...products] as const;
 // Seconds, chosen in blasto/installer.blasto.
 const seconds = (kind: "device" | "email" | "access" | "link") => Number(call("installer.lifetime", kind));
 type Device = {
