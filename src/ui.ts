@@ -1418,7 +1418,7 @@ function billingDialog(act, kind, id) {
     } else await admin("billing/" + kind + (id ? "/" + id : ""), b, id ? "PATCH" : "POST");
   }, act === "quote"
     ? { keep: true, pending: "calculating", success: "calculated" }
-    : { message: "trust.saved", done: refresh });
+    : { message: "updated", done: refresh });
 }
 
 const confirmed = (key) => confirm(t(key));

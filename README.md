@@ -50,7 +50,7 @@ Business rules live in `blasto/`. TypeScript handles HTTP, storage, crypto, emai
 | `free_premium.blasto` | Blasto Free grants, computer binding, daily limits and signed job caps |
 | `billing.blasto`, `catalog.blasto` | Quotes, default catalog, bundle prices, editable ranges, deals and proration |
 | `signup.blasto`, `invite.blasto`, `pagination.blasto`, `mail.blasto` | Signup codes, waitlist, invite email, list pages and message layout |
-| `installer.blasto`, `trust.blasto`, `switcher.blasto` | Installer sign-in and releases, Trust & Guardrails requests, app switcher |
+| `installer.blasto`, `switcher.blasto` | Installer sign-in and releases, app switcher |
 
 Add assertions to `blasto/main.blasto`, which also dispatches commands by prefix. A program can hold 32 interfaces, so pass plain facts instead of adding one for each command.
 
@@ -104,7 +104,7 @@ Edit Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotio
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
-[Connect Blasto Core](docs/SETUP.md#optional-blasto-core-connection) and open **Trust** in Admin to go to the Trust screen in Core. Approvals and emergency stop live there. Older installations can continue using all existing Admin features. Core owns its audit history and enforcement. Admin snapshots and the local Audit Log cover Admin data only.
+Open **Trust** in Admin to go to the Trust screen in Core. Approvals and emergency stop live there. Core owns its audit history and enforcement. Admin snapshots and the local Audit Log cover Admin data only.
 
 ## Updates & Recovery
 

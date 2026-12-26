@@ -18,7 +18,6 @@ import { signupCommand } from "./signup.blasto";
 import { installerCommand } from "./installer.blasto";
 import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
-import { trustCommand } from "./trust.blasto";
 import { billingCommand } from "./catalog.blasto";
 import { freeCommand, freeGrantVerdict, machineAction, machineVerdict, nextTransfer, checkinBind, grantStatus, machineStatus, grantLive, grantLifecycle, hexHash, clientMachine, ipBucket, asnBucket, asnChecked, ownerPlan, freeServiceReady, freeServiceAuth, planName, isFree, gateName, capsJson, cooldownDays, ipLimit, asnLimit } from "./free_premium.blasto";
 
@@ -224,7 +223,6 @@ function dispatch(op: string, a: string[]): Answer {
     if (op.startsWith("installer.")) { return installerCommand(op, a); }
     if (op.startsWith("recovery.")) { return recoveryCommand(op, a); }
     if (op.startsWith("mail.")) { return mailCommand(op, a); }
-    if (op.startsWith("trust.")) { return trustCommand(op, a); }
     if (op.startsWith("invoice.")) { return invoiceCommand(op, a); }
     if (op.startsWith("billing.")) { return billingCommand(op, a); }
     if (op.startsWith("free.")) { return freeCommand(op, a); }
@@ -400,7 +398,7 @@ test(command("route.resolve", ["POST", "/api/v1/free-premium/grant"]).includes("
 test(command("route.free", ["/api/v1/free-premium/status"]) === "status");
 test(command("route.resolve", ["PUT", "/api/v1/invites/redeem"]) === "{\"operation\":\"signup\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"redeem\"}");
 test(command("route.resolve", ["GET", "/api/v1/installer/grant"]) === "{\"operation\":\"installer\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
-test(command("route.resolve", ["GET", "/api/admin/trust/audit"]) === "{\"operation\":\"trust\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["GET", "/api/admin/trust/audit"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
 test(command("route.resolve", ["DELETE", "/api/v1/admin/invites/a-1"]) === "{\"operation\":\"invites.revoke\",\"open\":false,\"group\":\"invites\",\"id\":\"a-1\",\"action\":\"\"}");
 test(command("route.resolve", ["POST", "/api/admin/waitlist/a/approve"]) === "{\"operation\":\"waitlist.approve\",\"open\":false,\"group\":\"waitlist\",\"id\":\"a\",\"action\":\"approve\"}");
 test(command("route.resolve", ["GET", "/api/admin/waitlist/a"]) === "{\"operation\":\"missing\",\"open\":false,\"group\":\"waitlist\",\"id\":\"a\",\"action\":\"\"}");
@@ -499,27 +497,6 @@ test(command("recovery.showHistory", ["true", "healthy", "false", "false"]) === 
 test(command("mail.text", ["Hi", "Body", ""]) === "Hi\n\nBody\n\nhttps://admin.blasto.dev");
 test(command("mail.html", ["<b>&"]).includes("&lt;b&gt;&amp;") === true);
 
-// Trust & Guardrails
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"decimal\",\"text\":\"\",\"value\":1}]", "scope", "daily"]) === yes());
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.tokens\",\"kind\":\"decimal\",\"text\":\"\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"bot\",\"value\":3}]", "scope"]) === no("Invalid input", 400));
-test(command("trust.body", ["leases", "bot_id task_id scopes ttl_seconds", "[{\"name\":\"bot_id\",\"kind\":\"text\",\"text\":\"b\",\"value\":1},{\"name\":\"task_id\",\"kind\":\"text\",\"text\":\"t\",\"value\":1},{\"name\":\"scopes\",\"kind\":\"list\",\"text\":\"\",\"value\":1},{\"name\":\"scopes.item\",\"kind\":\"text\",\"text\":\"mail:send\",\"value\":9}]", "bot_id", "task_id", "scopes"]) === yes());
-test(command("trust.body", ["leases", "bot_id task_id scopes ttl_seconds", "[{\"name\":\"bot_id\",\"kind\":\"text\",\"text\":\"b\",\"value\":1},{\"name\":\"task_id\",\"kind\":\"text\",\"text\":\"t\",\"value\":1},{\"name\":\"scopes\",\"kind\":\"list\",\"text\":\"\",\"value\":1},{\"name\":\"scopes.item\",\"kind\":\"text\",\"text\":\"mail\",\"value\":4}]", "bot_id", "task_id", "scopes"]) === no("Invalid input", 400));
-test(command("trust.body", ["kill-switch/resume", "scope scope_id reason", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"global\",\"value\":6}]", "scope"]) === no("Invalid input", 400));
-test(command("trust.body", ["kill-switch/pause", "scope scope_id reason", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"global\",\"value\":6}]", "scope"]) === yes());
-test(command("trust.body", ["approvals/:id/deny", "reason", "[{\"name\":\"other\",\"kind\":\"text\",\"text\":\"x\",\"value\":1}]", "other"]) === no("Invalid input", 400));
-test(command("trust.body", ["approvals/:id/deny", "reason", "[{\"name\":\"scopes.item\",\"kind\":\"text\",\"text\":\"x\",\"value\":1}]", "scopes.item"]) === no("Invalid input", 400));
-test(command("trust.query", ["status limit", "status", "pending", "false", "limit", "1000", "false"]) === yes());
-test(command("trust.query", ["status limit", "limit", "1001", "false"]) === no("Invalid input", 400));
-test(command("trust.query", ["q", "q", "a", "false", "q", "b", "false"]) === no("Invalid input", 400));
-test(command("trust.id", [".."]) === no("Invalid ID", 400));
-test(command("trust.principal", ["true", "eve", "ann"]) === "false");
-test(command("trust.principal", ["false", ""]) === "true");
-test(command("trust.origin", ["https:", "true", "/", "false", "true"]) === "false");
-test(command("trust.reply", ["v1", "409", "false", "true", "true"]) === "refuse");
-test(command("trust.reply", ["v1", "200", "true", "false", "false"]) === "pass");
-test(command("trust.reply", ["v2", "200", "true", "false", "false"]) === "upstream");
-
 // Billing
 test(command("billing.available", ["10", "true", "-1", "-1", "5", "true", "10", "-1", "0", "true", "-1", "1", "1", "false", "-1", "-1", "0"]) === "[true,false,false,false]");
 test(command("billing.field", ["policy", "default_trial_days", "true", "0"]) === no("Expected integer between 1 and 3650", 400));
@@ -599,17 +576,6 @@ test(command("signup.waiting", ["pending"]) === "true");
 test(command("sso.admit", ["true"]) === yes());
 test(command("sso.admit", ["false"]) === no("Operator permission required in Blasto Core", 403));
 test(command("sso.operatorRequired", [""]) === "Operator permission required in Blasto Core");
-test(command("trust.ready", ["true", "true", "true", "true", "true", "true", "true", "true", "true"]) === "true");
-test(command("trust.route", ["GET audit"]) === "{\"feature\":\"audit\",\"fields\":\"actor bot tenant action risk_tier surface from to q limit\",\"result\":\"entries\"}");
-test(command("trust.words", ["permissions"]) === "risk_tiers approvals hard_caps audit undo scoped_leases secret_redaction kill_switch dry_run circuit_breakers");
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1.123456\",\"value\":1}]", "scope", "daily"]) === yes());
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1.1234567\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.spend_usd\",\"kind\":\"number\",\"text\":\"1000000000000000000000\",\"value\":1}]", "scope", "daily"]) === yes());
-test(command("trust.body", ["caps", "scope bot_id daily monthly", "[{\"name\":\"scope\",\"kind\":\"text\",\"text\":\"user\",\"value\":4},{\"name\":\"daily\",\"kind\":\"object\",\"text\":\"\",\"value\":0},{\"name\":\"daily.tokens\",\"kind\":\"number\",\"text\":\"1.5\",\"value\":1}]", "scope", "daily"]) === no("Invalid input", 400));
-test(command("trust.contract", ["true", "2026-12-22", "v1", "/api/trust"]) === "true");
-test(command("trust.contract", ["true", "1", "1", "/api/v1"]) === "false");
-test(command("trust.tagged", ["audit"]) === "true");
-test(command("trust.tagged", ["caps"]) === "false");
 
 test(command("invoice.lookupKey", ["invoice.sync"]) === "stripe_invoice_id");
 test(command("invoice.grant", ["paid", "", "true", "active", "200", "100", "false", "open"]).includes("expires") === false);

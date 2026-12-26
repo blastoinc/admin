@@ -51,7 +51,6 @@
       "free_premium": "blasto/free_premium.blasto decides Blasto Free grant uniqueness, IP and hosting ASN daily limits, one computer per grant, the 90 day transfer wait, service authentication, grant eligibility after revoke or tenant deletion, and the signed free_premium_caps. src/free-premium.ts stores grants, machines and velocity in SQL, looks up grants by license and tenant indexes, and hashes client machine values with MACHINE_PEPPER.",
       "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
-      "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",
       "invoices": "blasto/invoices.blasto validates annual commercial invoices, Net terms, transitions, duplicate grants and license changes. src/invoices.ts persists invoice:, license: and audit: atomically through shared KV. Recovery snapshots include invoices and accept older states without them.",
       "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line. blasto/catalog.blasto holds the default catalog and decides bundle prices, editable ranges, deals, stacking and proration.",
       "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
@@ -190,11 +189,6 @@
       "severity": "must"
     },
     {
-      "id": "trust-guardrails",
-      "rule": "Only the owner can use the Core client. Restrict calls to configured principals and discovered v1 capabilities. Core owns enforcement, identity, immutable history and redaction. Never persist or log bearer or lease tokens.",
-      "severity": "must"
-    },
-    {
       "id": "redemption",
       "rule": "Commit license, tenant, usage and audit together.",
       "severity": "must"
@@ -235,7 +229,6 @@
         "versioned_migrations",
         "crash_recovery_rollback",
         "billing.invoices",
-        "trust_guardrails.client",
         "invite_codes",
         "waitlist",
         "invite_only_signup",
@@ -768,76 +761,11 @@
           "path": "/api/updates/components",
           "auth": "owner",
           "api_version": "2026-12-22"
-        },
-        { "method": "GET", "path": "/api/admin/trust/capabilities", "auth": "owner" },
-        { "method": "GET", "path": "/api/admin/trust/approvals", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/approvals/:id/approve", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/approvals/:id/deny", "auth": "owner", "api_version": "v1" },
-        { "method": "GET", "path": "/api/admin/trust/caps", "auth": "owner", "api_version": "v1" },
-        { "method": "PUT", "path": "/api/admin/trust/caps", "auth": "owner", "api_version": "v1" },
-        { "method": "GET", "path": "/api/admin/trust/usage", "auth": "owner", "api_version": "v1" },
-        { "method": "GET", "path": "/api/admin/trust/audit", "auth": "owner", "api_version": "v1" },
-        { "method": "GET", "path": "/api/admin/trust/audit/export", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/audit/:id/undo", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/leases", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/leases/verify", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/leases/:id/revoke", "auth": "owner", "api_version": "v1" },
-        { "method": "GET", "path": "/api/admin/trust/kill-switch", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/kill-switch/pause", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/kill-switch/resume", "auth": "owner", "api_version": "v1" },
-        { "method": "GET", "path": "/api/admin/trust/breakers", "auth": "owner", "api_version": "v1" },
-        { "method": "PUT", "path": "/api/admin/trust/breakers", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/breakers/:id/reset", "auth": "owner", "api_version": "v1" },
-        { "method": "POST", "path": "/api/admin/trust/dry-run", "auth": "owner", "api_version": "v1" }
+        }
       ]
     }
   ],
   "consumes": [
-    {
-      "id": "core.trust_guardrails.v1",
-      "repo": "blastoinc/core",
-      "contract": "spec/trust-guardrails.blasto.blastospec",
-      "optional": true,
-      "discovery_endpoint": "/api/capabilities",
-      "discovery_version": "2026-12-22",
-      "discovery_field": "capabilities.trust_guardrails",
-      "api_version": "v1",
-      "base": "/api/trust",
-      "capabilities": [
-        "risk_tiers", "approvals", "hard_caps", "audit", "undo",
-        "scoped_leases", "secret_redaction", "kill_switch", "dry_run", "circuit_breakers"
-      ],
-      "auth": "Core bearer with fleet:manage, subject to Core MFA and owner checks",
-      "rules": [
-        "Admin discovery returns trust_guardrails or null and user_ids. Missing flags are unavailable. Ignore unknown fields. Keep licensing and recovery independent of Core.",
-        "Use the admin surface and a fixed HTTPS origin. Only configured installation or service principals may select X-Blasto-User-Id. Core isolates each tenant.",
-        "Relay v1 snake_case JSON with localized errors by code. Audit export also supports CSV. URL-encode opaque IDs and send inclusive UTC audit bounds.",
-        "The Admin dashboard links to the Trust screen in Blasto Core. Approvals and emergency stop live there.",
-        "Owner routes under /api/admin/trust stay available for API clients. Never persist or log lease tokens.",
-        "Keep Core network calls outside the Durable Object concurrency gate. Previews stay free of dispatches and automatic retries."
-      ],
-      "endpoints": [
-        { "method": "GET", "path": "/api/trust/approvals", "requires": "approvals" },
-        { "method": "POST", "path": "/api/trust/approvals/:id/approve", "requires": "approvals" },
-        { "method": "POST", "path": "/api/trust/approvals/:id/deny", "requires": "approvals" },
-        { "method": "GET", "path": "/api/trust/caps", "requires": "hard_caps" },
-        { "method": "PUT", "path": "/api/trust/caps", "requires": "hard_caps" },
-        { "method": "GET", "path": "/api/trust/usage", "requires": "hard_caps" },
-        { "method": "GET", "path": "/api/trust/audit", "requires": "audit" },
-        { "method": "GET", "path": "/api/trust/audit/export", "requires": "audit" },
-        { "method": "POST", "path": "/api/trust/audit/:id/undo", "requires": "undo" },
-        { "method": "POST", "path": "/api/trust/leases", "requires": "scoped_leases" },
-        { "method": "POST", "path": "/api/trust/leases/verify", "requires": "scoped_leases" },
-        { "method": "POST", "path": "/api/trust/leases/:id/revoke", "requires": "scoped_leases" },
-        { "method": "GET", "path": "/api/trust/kill-switch", "requires": "kill_switch" },
-        { "method": "POST", "path": "/api/trust/kill-switch/pause", "requires": "kill_switch" },
-        { "method": "POST", "path": "/api/trust/kill-switch/resume", "requires": "kill_switch" },
-        { "method": "GET", "path": "/api/trust/breakers", "requires": "circuit_breakers" },
-        { "method": "PUT", "path": "/api/trust/breakers", "requires": "circuit_breakers" },
-        { "method": "POST", "path": "/api/trust/breakers/:id/reset", "requires": "circuit_breakers" },
-        { "method": "POST", "path": "/api/trust/dry-run", "requires": "dry_run" }
-      ]
-    },
     {
       "id": "core.oidc.v1",
       "repo": "blastoinc/core",
