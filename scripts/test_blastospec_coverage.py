@@ -14,6 +14,32 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "blastospec_coverage.py"
 
 
+# One table for three groups. Only tenants have a resource route and only licenses have actions.
+ROUTER = '''
+function named(part: Route, operation: string): Route {
+    return { operation: operation, id: part.id };
+}
+function change(method: string, part: Route): string {
+    if (part.group === "") { return "missing"; }
+    if (part.id === "") { return method === "GET" ? part.group + ".list" : "missing"; }
+    if (part.group === "licenses") {
+        return method === "POST" && part.action !== "" ? "licenses." + part.action : "missing";
+    }
+    return method === "PATCH" && part.action === "" ? "tenants.update" : "missing";
+}
+export function resolve(method: string, path: string): Route {
+    const rest = path.startsWith("/api/v1/admin/") ? path.stripPrefix("/api/v1/admin/") : path.stripPrefix("/api/admin/");
+    if (path.startsWith("/api/v1/") && !rest.startsWith("tenants")) { return { operation: "missing" }; }
+    const part = record(rest, "tenants licenses", "extend status");
+    return named(part, change(method, part));
+}
+'''
+ROUTER_PATHS = {
+    "/api/admin/tenants", "/api/admin/tenants/{}", "/api/v1/admin/tenants", "/api/v1/admin/tenants/{}",
+    "/api/admin/licenses", "/api/admin/licenses/{}/extend", "/api/admin/licenses/{}/status",
+}
+
+
 def found(source):
     return {(method + " " + path).strip() for method, path in coverage.blasto_routes(source)}
 
@@ -51,8 +77,26 @@ class BlastoRoutes(unittest.TestCase):
     def test_relative_tables(self):
         self.assertEqual(found('if (key === "POST audit/:id/undo") {}'), {"POST audit/:id/undo"})
         self.assertEqual(found('if (rest === "invites/redeem" || rest === "") {}'), {"invites/redeem"})
-        self.assertEqual(found('const row = record(rest.stripPrefix("billing/"), "products deals", "none");'), {"products", "deals"})
-        self.assertEqual(found('const part = record(rest, "tenants", "extend status");'), {"tenants", "{}/extend", "{}/status"})
+
+    def test_record_table_without_a_mount_is_relative(self):
+        self.assertEqual(found('const row = record(rest.stripPrefix("billing/"), "products deals", "none");'),
+                         {"billing/products", "billing/products/{}", "billing/deals", "billing/deals/{}"})
+        self.assertEqual(found('const part = record(rest, "tenants", "extend status");'),
+                         {"tenants", "tenants/{}", "tenants/{}/extend", "tenants/{}/status"})
+
+    def test_record_table_expands_to_the_paths_the_router_serves(self):
+        self.assertEqual(set(coverage.record_routes(ROUTER)), ROUTER_PATHS)
+
+    def test_record_table_that_cannot_be_run_keeps_every_path(self):
+        full = {"/api/admin/" + p for p in ["tenants", "tenants/{}", "tenants/{}/extend"]}
+        mount = 'const rest = path.stripPrefix("/api/admin/"); const part = record(rest, "tenants", "extend"); '
+        for source in ["function resolve(method: string, path: string): Route { " + mount + "return elsewhere(method, part); }",
+                       "function resolve(method: string, path: string): Route { " + mount + "while (true) {} }",
+                       "function resolve(request: Request): Route { " + mount + "return part; }",
+                       # No path reaches the group, so the run says nothing about it.
+                       "function resolve(method: string, path: string): Route { " + mount + "return part; }"]:
+            with self.subTest(source):
+                self.assertEqual(set(coverage.record_routes(source)), full)
 
     def test_comments_and_assertions_are_not_routes(self):
         source = '''
@@ -68,9 +112,23 @@ if (path === "/api/after") {}
 
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["GET /device", "GET /api/admin/overview", "/api/v1/installer/*", "POST approvals/{}/approve", "tenants", "{}/mark-paid"]:
+        for route in ["GET /device", "GET /api/admin/overview", "/api/v1/installer/*", "POST approvals/{}/approve", "/api/admin/tenants/{}",
+                      "/api/admin/invoices/{}", "/api/admin/invoices/{}/mark-paid", "/api/admin/billing/deals/{}", "/api/v1/admin/invites/{}/revoke"]:
             with self.subTest(route):
                 self.assertTrue(routes.get(route, "").endswith(".blasto"))
+
+    def test_repository_spec_must_list_every_record_path(self):
+        spec = coverage.spec_paths("\n".join(coverage.read(f) for f in coverage.spec_files(REPO)))
+        paths = set(coverage.record_routes(coverage.blasto_code(coverage.read(REPO / "blasto/routes.blasto"))))
+        self.assertLessEqual({"/api/admin/tenants/{}", "/api/admin/invoices/{}", "/api/admin/codes/{}"}, paths)
+        # These combinations are in the tables, but the router answers "missing".
+        self.assertFalse(paths & {"/api/admin/licenses/{}", "/api/admin/tenants/{}/extend", "/api/v1/admin/tenants"})
+        routes = coverage.code_routes(REPO)
+        for path in sorted(paths):
+            with self.subTest(path):
+                self.assertIn(path, routes)
+                self.assertTrue(coverage.listed(path, spec, set()))
+                self.assertFalse(coverage.listed(path, spec - {path}, set()))
 
 
 class Enforcement(unittest.TestCase):
@@ -129,6 +187,18 @@ class Enforcement(unittest.TestCase):
         self.assertEqual(self.check()[0], 1)
         self.spec("/api/admin/trust/usage")
         self.assertEqual(self.check()[0], 0)
+
+    def test_each_record_path_needs_its_own_entry(self):
+        self.write("blasto/routes.blasto", ROUTER)
+        self.spec("/api/v1/other", *ROUTER_PATHS)
+        code, output = self.check()
+        self.assertEqual(code, 0, output)
+        for path in sorted(ROUTER_PATHS):
+            with self.subTest(path):
+                self.spec("/api/v1/other", *(ROUTER_PATHS - {path}))
+                code, output = self.check()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"error: {path} (blasto/routes.blasto) is not listed", output)
 
     def test_missing_spec_or_pointer_fails(self):
         self.write("AGENTS.md", "No pointer.")

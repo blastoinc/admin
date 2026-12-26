@@ -104,13 +104,259 @@ def blasto_code(text):
     return re.sub(r"^test\((?:" + string + r"|[^\"'\x60;])*;", "", text, flags=re.M)
 
 
+class Unsupported(Exception):
+    """Blasto source that BlastoRules cannot run."""
+
+
+class BlastoRules:
+    """Runs the part of Blasto that routing functions use: const, if, return and expressions on text.
+
+    Anything else raises Unsupported, and the caller then assumes that the route exists.
+    There are no loops, so a run always ends.
+    """
+    TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\x60(?:\\.|[^\x60\\])*\x60|\w+|===|!==|==|!=|&&|\|\||=>|\S', re.S)
+
+    def __init__(self, code):
+        matches = list(self.TOKEN.finditer(code))
+        self.tokens = [m.group(0) for m in matches] + [""]
+        self.functions = {}
+        self.spans = []
+        self.bodies = {}
+        for i, token in enumerate(self.tokens[:-3]):
+            if token != "function" or self.tokens[i + 2] != "(":
+                continue
+            close = self.closing(i + 2)
+            params = [self.tokens[j] for j in range(i + 3, close) if self.tokens[j + 1] == ":" and self.tokens[j - 1] in "(,"]
+            start = next((j for j in range(close, len(self.tokens)) if self.tokens[j] == "{"), None)
+            if start is None:
+                continue
+            self.functions[self.tokens[i + 1]] = (params, start)
+            end = min(self.closing(start), len(matches) - 1)
+            self.spans.append((self.tokens[i + 1], matches[start].start(), matches[end].end()))
+
+    def closing(self, i):
+        depth = 0
+        for j in range(i, len(self.tokens)):
+            depth += (self.tokens[j] in ("(", "{", "[")) - (self.tokens[j] in (")", "}", "]"))
+            if depth == 0:
+                return j
+        return len(self.tokens) - 1
+
+    def enclosing(self, position):
+        """The name and source range of the function around a position."""
+        return next((span for span in self.spans if span[1] <= position < span[2]), None)
+
+    def call(self, name, args):
+        if name == "record":
+            return self.record(*args)
+        if name not in self.functions:
+            raise Unsupported(name)
+        params, start = self.functions[name]
+        if len(params) != len(args):
+            raise Unsupported(name)
+        if name not in self.bodies:
+            self.at = start
+            self.bodies[name] = self.block()
+        result = self.bodies[name](dict(zip(params, args)))
+        return result[0] if result else None
+
+    @staticmethod
+    def record(rest, groups, actions):
+        parts = rest.split("/")
+        group, id_, action = (parts + ["", ""])[:3]
+        known = len(parts) <= 3 and group in groups.split(" ") and (len(parts) < 2 or id_ != "") and \
+            (len(parts) < 3 or action in actions.split(" "))
+        return {"operation": "missing", "open": False, "group": group if known else "", "id": id_ if known else "", "action": action if known else ""}
+
+    # Each parser below returns a function of the local variables. A statement gives (value,) once it returns.
+    def take(self, expected=None):
+        token = self.tokens[self.at]
+        if token == "" or (expected is not None and token != expected):
+            raise Unsupported(token)
+        self.at += 1
+        return token
+
+    def accept(self, *options):
+        if self.tokens[self.at] in options:
+            return self.take()
+        return None
+
+    def block(self):
+        self.take("{")
+        steps = []
+        while not self.accept("}"):
+            steps.append(self.statement())
+
+        def run(env):
+            env = dict(env)
+            return next((result for result in (step(env) for step in steps) if result), None)
+        return run
+
+    def statement(self):
+        if self.accept("const"):
+            name = self.take()
+            while not self.accept("="):
+                self.take()
+            value = self.expression()
+            self.take(";")
+            return lambda env: env.update({name: value(env)})
+        if self.accept("return"):
+            value = self.expression()
+            self.take(";")
+            return lambda env: (value(env),)
+        self.take("if")
+        self.take("(")
+        test = self.expression()
+        self.take(")")
+        then = self.block()
+        other = lambda env: None
+        if self.accept("else"):
+            other = self.statement() if self.tokens[self.at] == "if" else self.block()
+        return lambda env: then(env) if test(env) else other(env)
+
+    def expression(self):
+        test = self.either()
+        if not self.accept("?"):
+            return test
+        yes = self.expression()
+        self.take(":")
+        no = self.expression()
+        return lambda env: yes(env) if test(env) else no(env)
+
+    def either(self):
+        left = self.both()
+        while self.accept("||"):
+            left = (lambda a, b: lambda env: a(env) or b(env))(left, self.both())
+        return left
+
+    def both(self):
+        left = self.equality()
+        while self.accept("&&"):
+            left = (lambda a, b: lambda env: a(env) and b(env))(left, self.equality())
+        return left
+
+    def equality(self):
+        left = self.sum()
+        while operator := self.accept("===", "==", "!==", "!="):
+            left = (lambda a, b, same: lambda env: (a(env) == b(env)) == same)(left, self.sum(), operator[0] == "=")
+        return left
+
+    def sum(self):
+        left = self.unary()
+        while self.accept("+"):
+            left = (lambda a, b: lambda env: a(env) + b(env))(left, self.unary())
+        return left
+
+    def unary(self):
+        if self.accept("!"):
+            value = self.unary()
+            return lambda env: not value(env)
+        value = self.primary()
+        while self.accept("."):
+            name = self.take()
+            if self.accept("("):
+                value = (lambda a, name, args: lambda env: self.method(a(env), name, [arg(env) for arg in args]))(value, name, self.items(")"))
+            else:
+                value = (lambda a, name: lambda env: a(env)[name])(value, name)
+        return value
+
+    def items(self, close):
+        found = []
+        while not self.accept(close):
+            found.append(self.expression())
+            if self.tokens[self.at] != close:
+                self.take(",")
+        return found
+
+    def primary(self):
+        token = self.take()
+        if token == "(":
+            value = self.expression()
+            self.take(")")
+            return value
+        if token == "{":
+            fields = {}
+            while not self.accept("}"):
+                name = self.take()
+                self.take(":")
+                fields[name] = self.expression()
+                if self.tokens[self.at] != "}":
+                    self.take(",")
+            return lambda env: {name: value(env) for name, value in fields.items()}
+        if token[0] in "\"'\x60":
+            if "\\" in token or (token[0] == "\x60" and "$" in token):
+                raise Unsupported(token)
+            return lambda env: token[1:-1]
+        if token in ("true", "false"):
+            return lambda env: token == "true"
+        if not re.fullmatch(r"[A-Za-z_]\w*", token):
+            raise Unsupported(token)
+        if self.accept("("):
+            args = self.items(")")
+            return lambda env: self.call(token, [arg(env) for arg in args])
+        return lambda env: env[token]
+
+    @staticmethod
+    def method(value, name, args):
+        if isinstance(value, str) and len(args) == 1:
+            if name == "startsWith":
+                return value.startswith(args[0])
+            if name == "endsWith":
+                return value.endswith(args[0])
+            if name == "includes":
+                return args[0] in value
+            if name == "stripPrefix":
+                return value[len(args[0]):] if value.startswith(args[0]) else value
+        raise Unsupported(name)
+
+
+def record_routes(code):
+    """Expand record(rest, groups, actions) tables into collection, resource and action paths.
+
+    The groups and actions of one table do not all combine, and an alias may serve only some
+    groups. The function around the table is run for each path, and a path is left out only
+    when every method gives the operation "missing". A path that cannot be run is kept, and so
+    is a whole group that no path reaches. Without a mount in that function the paths are relative.
+    """
+    rules = BlastoRules(code)
+    strip = r"\.stripPrefix\(\s*" + QUOTE + "([^\"'\x60]*)" + QUOTE + r"\s*\)"
+    words = r"\s*,\s*" + QUOTE + r"([\w -]+)" + QUOTE
+    found = []
+
+    def served(name, path):
+        params = rules.functions[name][0]
+        if not set(params) <= {"method", "path"}:
+            return True
+        for method in METHODS.split("|"):
+            try:
+                result = rules.call(name, [{"method": method, "path": path}[p] for p in params])
+            except (Unsupported, KeyError, TypeError, AttributeError, ValueError, RecursionError):
+                return True
+            if not isinstance(result, dict) or result.get("operation") != "missing":
+                return True
+        return False
+
+    for m in re.finditer(r"\brecord\(\s*(\w+)([^,;]*?)" + words + words + r"\s*,?\s*\)", code):
+        rest, inner, groups, actions = m.groups()
+        inner = "".join(re.findall(strip, inner))
+        span = rules.enclosing(m.start())
+        source = code[span[1]:m.start()] if span else ""
+        defined = re.findall(r"\bconst\s+" + rest + r"\b[^=;]*=([^;]*);", source)
+        mounts = [p for p in re.findall(strip, defined[-1]) if p.startswith("/")] if defined else []
+        for group in groups.split():
+            tails = [group, group + "/{}"] + [group + "/{}/" + action for action in actions.split() if action != "none"]
+            full = [mount + inner + tail for mount in mounts or [""] for tail in tails]
+            found += [p for p in full if mounts and served(span[0], p.replace("{}", "x"))] or full
+    return found
+
+
 def blasto_routes(text):
     """Yield (method, path) for every route in a .blasto source.
 
     A path that ends with * is a prefix. A path without a leading slash belongs to a route
     table that is mounted elsewhere, such as "GET approvals" under /api/admin/trust/.
     """
-    code = blasto_code(text)
+    code = source = blasto_code(text)
     found = []
     path = r"(/[^\"'\x60\s]*)"
     name = r"(?:\w+\.)*(?:pathname|path)\b"
@@ -134,12 +380,10 @@ def blasto_routes(text):
     for pattern in [name + r"\s*===?\s*" + QUOTE + path + QUOTE, QUOTE + path + QUOTE + r"\s*===?\s*" + name,
                     QUOTE + path + QUOTE + r"(?=\s*(?:\|[^=;{}]*)?=>)"]:
         found += [("", m.group(1)) for m in re.finditer(pattern, code) if m.group(1) != "/"]
-    # rest is what remains of a path after its prefix. record(rest, groups, actions) splits group/id/action.
+    # rest is what remains of a path after its prefix.
     for m in re.finditer(r"\brest\s*===?\s*" + QUOTE + r"([a-z][\w:/{}.-]*)" + QUOTE, code):
         found.append(("", m.group(1)))
-    for m in re.finditer(r"\brecord\([^,;]*,\s*\"([a-z -]+)\"\s*,\s*\"([a-z -]+)\"\s*\)", code):
-        found += [("", group) for group in m.group(1).split()]
-        found += [("", "{}/" + action) for action in m.group(2).split() if action != "none"]
+    found += [("", p) for p in record_routes(source)]
     return found
 
 
