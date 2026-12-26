@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
-import { blastoUi, kit, pageScript } from "./page.js";
+import { blastoUi, kit, pageAssets, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { checksum } = await import("../src/migrations.ts");
 const { handle } = await import("../src/app.ts");
@@ -287,9 +287,9 @@ test("no Admin browser script asks the shared kit for default addresses", async 
   assert.equal(typeof kit.getDefaultApps, "function", "the shared kit still offers it");
   for (const lang of ["en", "es"])
     for (const html of [renderHtml(lang, true, "", apps), renderDevice(lang, "ABCD-EFGH", "", apps)]) {
-      // The kit has its own script tag. Everything else on the page is Admin's.
-      const own = html.replace(/<script data-blasto-ui>[\s\S]*?<\/script>/, "");
-      assert.ok(own.length < html.length);
+      // The kit has its own file. Everything else on the page is Admin's.
+      assert.ok(pageAssets(html).includes("blasto-ui.js"));
+      const own = html + pageScript(html);
       assert.doesNotMatch(own, /getDefaultApps/);
       // A list that is not empty, so the kit never reaches its own default.
       assert.ok(own.includes(JSON.stringify(apps)));

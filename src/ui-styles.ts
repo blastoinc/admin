@@ -63,6 +63,14 @@ small { display: block; font-size: var(--blasto-text-xs); }
 }
 @keyframes admin-loading { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
+/* First load: the page is still empty, so it says that it is working and shows no data */
+.page-loading p { margin: 0 0 20px; color: var(--muted); }
+.loading-block { height: 96px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: var(--blasto-radius-card); background: var(--blasto-surface); }
+@media (prefers-reduced-motion: no-preference) {
+  .loading-block { animation: admin-waiting 1.4s ease-in-out infinite alternate; }
+}
+@keyframes admin-waiting { from { opacity: 1; } to { opacity: 0.45; } }
+
 /* Page */
 #root { display: flow-root; background: linear-gradient(180deg, var(--blasto-module-soft), transparent 260px); }
 main { width: min(1280px, 100% - 32px); margin: 0 auto; padding: 28px 0 calc(40px + env(safe-area-inset-bottom, 0px)); }

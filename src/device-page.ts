@@ -1,7 +1,6 @@
-import { blastoUiScript } from "./blasto-ui.ts";
 import { catalogs, translate } from "./i18n.ts";
 import type { Language } from "./languages.ts";
-import { authCardStyles, authErrorStyles, pageStart, uiStrings } from "./page-shell.ts";
+import { authCardStyles, authErrorStyles, pageStart, uiScriptTag, uiStrings } from "./page-shell.ts";
 import type { SwitcherApp } from "./app-switcher.ts";
 import { renderTopbar, topbarScript } from "./topbar.ts";
 
@@ -73,8 +72,7 @@ ${result("connected", t("installer.connected"), t("installer.connectedHint"))}
 ${result("declined", t("installer.declined"), t("installer.declinedHint"))}
 ${result("expired", t("installer.expired"), t("installer.expiredHint"), !code)}
 </main><footer>${languages}</footer>
-<script data-blasto-ui>
-${blastoUiScript}</script>
+${uiScriptTag()}
 <script>
 const $ = (id) => document.getElementById(id);
 const failed = ${json(translate(language, "requestFailed"))};

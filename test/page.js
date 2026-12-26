@@ -1,6 +1,8 @@
 import { register } from "node:module";
+import { runInNewContext } from "node:vm";
 register("../scripts/loader.mjs", import.meta.url);
 const { blastoUiScript } = await import("../src/blasto-ui.ts");
+const { assetBody } = await import("../src/assets.ts");
 
 /** The vendored components, loaded without a DOM. Its list helpers are plain functions. */
 export const kit = (() => {
@@ -9,8 +11,33 @@ export const kit = (() => {
   return module.exports;
 })();
 
-/** The page's own code. The theme snippet comes first and uses the same bare script tag. */
-export const pageScript = (html) => html.split("<script>").at(-1).split("</script>")[0];
+/** The names of the static files that a page loads, in order. */
+export const pageAssets = (html) => [...html.matchAll(/<(?:script|link)\b[^>]* (?:src|href)="\/assets\/([^"?]+)/g)].map((match) => match[1]);
+
+/**
+ * The page's own code: its inline script, then the files that it loads after the shared components.
+ * The theme snippet comes first and uses the same bare script tag.
+ */
+export const pageScript = (html) => [
+  html.split("<script>").at(-1).split("</script>")[0],
+  ...pageAssets(html).filter((name) => name.endsWith(".js") && name !== "blasto-ui.js").map(assetBody),
+].join("\n");
+
+/** The page with the rules of its stylesheets in place. */
+export const withStyles = (html) => html.replace(/<link rel="stylesheet" href="\/assets\/([^"?]+)[^>]*>/g,
+  (_, name) => "<style>\n" + assetBody(name) + "</style>");
+
+/** Lets a stub document load another static script into the context, as the browser does for a language. */
+export function loadsScripts(context, loaded = []) {
+  context.document.createElement = () => ({ remove() {} });
+  context.document.head = { append(script) {
+    const name = script.src.split("/assets/")[1].split("?")[0];
+    loaded.push(name);
+    runInNewContext(assetBody(name), context);
+    script.onload();
+  } };
+  return context;
+}
 
 /**
  * Stands in for the vendored components, for tests that run a page without a real DOM.

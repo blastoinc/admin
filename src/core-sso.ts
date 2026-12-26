@@ -304,7 +304,7 @@ async function problem(request: Request, env: SsoConfig, origin: string, error: 
   const strings = JSON.stringify(uiStrings(lang)).replaceAll("<", "\\u003c");
   const uiScript = "\n" + blastoUiScript;
   const barScript = "\nBlastoUI.setStrings(" + strings + ");" + topbarScript(apps);
-  const body = `${pageStart(lang, "Blasto Admin", '<meta name="robots" content="noindex">')}
+  const body = `${pageStart(lang, "Blasto Admin", '<meta name="robots" content="noindex">', true)}
 <style>
 ${authCardStyles}${authErrorStyles}</style></head><body>
 ${renderTopbar(lang, apps)}

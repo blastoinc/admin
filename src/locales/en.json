@@ -48,6 +48,7 @@
   "switcher_search_placeholder": "Jump to an app...",
   "switcher_no_results": "No matching apps",
   "switcher_shortcut_hint": "Quick jump",
+  "pageLoading": "Loading Blasto Admin…",
   "switcher_loading": "Loading apps...",
   "switcher_error": "Unable to load apps. Please try again.",
   "switcher_retry": "Retry",
