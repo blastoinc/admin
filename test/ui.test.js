@@ -256,6 +256,7 @@ test("Settings offers the theme control and a local owner keeps the choice in th
   assert.ok(act, "Settings is in the navigation");
   await page.click(act[1]);
   assert.match(page.elements["#root"].innerHTML, /data-theme-control|theme-control/);
+  assert.match(page.elements["#root"].innerHTML, /<details class="pad section-line" id="outbox-history"><summary>/);
   await page.choose("dark");
   assert.ok(!page.requests.some(([, url]) => url === "/api/profile/theme"));
   assert.ok(page.ui.calls.some(([, message]) => message === catalogs.en.themeSaved));
