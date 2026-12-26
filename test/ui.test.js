@@ -249,7 +249,7 @@ test("every waitlist row can be deleted after confirmation", async () => {
 });
 
 test("Settings offers the theme control and a local owner keeps the choice in the browser", async () => {
-  const page = await dashboard();
+  const page = await dashboard({ outbox: [] });
   const settings = catalogs.en.settings;
   const tab = page.elements["#header"]?.innerHTML ?? Object.values(page.elements).map((e) => e.innerHTML).join("");
   const act = [...tab.matchAll(/data-act="(tab:\d+)"[^>]*>([^<]*)/g)].find((match) => match[2].trim() === settings);
