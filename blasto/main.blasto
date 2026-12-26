@@ -9,9 +9,10 @@ import { switcherCatalog, switcherOrigin, switcherHostSuffix, siblingOrigin, swi
 import { unhandled, Answer } from "./command.blasto";
 import { languageCommand } from "./language.blasto";
 import { limitCommand } from "./limits.blasto";
-import { authCommand } from "./auth.blasto";
+import { authCommand, opening } from "./auth.blasto";
 import { ssoCommand, silentError, autoSso, autoLogin, authorizePrompt, autoMark, reuseState, callbackStep, holdChange } from "./sso.blasto";
 import { turnstileCommand } from "./turnstile.blasto";
+import { assetName, cacheFor, deliveryCommand } from "./delivery.blasto";
 import { requestCommand } from "./request.blasto";
 import { signupCommand } from "./signup.blasto";
 import { installerCommand } from "./installer.blasto";
@@ -216,6 +217,7 @@ function dispatch(op: string, a: string[]): Answer {
     if (op.startsWith("sso.")) { return ssoCommand(op, a); }
     if (op.startsWith("turnstile.")) { return turnstileCommand(op, a); }
     if (op.startsWith("request.")) { return requestCommand(op, a); }
+    if (op.startsWith("delivery.")) { return deliveryCommand(op, a); }
     if (op.startsWith("route.")) { return routeCommand(op, a); }
     if (op.startsWith("license.")) { return licenseCommand(op, a); }
     if (op.startsWith("signup.")) { return signupCommand(op, a); }
@@ -293,6 +295,9 @@ test(command("auth.gate", ["POST /api/auth/login", "false", "false", "false"]) =
 test(command("auth.gate", ["GET /api/admin/audit", "true", "false", "false"]) === no("Sign in required", 401));
 test(command("auth.gate", ["POST /api/auth/totp/setup", "true", "true", "true"]) === no("Already enabled", 400));
 test(command("auth.valid", ["true", "true", "100", "100"]) === "false");
+test(opening(true, "dashboard") === true);
+test(opening(false, "dashboard") === false);
+test(opening(true, "") === false);
 test(command("auth.code", ["invite", "0", "1", "2", "3", "32", "33", "34", "255"]) === "BLASTO-ABCD-ABC9");
 test(command("auth.code", ["device", "0", "0", "0", "0", "0", "0", "0", "31"]) === "AAAA-AAA9");
 test(command("auth.code", ["email", "0", "0", "0", "7"]) === "00000007");
@@ -410,6 +415,19 @@ test(command("route.versioned", ["/api/healthy"]) === "false");
 test(command("route.versioned", ["/api/recovery/rollback"]) === "true");
 test(command("route.icon", ["/app-icons/command-center.svg"]) === "command-center");
 test(command("route.icon", ["/app-icons/../core.svg"]) === "");
+
+// Static files and caching
+test(assetName("/assets/dashboard.js") === "dashboard.js");
+test(assetName("/assets/copy-es.js") === "copy-es.js");
+test(assetName("dashboard.js") === "");
+test(assetName("/assets/") === "");
+test(assetName("/assets/dashboard.js copy-en.js") === "");
+test(assetName("/assets/../api/admin/licenses") === "");
+test(cacheFor("asset", true) === "public, max-age=31536000, immutable");
+test(cacheFor("asset", false) === "public, max-age=0, must-revalidate");
+test(cacheFor("icon", false) === "public, max-age=86400");
+test(cacheFor("page", true) === "no-store");
+test(cacheFor("", true) === "no-store");
 
 // Licenses
 function stateExample(plan: string, status: string, tenant: string, expires: i64): string {

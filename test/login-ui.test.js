@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
-import { blastoUi, pageScript } from "./page.js";
+import { blastoUi, pageScript, withStyles } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { renderHtml } = await import("../src/ui.ts");
 const { catalogs: { en, es } } = await import("../src/i18n.ts");
@@ -46,7 +46,7 @@ async function open({ lang = "en", session, login } = {}) {
     },
     location: { assign() {} },
     fetch: async (url) => {
-      if (url === "/api/auth/session")
+      if (url === "/api/auth/session?view=dashboard")
         return { ok: true, json: async () => session ?? { authenticated: false, setup_required: false, totp_enabled: true } };
       if (typeof login === "function") return login(url);
       return login ?? {
@@ -71,7 +71,7 @@ function assertBannerChrome(html) {
 test("login, setup and SSO cards include a hidden assertive error banner", async () => {
   for (const [lang, catalog] of [["en", en], ["es", es]]) {
     const login = await open({ lang, session: { authenticated: false, setup_required: false, totp_enabled: true } });
-    assertBannerChrome(login.html);
+    assertBannerChrome(withStyles(login.html));
     assert.match(login.elements["#root"].innerHTML, /id="login-error"[^>]*role="alert"[^>]*aria-live="assertive"/);
     assert.ok(login.elements["#root"].innerHTML.includes(catalog.loginFailed));
     assert.ok(login.elements["#root"].innerHTML.includes(catalog.otp));
@@ -103,7 +103,7 @@ test("an authenticated session loads the app and never draws the Core sign-in ca
     location: { assign() { throw new Error("signed-in session must not redirect"); } },
     fetch: async (url) => ({
       ok: true,
-      json: async () => url === "/api/auth/session"
+      json: async () => url === "/api/auth/session?view=dashboard"
         ? { authenticated: true, sso_enabled: true, sso_auto: false, user: { username: "ada" } }
         : { tenants: [], licenses: [], overview: {} },
     }),

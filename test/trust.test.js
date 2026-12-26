@@ -277,7 +277,7 @@ test("the Trust tab links to Blasto Core and does not repeat the Core console", 
     document, navigator: {}, BlastoUI: blastoUi(),
     fetch: async (url, init) => {
       calls.push([init.method, url]);
-      return { ok: true, json: async () => url === "/api/auth/session" ? { authenticated: true } : { tenants: [], licenses: [] } };
+      return { ok: true, json: async () => url === "/api/auth/session?view=dashboard" ? { authenticated: true } : { tenants: [], licenses: [] } };
     },
   });
   await document.onclick({ target: { closest: () => ({ dataset: { act: "tab:7" } }) } });

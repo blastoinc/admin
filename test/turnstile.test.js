@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
+import { pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { AdminDO, dispatch } = await import("../src/index.ts");
 const { verifyTurnstile, turnstileEnforced, turnstileSiteKey } = await import("../src/turnstile.ts");
@@ -171,9 +172,9 @@ test("enabled pages load the widget, token field and Turnstile CSP", async () =>
   const html = await page.text();
   assert.match(html, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
   assert.match(html, /site-test/);
-  assert.match(html, /cf-turnstile/);
+  assert.match(pageScript(html), /cf-turnstile/);
   const csp = page.headers.get("Content-Security-Policy");
-  assert.match(csp, /script-src 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
+  assert.match(csp, /script-src 'self' 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
   assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
   assert.match(csp, /connect-src 'self' https:\/\/challenges\.cloudflare\.com/);
   const device = await dispatch(new Request(origin + "/device?code=ABCD-EFGH"), async () => new Response("no"), keys);

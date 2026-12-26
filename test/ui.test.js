@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
-import { blastoUi, pageScript } from "./page.js";
+import { blastoUi, pageAssets, pageScript, withStyles } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { renderHtml } = await import("../src/ui.ts");
 const { renderDevice } = await import("../src/device-page.ts");
 const { renderTopbar, topbarScript } = await import("../src/topbar.ts");
 const { switcherApps } = await import("../src/app-switcher.ts");
 const { blastoUiScript, blastoUiStyles, blastoUiVersion, themeHeadSnippet } = await import("../src/blasto-ui.ts");
+const { assetBody } = await import("../src/assets.ts");
 const { uiStrings } = await import("../src/page-shell.ts");
 const { catalogs } = await import("../src/i18n.ts");
 
@@ -18,10 +19,13 @@ test("every page starts with the theme snippet and carries the shared components
   for (const html of pages) {
     assert.match(html, /<html [^>]*data-module="admin" data-blasto-module="admin"><head><script>/);
     assert.ok(html.split("<head>")[1].startsWith(themeHeadSnippet.trimEnd()));
-    assert.ok(html.includes(blastoUiStyles) && html.includes(blastoUiScript));
+    assert.deepEqual(pageAssets(html).filter((name) => name.startsWith("blasto-ui.")), ["blasto-ui.css", "blasto-ui.js"]);
+    assert.ok(assetBody("blasto-ui.css").includes(blastoUiStyles));
+    assert.equal(assetBody("blasto-ui.js"), blastoUiScript);
     assert.match(html, /viewport-fit=cover/);
-    assert.match(html, /--blasto-topbar-h: 56px/);
-    for (const [, code] of html.matchAll(/<script(?: data-blasto-ui)?>([\s\S]*?)<\/script>/g)) new Function(code);
+    assert.match(withStyles(html), /--blasto-topbar-h: 56px/);
+    for (const [, code] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(code);
+    for (const name of pageAssets(html)) if (name.endsWith(".js")) new Function(assetBody(name));
   }
   assert.equal(blastoUiVersion, "2.1.0");
 });
@@ -68,7 +72,7 @@ test("the shared bar is 56px high, the menu 280px wide, and phones swap the swit
   assert.match(blastoUiStyles, /:has\(> \.blasto-topbar-menu\) > :is\(\.blasto-app-switcher, [^{]*\{ display: none/);
   // Admin does not override the shared sizes.
   for (const html of pages)
-    assert.doesNotMatch(html.replace(blastoUiStyles, ""), /--blasto-topbar-h:|\.blasto-app-(menu|switcher)[^{}<]*\{/);
+    assert.doesNotMatch(withStyles(html).replace(blastoUiStyles, ""), /--blasto-topbar-h:|\.blasto-app-(menu|switcher)[^{}<]*\{/);
 });
 
 test("the signed-in dashboard follows the shared order and repeats the apps in the mobile sheet", async () => {

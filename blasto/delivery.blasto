@@ -1,0 +1,28 @@
+// Delivery rules: which static files the browser may load and how long it may keep any answer.
+import { flag, unhandled, answer, Answer } from "./command.blasto";
+
+/// Styles, browser code and copy that hold no license, trust, installer or account data.
+export function assetNames(): string {
+    return "blasto-ui.css blasto-ui.js dashboard.css dashboard.js copy-en.js copy-es.js";
+}
+
+/// The file of an /assets/ address, or empty.
+export function assetName(path: string): string {
+    const name = path.stripPrefix("/assets/");
+    const names: string[] = assetNames().split(" ");
+    return `/assets/${name}` === path && names.includes(name) ? name : "";
+}
+
+/// The Cache-Control of an answer. Only an address that names the current content of a static file stays for good.
+/// Any other version is checked again on every use. Pages, API answers and everything unknown are never stored.
+export function cacheFor(kind: string, current: boolean): string {
+    if (kind === "icon") { return "public, max-age=86400"; }
+    if (kind !== "asset") { return "no-store"; }
+    return current ? "public, max-age=31536000, immutable" : "public, max-age=0, must-revalidate";
+}
+
+export function deliveryCommand(op: string, a: string[]): Answer {
+    if (op === "delivery.asset") { return answer(assetName(a[0])); }
+    if (op === "delivery.cache") { return answer(cacheFor(a[0], flag(a, 1))); }
+    return unhandled();
+}

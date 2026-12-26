@@ -385,7 +385,7 @@ test("dashboard offers Core sign-in and follows the global sign-out address", as
     location: { assign: (url) => visited.push(url), reload: () => visited.push("reload") },
     fetch: async (url) => ({
       ok: true,
-      json: async () => url === "/api/auth/session" ? session : data[url.slice(5)] ?? {},
+      json: async () => url === "/api/auth/session?view=dashboard" ? session : data[url.slice(5)] ?? {},
     }),
   });
   for (const [lang, catalog] of [["es", es], ["en", en]]) {
@@ -432,6 +432,21 @@ test("the theme follows the Core profile and falls back when Core does not offer
   assert.equal(c.count("/api/profile/theme"), count);
 });
 
+test("dashboard lists come only with a session that Core still confirms", async () => {
+  const c = client();
+  const path = "auth/session?view=dashboard";
+  assert.ok(!("dashboard" in await c.json(path)));
+  await c.login();
+  assert.deepEqual((await c.json(path)).dashboard.licenses, []);
+  assert.ok(!("dashboard" in await c.json("auth/session")));
+  const [key] = c.sessions();
+  // Core confirms a session again after 15 seconds. An operator who lost access gets no lists.
+  c.map.set(key, { ...c.map.get(key), checked_at: 0 });
+  c.core.user = { ...c.core.user, active: false };
+  const ended = await c.json(path);
+  assert.deepEqual([ended.authenticated, "dashboard" in ended], [false, false]);
+});
+
 test("the sign-in error page allows exactly its own scripts", async () => {
   const c = client();
   const response = await c.callback({ code: "x", state: "y" });
@@ -460,7 +475,7 @@ test("a signed-in browser loads the app and never starts silent Core sign-in", a
   assert.equal(html.status, 200);
   assert.equal(html.headers.get("location"), null);
   const body = await html.text();
-  assert.match(body, /id="root"><\/div>/);
+  assert.match(body, /<div id="root"><main class="page-loading">/);
 });
 
 const holdHeader = (response) =>

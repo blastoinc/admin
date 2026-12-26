@@ -1,7 +1,7 @@
 import { appSwitcherScript, appSwitcherStyles } from "./app-switcher-ui.ts";
-import { blastoUiScript } from "./blasto-ui.ts";
-import { catalogs } from "./i18n.ts";
-import { pageStart } from "./page-shell.ts";
+import { asset, assetAddress } from "./assets.ts";
+import { catalogs, translate } from "./i18n.ts";
+import { pageStart, styleLink, uiScriptTag } from "./page-shell.ts";
 import { dashboardStyles } from "./ui-styles.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
@@ -9,21 +9,35 @@ import type { Language } from "./languages.ts";
 import type { SwitcherApp } from "./app-switcher.ts";
 import { menuIconPath } from "./topbar.ts";
 
+const json = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+asset("dashboard.css", dashboardStyles + "\n" + appSwitcherStyles);
+// One file for each language. The page loads its own at start and the other one when somebody picks it.
+const copyFile = (language: string) => `copy-${language}.js`;
+for (const [language, messages] of Object.entries(catalogs))
+  asset(copyFile(language), `(globalThis.blastoCopy ??= {}).${language} = ${json(messages)};\n`);
+
+/** The static part of the page is cached. Only values that depend on the request or the configuration are inline. */
 export function renderHtml(language: Language, negotiated: boolean, siteKey = "", apps: SwitcherApp[] = []) {
-  return String.raw`${pageStart(language, "Blasto Admin")}
-<style>
-${dashboardStyles}
-${appSwitcherStyles}
-</style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
-<div id="root"></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog><dialog id="jump"></dialog>
+  const files = Object.fromEntries(Object.keys(catalogs).map((lang) => [lang, assetAddress(copyFile(lang))]));
+  return `${pageStart(language, "Blasto Admin")}
+${styleLink("dashboard.css")}${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
+<div id="root"><main class="page-loading"><p role="status">${translate(language, "pageLoading")}</p>${'<div class="loading-block" aria-hidden="true"></div>'.repeat(3)}</main></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog><dialog id="jump"></dialog>
 <div id="blasto-toasts" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
-<script data-blasto-ui>
-${blastoUiScript}</script>
 <script>
-const $ = (s) => document.querySelector(s),
+const pageLanguage = ${json(language)}, languageKnown = ${negotiated}, copyFiles = ${json(files)};
+const turnstileSiteKey = ${json(siteKey)};
+const bootApps = ${json(apps)};
+</script>
+${uiScriptTag()}
+<script src="${files[language]}"></script>
+<script src="${assetAddress("dashboard.js")}"></script></body></html>`;
+}
+
+/** The dashboard. It is the same for everybody, so it must never contain a value of a request. */
+asset("dashboard.js", String.raw`const $ = (s) => document.querySelector(s),
   root = $("#root"),
   modal = $("#modal");
-const catalogs = ${JSON.stringify(catalogs).replaceAll("<", "\\u003c")};
+const catalogs = globalThis.blastoCopy ??= {};
 const locales = ${JSON.stringify(INTL_LOCALES)};
 let lang, locale, timestamp;
 function t(key, values = {}) {
@@ -31,15 +45,26 @@ function t(key, values = {}) {
   if (!Object.hasOwn(messages, key)) return key;
   return messages[key].replace(/{{(\w+)}}/g, (_, name) => values[name]);
 }
-const catalogLabel = (value) => Object.hasOwn(catalogs.en, "default." + value)
+const catalogLabel = (value) => Object.hasOwn(catalogs[lang], "default." + value)
   ? t("default." + value) : value;
+/** Adds the copy of a language that this page has not loaded yet. */
+const loadCopy = (language) => catalogs[language] || new Promise((resolve, reject) => {
+  const script = document.createElement("script");
+  script.src = copyFiles[language];
+  script.onload = resolve;
+  script.onerror = () => {
+    script.remove();
+    reject(new Error());
+  };
+  document.head.append(script);
+});
 function setLanguage(language) {
   lang = language;
   document.documentElement.lang = lang;
   document.documentElement.dir = "ltr";
   locale = locales[lang];
   timestamp = new Intl.DateTimeFormat(locale, ${JSON.stringify(timestampOptions)});
-  BlastoUI.setStrings(Object.fromEntries(Object.keys(catalogs.en)
+  BlastoUI.setStrings(Object.fromEntries(Object.keys(catalogs[lang])
     .filter((key) => key.startsWith("ui.")).map((key) => [key.slice(3), t(key)])));
   updateLabels();
 }
@@ -48,9 +73,20 @@ function switcher() {
     Object.keys(locales).map(k => '<option lang="' + k + '" value="' + k + '"' +
       (lang === k ? " selected" : "") + '>' + t(k) + '</option>').join("") + '</select>';
 }
-document.onchange = (event) => {
+let languageChoice = 0;
+document.onchange = async (event) => {
   if (event.target.id !== "language") return;
-  setLanguage(event.target.value);
+  const choice = ++languageChoice, { value } = event.target;
+  try {
+    await loadCopy(value);
+  } catch (error) {
+    if (choice !== languageChoice) return;
+    event.target.value = lang;
+    return toastError(error);
+  }
+  // A newer choice wins, whichever file arrives first.
+  if (choice !== languageChoice) return;
+  setLanguage(value);
   document.cookie = "blasto_locale=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax";
   clearToasts();
   if (security?.authenticated) return refresh();
@@ -64,7 +100,6 @@ const esc = (x) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {
@@ -218,7 +253,6 @@ function clearAuthError() {
   const text = banner.querySelector?.(".auth-error-text");
   if (text) text.textContent = "";
 }
-const turnstileSiteKey = ${JSON.stringify(siteKey)};
 let turnstileId;
 function resetTurnstile() {
   try {
@@ -287,9 +321,11 @@ modal.oncancel = (event) => {
   event.preventDefault();
   leaveModal();
 };
+// The lists that came with the confirmed session. The first dashboard uses them once, later ones ask again.
+let opening;
 async function start() {
   try {
-    security = await api("auth/session");
+    ({ dashboard: opening, ...security } = await api("auth/session?view=dashboard"));
     loadTheme();
     if (security.authenticated) return await refresh();
     if (security.sso_auto && security.sso_login_url) {
@@ -437,10 +473,12 @@ function rows() {
 async function render(requestedPage = invitePage) {
   const tab = current, language = lang;
   const generation = ++pageGeneration;
+  const ready = opening;
+  opening = undefined;
   let content = "",
     buttons = "";
   if (tab === 0) {
-    const [k, tenantData, l] = await Promise.all([admin("overview"), admin("tenants"), admin("licenses")]);
+    const [k, tenantData, l] = ready ? [ready.overview, ready, ready] : await Promise.all([admin("overview"), admin("tenants"), admin("licenses")]);
     tenants = tenantData.tenants;
     licenses = l.licenses;
     buttons =
@@ -1551,8 +1589,16 @@ document.onclick = async (e) => {
 };
 const device = [...(navigator.languages || []), navigator.language || ""]
   .map(tag => tag.toLowerCase().split("-")[0]).find(k => Object.hasOwn(locales, k));
-setLanguage(${negotiated} ? "${language}" : device || "${language}");
-BlastoUI.initTheme({ onChange: saveTheme });
-start();
-</script></body></html>`;
+async function open() {
+  let language = languageKnown ? pageLanguage : device || pageLanguage;
+  try {
+    await loadCopy(language);
+  } catch {
+    language = pageLanguage;
+  }
+  setLanguage(language);
+  BlastoUI.initTheme({ onChange: saveTheme });
+  await start();
 }
+open();
+`);

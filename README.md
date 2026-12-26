@@ -43,6 +43,7 @@ Business rules live in `blasto/`. TypeScript handles HTTP, storage, crypto, emai
 | Module | Rules |
 | --- | --- |
 | `routes.blasto`, `request.blasto` | API operations, discovery, origins, sizes, page policy, storage selection |
+| `delivery.blasto` | Static files and how long a browser may keep an answer |
 | `validation.blasto`, `language.blasto` | Input fields, languages, error messages, dates and relative times |
 | `auth.blasto`, `sso.blasto`, `turnstile.blasto`, `limits.blasto` | Owner sign-in, Core sign-in, bot checks and rate limits |
 | `licensing.blasto`, `recovery.blasto` | Plans, license status, check-ins, tenant access, component health and snapshots |

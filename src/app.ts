@@ -118,8 +118,10 @@ function failure(e: unknown, request: Request, locale: Language) {
     },
     {
       status: e instanceof Failure ? e.status : 500,
-      headers: e instanceof Failure && e.retryAfter
-        ? { "Retry-After": String(e.retryAfter) } : undefined,
+      headers: {
+        "Cache-Control": recall("delivery.cache", "api", false),
+        ...(e instanceof Failure && e.retryAfter && { "Retry-After": String(e.retryAfter) }),
+      },
     },
   );
 }
@@ -379,6 +381,32 @@ async function route(
     });
   }
   const summary = (l: License) => summaries([l])[0];
+  function overview(owners: Tenant[], grants: License[]) {
+    const valid = summaries(grants).filter((x) => x.valid);
+    return {
+      active_tenants: owners.filter((t) => recall("license.tenantActive", t.status) === "true").length,
+      active_trials: valid.filter((x) => x.is_trial).length,
+      comped_licenses: valid.filter((x) => x.is_comped).length,
+      expiring_soon: valid.filter((x) => x.expires_at && Date.parse(x.expires_at) <= Date.now() + 7 * day).length,
+      total_licenses: grants.length,
+      active_codes: availability(all<Invite>("code")).filter(Boolean).length,
+      active_deals: availability(billing.deals).filter(Boolean).length,
+    };
+  }
+  function licenseRows(rows: License[]) {
+    const states = summaries(rows);
+    return rows.map((l, i) => ({ ...l, ...states[i], license_status: l.status }));
+  }
+  /** The lists of the first page, read once in the gate pass that confirmed the session. */
+  function opening() {
+    try {
+      const owners = tenants(), grants = licenses();
+      return { dashboard: { overview: overview(owners, grants), tenants: owners, licenses: licenseRows(grants) } };
+    } catch {
+      // A damaged record must not hide the session. The page then asks for each list and shows the error.
+      return {};
+    }
+  }
   if (operation === "health" && recovery)
     return { data: recovery.health() };
   if (operation === "capabilities")
@@ -458,6 +486,7 @@ async function route(
       if (action === "GET /api/auth/session")
         return {
           data: {
+            ...(flag("auth.opening", auth.data.authenticated === true, url.searchParams.get("view") ?? "") && opening()),
             ...auth.data,
             sso_enabled: !!env.CORE_SSO_URL,
             sso_login_url: ssoPath + "login",
@@ -499,25 +528,7 @@ async function route(
     return signup(s, url, method, to, b, locale, audit, atomic, ip);
   if (operation === "free.grant" || operation === "free.machine" || operation === "free.status")
     return freePremium(operation, b, url.searchParams, s, sql, env.MACHINE_PEPPER ?? "", secret, atomic, audit);
-  if (operation === "overview") {
-    const rows = summaries(licenses()).filter((x) => x.valid);
-    return {
-      data: {
-        active_tenants: tenants().filter(
-          (t) => recall("license.tenantActive", t.status) === "true",
-        ).length,
-        active_trials: rows.filter((x) => x.is_trial).length,
-        comped_licenses: rows.filter((x) => x.is_comped).length,
-        expiring_soon: rows.filter(
-          (x) =>
-            x.expires_at && Date.parse(x.expires_at) <= Date.now() + 7 * day,
-        ).length,
-        total_licenses: licenses().length,
-        active_codes: availability(all<Invite>("code")).filter(Boolean).length,
-        active_deals: availability(billing.deals).filter(Boolean).length,
-      },
-    };
-  }
+  if (operation === "overview") return { data: overview(tenants(), licenses()) };
   if (operation === "audit")
     return { data: { audit: all("audit", 500) } };
   if (operation === "outbox")
@@ -540,10 +551,7 @@ async function route(
     return { data: { ...catalog(billing, true), id: key } };
   }
   if (operation === "tenants.list") return { data: { tenants: tenants() } };
-  if (operation === "licenses.list") {
-    const rows = licenses(), states = summaries(rows);
-    return { data: { licenses: rows.map((l, i) => ({ ...l, ...states[i], license_status: l.status })) } };
-  }
+  if (operation === "licenses.list") return { data: { licenses: licenseRows(licenses()) } };
   if (operation === "codes.list") {
     const rows = all<Invite>("code"), open = availability(rows);
     return { data: { codes: rows.map((x, i) => ({ ...x, available: open[i] })) } };
