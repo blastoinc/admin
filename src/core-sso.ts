@@ -10,8 +10,9 @@ import { decode, encode } from "./licensing.ts";
 import { checksum } from "./migrations.ts";
 import { call as command, flag, rule } from "./rules.ts";
 import { switcherApps } from "./app-switcher.ts";
-import { authCardStyles, authErrorStyles, pageStart, themeScriptSource } from "./page-shell.ts";
-import { renderTopbar, topbarScript, topbarScriptSource } from "./topbar.ts";
+import { blastoUiScript } from "./blasto-ui.ts";
+import { authCardStyles, authErrorStyles, pageStart, scriptSource, themeScriptSource, uiStrings } from "./page-shell.ts";
+import { renderTopbar, topbarScript } from "./topbar.ts";
 
 export interface SsoConfig {
   CORE_SSO_URL?: string;
@@ -58,8 +59,14 @@ const cookie = (request: Request, name: string) =>
   command("auth.cookie", request.headers.get("cookie") ?? "", name);
 const stateCookie = (value: string, secure: boolean) =>
   command("auth.setCookie", stateName, value, Number(command("auth.ssoStateLifetime")), secure);
-const holdCookie = (value: string, secure: boolean) =>
-  command("auth.setCookie", holdName, value, Number(command("auth.sessionLifetime")), secure);
+/** Sets or clears the short cooldown between silent checks. Blasto decides which step does what. */
+function applyHold(response: Response, step: string, secure: boolean) {
+  const change = command("sso.hold", step);
+  if (change === "keep") return;
+  response.headers.append("Set-Cookie", command(
+    "auth.setCookie", holdName, change === "set" ? "1" : "", Number(command("sso.holdLifetime")), secure,
+  ));
+}
 const held = (request: Request) => !!cookie(request, holdName);
 const themeOf = (value: unknown) =>
   (typeof value === "string" && command("sso.theme", value) as Theme) || undefined;
@@ -211,7 +218,10 @@ async function signIn(tokens: Body, store: KeyValues, env: SsoConfig, run: Run, 
 
 export async function startLogin(request: Request, env: SsoConfig, secure = true, silent = false) {
   const auto = silent || flag("sso.autoLogin", new URL(request.url).searchParams.get("auto") ?? "");
-  const state = token(), nonce = token(), verifier = token();
+  const [oldState, oldNonce, oldVerifier, oldMark = ""] = cookie(request, stateName).split(".");
+  const [state, nonce, verifier] = oldVerifier && flag("sso.reuse", auto, oldMark)
+    ? [oldState, oldNonce, oldVerifier]
+    : [token(), token(), token()];
   const challenge = await crypto.subtle.digest("SHA-256", bytes(verifier));
   const query = new URLSearchParams({
     response_type: "code",
@@ -233,12 +243,12 @@ export async function startLogin(request: Request, env: SsoConfig, secure = true
   headers.append("Set-Cookie", stateCookie(
     [state, nonce, verifier, ...(mark ? [mark] : [])].join("."), secure,
   ));
-  // A silent attempt holds further automatic checks until sign-in succeeds or the person starts again.
-  headers.append("Set-Cookie", holdCookie(auto ? "1" : "", secure));
-  return new Response(null, { status: 302, headers });
+  const response = new Response(null, { status: 302, headers });
+  applyHold(response, auto ? "silent_start" : "manual_start", secure);
+  return response;
 }
 
-/** Signed-in browsers load the app. Others start one silent Core check, unless a hold is set. */
+/** Signed-in browsers load the app. Others start one silent Core check, unless one just found nobody signed in. */
 export async function openPage(
   request: Request, store: KeyValues, env: SsoConfig, secure = true, run: Run = direct,
 ) {
@@ -253,15 +263,16 @@ export async function handleCallback(
 ) {
   const { origin, searchParams: query } = new URL(request.url);
   let response: Response;
-  let signedIn = false;
+  let outcome = "failed";
   try {
     const [state, nonce, verifier = "", mark = ""] = cookie(request, stateName).split(".");
     const error = query.get("error") ?? "", code = query.get("code") ?? "";
     const matches = !!state && !!verifier && equal(bytes(state), bytes(query.get("state") ?? ""));
     const auto = mark === command("sso.autoMark", true);
-    if (auto && matches && flag("sso.silent", error)) {
-      response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } });
-    } else {
+    const signedIn = !!(await run(() => currentSession(store, request)));
+    const step = command("sso.step", matches, auto, error, signedIn);
+    response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } });
+    if (step === "continue") {
       rule("sso.callback", matches, error, !!error, !!code);
       const tokens = await exchange(env, {
         grant_type: "authorization_code",
@@ -270,15 +281,16 @@ export async function handleCallback(
         code_verifier: verifier,
       }, "SSO_FAILED");
       const { id } = await signIn(tokens, store, env, run, nonce);
-      response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } });
       response.headers.append("Set-Cookie", sessionCookie(id, secure));
-      signedIn = true;
+      outcome = "signed_in";
+    } else {
+      outcome = step;
     }
   } catch (error) {
     response = await problem(request, env, origin, error);
   }
   response.headers.append("Set-Cookie", stateCookie("", secure));
-  response.headers.append("Set-Cookie", holdCookie(signedIn ? "" : "1", secure));
+  applyHold(response, outcome, secure);
   return response;
 }
 async function problem(request: Request, env: SsoConfig, origin: string, error: unknown) {
@@ -288,12 +300,17 @@ async function problem(request: Request, env: SsoConfig, origin: string, error: 
   const [href, label] = message === operatorRequired
     ? [logoutUrl(env, origin), translate(lang, "ssoSwitch")]
     : [ssoPath + "login", translate(lang, "ssoRetry")];
+  const apps = switcherApps(env, new URL(request.url));
+  const strings = JSON.stringify(uiStrings(lang)).replaceAll("<", "\\u003c");
+  const uiScript = "\n" + blastoUiScript;
+  const barScript = "\nBlastoUI.setStrings(" + strings + ");" + topbarScript(apps);
   const body = `${pageStart(lang, "Blasto Admin", '<meta name="robots" content="noindex">')}
 <style>
 ${authCardStyles}${authErrorStyles}</style></head><body>
-${renderTopbar(lang, switcherApps(env, new URL(request.url)))}
+${renderTopbar(lang, apps)}
 <main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p class="auth-error-text">${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main>
-<script>${topbarScript}</script></body></html>`;
+<script data-blasto-ui>${uiScript}</script>
+<script>${barScript}</script></body></html>`;
   return new Response(body, {
     status,
     headers: {
@@ -301,7 +318,8 @@ ${renderTopbar(lang, switcherApps(env, new URL(request.url)))}
       "Content-Language": lang,
       "Content-Type": "text/html;charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; img-src 'self'; script-src " + await themeScriptSource() + " " + await topbarScriptSource() +
+        "default-src 'none'; img-src 'self'; script-src " +
+        [await themeScriptSource(), await scriptSource(uiScript), await scriptSource(barScript)].join(" ") +
         "; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },
   });
@@ -325,7 +343,9 @@ export async function passwordLogin(
   );
   const { id, user } = await signIn(tokens, store, env, run);
   await run(async () => store.delete(bucket));
-  return reply({ authenticated: true, totp_enabled: false, user }, sessionCookie(id, secure));
+  const response = reply({ authenticated: true, totp_enabled: false, user }, sessionCookie(id, secure));
+  applyHold(response, "signed_in", secure);
+  return response;
 }
 
 /** The unexpired local session of this browser, without asking Core. */
@@ -467,7 +487,5 @@ export async function logout(
   const session = await run(() => currentSession(store, request));
   const { origin } = new URL(request.url);
   const result = await revokeAndLogout(store, session, env, origin, run, waitUntil);
-  const response = reply({ authenticated: false, ...result }, sessionCookie("", secure));
-  response.headers.append("Set-Cookie", holdCookie("1", secure));
-  return response;
+  return reply({ authenticated: false, ...result }, sessionCookie("", secure));
 }

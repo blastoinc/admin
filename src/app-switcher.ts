@@ -39,12 +39,8 @@ type SwitcherEnv = {
 };
 
 const catalog = JSON.parse(invoke("switcherCatalog")) as CatalogApp[];
-const webCatalog = JSON.parse(invoke("switcherWebCatalog")) as CatalogApp[];
 
 export const apps = catalog.map((app) =>
-  [app.id, app.name, app.uri_scheme || null] as const);
-
-export const webApps = webCatalog.map((app) =>
   [app.id, app.name, app.uri_scheme || null] as const);
 
 function fromBlasto(app: BlastoSwitcherApp): SwitcherApp {
@@ -97,23 +93,19 @@ export function siblingOrigin(id: string, hostname: string) {
   return origin || undefined;
 }
 
-/** Sibling map for the five web apps, resolved from the request hostname. */
-export function switcherSiblingMap(hostname: string) {
-  return Object.fromEntries(webApps.map(([id]) => [id, siblingOrigin(id, hostname) ?? ""]));
-}
-
 /** All six apps in canonical order, with configured URLs first and sibling origins next. */
 export function switcherApps(env: SwitcherEnv, url: URL): SwitcherApp[] {
   return (JSON.parse(invoke("switcherApps", JSON.stringify(resolveInput(env, url)))) as BlastoSwitcherApp[])
     .map(fromBlasto);
 }
 
+/** Rows for the desktop menu, or plain links for the mobile menu. */
 export function switcherMenuRows(
-  resolved: Array<SwitcherApp & { description?: string }> = [],
+  resolved: Array<SwitcherApp & { description?: string }>, menu: boolean,
 ) {
-  return invoke("switcherMenuRows", JSON.stringify(resolved.map((app) => ({
+  return invoke("switcherMenuRows", JSON.stringify({ menu, apps: resolved.map((app) => ({
     id: app.id, name: app.name, web_url: app.web_url, description: app.description ?? "",
-  }))));
+  })) }));
 }
 
 // A change detector over non-secret state, independent of the request time.
