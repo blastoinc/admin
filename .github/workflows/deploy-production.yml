@@ -1,0 +1,41 @@
+name: Deploy to production
+# Started by hand. Releases the exact commit that dev is running, so deploy to dev and check it first.
+# Never run "wrangler deploy" here. It would drop the live databases, sign-in settings and service links.
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: What to deploy
+        type: choice
+        options: [admin, core-safety]
+        default: admin
+      config_reviewed:
+        description: I applied the changed Worker configuration and migrations by hand
+        type: boolean
+        default: false
+      version_id:
+        description: To undo a release, paste the version ID to restore. Leave empty to deploy.
+        type: string
+permissions:
+  actions: read
+  checks: read
+  contents: read
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://${{ inputs.service == 'core-safety' && 'core' || 'admin' }}.blasto.dev
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/deploy-worker
+        with:
+          service: ${{ inputs.service }}
+          target: prod
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          config-reviewed: ${{ inputs.config_reviewed }}
+          version-id: ${{ inputs.version_id }}

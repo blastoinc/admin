@@ -34,6 +34,8 @@ const SERVICES = {
     assets: { run_worker_first: ['/api/*'] }, assetsToml: 'directory = "./dist"\nrun_worker_first = ["/api/*"]'
   }
 }
+// The deploy buttons run on the commit they release, so their own checks never count.
+const BUTTON = /(^|\/)deploy-(dev|production)\.yml$/
 const RISKY = /(^|\/)(wrangler[^/]*\.(jsonc?|toml)|migrations\/.*)$/
 
 const fail = message => { throw new Error(message) }
@@ -73,9 +75,12 @@ const same = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
 
 // Every check on the exact commit must be finished and green.
 function requireGreen(name, sha) {
-  const { check_runs: runs, total_count: total } = ghJson(`repos/blastoinc/${name}/commits/${sha}/check-runs?per_page=100`)
-  if (!total) fail(`${name} ${sha.slice(0, 7)} has no CI checks.`)
-  if (total > runs.length) fail(`${name} has more than 100 checks. Review them by hand.`)
+  const { check_runs: all, total_count: total } = ghJson(`repos/blastoinc/${name}/commits/${sha}/check-runs?per_page=100`)
+  if (total > all.length) fail(`${name} has more than 100 checks. Review them by hand.`)
+  const buttons = ghJson(`repos/blastoinc/${name}/actions/runs?head_sha=${sha}&per_page=100`).workflow_runs
+    .filter(r => BUTTON.test(r.path)).map(r => r.check_suite_id)
+  const runs = all.filter(r => !buttons.includes(r.check_suite?.id))
+  if (!runs.length) fail(`${name} ${sha.slice(0, 7)} has no CI checks.`)
   const bad = runs.filter(r => r.status !== 'completed' || !['success', 'skipped', 'neutral'].includes(r.conclusion))
   if (bad.length) fail(`${name} ${sha.slice(0, 7)} is not green: ${bad.map(r => `${r.name} ${r.conclusion || r.status}`).join(', ')}`)
 }
@@ -159,6 +164,17 @@ const switchTo = (worker, id, message) => postJson(`/scripts/${worker}/deploymen
   strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }], annotations: { 'workers/message': message }
 })
 
+// The commit that a deploy button releases: the one it was started on for dev, and what dev runs for prod.
+async function commit(name, env) {
+  const s = service(name)
+  const wanted = env === 'prod' ? (await live(s.dev)).sha : s.localBuild ? 'main' : process.env.GITHUB_SHA
+  if (!wanted) fail(`Dev does not record which commit of ${name} it runs. Release to dev first.`)
+  const { sha } = ghJson(`repos/blastoinc/${name}/commits/${wanted}`)
+  const { status } = ghJson(`repos/blastoinc/${name}/compare/${sha}...main`)
+  if (!['ahead', 'identical'].includes(status)) fail(`${name} ${sha.slice(0, 7)} is not on main.`)
+  console.log(sha)
+}
+
 async function status(names) {
   for (const name of names) {
     const s = service(name), main = mainSha(name)
@@ -180,11 +196,13 @@ async function deploy(name, env, flags) {
   let bundle
   if (s.localBuild) {
     bundle = { files: flags.bundle || fail(`${name} has no CI bundle. Build it as described in SKILL.md and pass --bundle DIR.`) }
-  } else {
+  }
+  // A cloud session may not have GitHub access to a locally built repository. SKILL.md covers its checks.
+  if (!s.localBuild || process.env.GITHUB_ACTIONS) {
     requireGreen(name, sha)
     if (!flags['config-reviewed']) requireNoConfigChange(name, before.sha, sha)
-    bundle = ciBundle(name, sha)
   }
+  bundle ||= ciBundle(name, sha)
   try {
     const files = walk(bundle.files)
     const isAsset = f => f.includes('/dist/')
@@ -251,6 +269,7 @@ async function deploy(name, env, flags) {
 }
 
 const USAGE = `release.mjs status [service...]
+release.mjs commit <service> <dev|prod>
 release.mjs deploy <service> <dev|prod> [--sha FULL_SHA] [--config-reviewed] [--upload-only] [--force] [--bundle DIR]
 release.mjs rollback <service> <dev|prod> <version-id>`
 
@@ -266,7 +285,8 @@ async function main([command, ...rest]) {
   if (flags.bundle && !existsSync(flags.bundle)) fail(`No such folder: ${flags.bundle}`)
   if (command === 'status') return status(args.length ? args : Object.keys(SERVICES))
   const [name, env, id] = args
-  if (!['deploy', 'rollback'].includes(command) || !['dev', 'prod'].includes(env)) fail(USAGE)
+  if (!['commit', 'deploy', 'rollback'].includes(command) || !['dev', 'prod'].includes(env)) fail(USAGE)
+  if (command === 'commit') return commit(name, env)
   if (command === 'deploy') return deploy(name, env, flags)
   await switchTo(service(name)[env], id || fail(USAGE), `Roll back ${name} ${env}`)
   console.log(`${name} ${env}: rolled back to ${id}`, await probe(hostOf(service(name), env)))
