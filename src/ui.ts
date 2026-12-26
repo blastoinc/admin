@@ -666,8 +666,8 @@ async function render(requestedPage = invitePage) {
           '</h2><p>' + t("ssoAccountHelp") + '</p>'
         : '<h2>' + t("twoFactor") + '</h2>' + strip(security.totp_enabled ? "active" : "inactive", t("factorHelp")) + '<br>' +
           group(btn(security.totp_enabled ? t("disable") : t("configure"), "totp", security.totp_enabled ? "danger" : true))) +
-      '</div><h2 class="pad section-line">' + t("outboxTitle") + '</h2>' +
-      outbox;
+      '</div><details class="pad section-line" id="outbox-history"><summary>' + t("outboxTitle") + '</summary>' +
+      outbox + '</details>';
   }
   if (tab !== current || language !== lang || generation !== pageGeneration) return;
   const title = tab ? tabs[tab] : t("dashboard");
