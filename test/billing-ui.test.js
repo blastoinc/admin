@@ -20,16 +20,12 @@ function server() {
     list: ({ prefix }) => structuredClone([...map].filter(([k]) => k.startsWith(prefix)).reverse()),
   };
   const state = { storage: { transactionSync: (fn) => fn(), kv }, blockConcurrencyWhile: (fn) => fn() };
-  let app = new AdminDO(state, { BLASTO_INVITE_SERVICE_SECRET: "test-only" }),
+  let app = new AdminDO(state, {}),
     cookie = "";
   async function request(path, { method = "GET", headers = {}, body } = {}) {
     const res = await app.fetch(
       new Request("https://admin.blasto.dev/api/" + path, {
-        method, body, headers: {
-          "Content-Type": "application/json",
-          ...(path === "billing/catalog" ? { "X-Blasto-Service-Secret": "test-only" } : {}),
-          ...headers, cookie,
-        },
+        method, body, headers: { "Content-Type": "application/json", ...headers, cookie },
       }),
     );
     cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
@@ -44,7 +40,7 @@ function server() {
   return {
     api, kv, request,
     setup: () => api("auth/setup", { username: "owner", password: "test password" }),
-    restart: () => (app = new AdminDO(state, { BLASTO_INVITE_SERVICE_SECRET: "test-only" })),
+    restart: () => (app = new AdminDO(state, {})),
   };
 }
 const decode = (s) =>
