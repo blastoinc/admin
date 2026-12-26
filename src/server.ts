@@ -31,7 +31,7 @@ async function mysqlApi(url: string) {
   const recovery: Recovery = new Recovery(storage);
   return {
     api: (request: Request) => handle(request, storage.kv, config, run, fn => storage.transactionSync(fn), recovery,
-      task => { pending = Promise.all([pending, task]); }),
+      task => { pending = Promise.all([pending, task]); }, storage.sql),
     close: async () => {},
   };
 }
@@ -45,7 +45,7 @@ function storedApi(database: Backend) {
         const value = await fn();
         await flush();
         return value;
-      }, fn => storage.transactionSync(fn), recovery);
+      }, fn => storage.transactionSync(fn), recovery, undefined, storage.sql);
     }));
     pending = result.then(() => {}, () => {});
     return result;

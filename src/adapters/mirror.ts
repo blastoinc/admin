@@ -1,5 +1,5 @@
 import type { AdminStorage, KeyValues } from "./storage.ts";
-import { bootstrap, migrations } from "../migrations.ts";
+import { bootstrap, migrations, statements } from "../migrations.ts";
 import { Failure } from "../input.ts";
 
 // A null body deletes the record.
@@ -24,6 +24,9 @@ const tables: Record<string, string> = {
   system_snapshots: "rowid",
   snapshot_chunks: "rowid",
   recovery_events: "rowid",
+  free_premium_grants: "id",
+  free_premium_machines: "machine_hash",
+  free_premium_velocity: "bucket_key",
 };
 type Values = Record<string, SqlStorageValue>;
 const store = (revision: string) => revision.split(":")[0];
@@ -72,7 +75,7 @@ export function mirror(local: AdminStorage, connect: Connect, reloaded = () => {
   function read({ kind, id }: { kind: string; id: string }): Row {
     const value = kind === "kv"
       ? local.kv.get(id)
-      : query(select(kind) + ` WHERE ${tables[kind]}=?`, Number(id))[0];
+      : query(select(kind) + ` WHERE ${tables[kind]}=?`, tables[kind] === "rowid" || tables[kind] === "version" ? Number(id) : id)[0];
     return { kind, id, body: value === undefined ? null : JSON.stringify(value) };
   }
   const everything = (): Row[] => [
@@ -96,7 +99,8 @@ export function mirror(local: AdminStorage, connect: Connect, reloaded = () => {
       const applied = new Set(
         rows.filter((row) => row.kind === "schema_migrations").map((row) => Number(row.id)),
       );
-      for (const step of migrations) if (applied.has(step.version)) query(step.sql);
+      for (const step of migrations) if (applied.has(step.version))
+        for (const sql of statements(step.sql)) query(sql);
       for (const { kind, id, body } of rows) {
         const value = JSON.parse(body!);
         if (kind === "kv") {

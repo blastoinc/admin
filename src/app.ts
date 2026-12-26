@@ -3,6 +3,7 @@ import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { signup, type SignupRoute } from "./signup.ts";
+import { bindMachine, freePremium, grantForLicense, syncGrant, syncTenantGrants, withFreeCaps, type Sql } from "./free-premium.ts";
 import { installer } from "./installer.ts";
 import { call, flag, read, recall, rule } from "./rules.ts";
 import { version, type Recovery } from "./migrations.ts";
@@ -13,7 +14,7 @@ import {
   type Language,
 } from "./languages.ts";
 import { translate, errorMessage } from "./i18n.ts";
-import { formatDateTime, timestampOptions } from "./datetime.ts";
+import { formatDate, formatDateTime, timestampOptions } from "./datetime.ts";
 import { authenticate, equal, token } from "./auth.ts";
 import {
   authorize,
@@ -104,8 +105,15 @@ function failure(e: unknown, request: Request, locale: Language) {
       ok: false,
       ...envelope,
       error,
-      ...(error === "LICENSE_SUSPENDED" && { code: error }),
-      message: errorMessage(locale, error),
+      ...(error === "LICENSE_SUSPENDED" || error === "machine_already_claimed" ? { code: error } : {}),
+      message: errorMessage(
+        locale,
+        error,
+        e instanceof Failure && e.next
+          ? { date: formatDate(e.next, locale, "long") }
+          : {},
+      ),
+      ...(e instanceof Failure && e.next ? { next_transfer_at: new Date(e.next).toISOString() } : {}),
       locale,
     },
     {
@@ -135,12 +143,14 @@ export async function handle(
   atomic: Atomic = (fn) => fn(),
   recovery?: Recovery,
   waitUntil?: (task: Promise<void>) => void,
+  sql?: Sql,
 ) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
   const signupPath = call("route.signup", path);
   const redeemInvite = signupPath === "redeem";
+  const freePath = call("route.free", path);
   const origin = request.headers.get("Origin");
   const local = env.BLASTO_LOCAL_MODE === "true" && localOrigin(url.origin) &&
     loopback(request.headers.get("host") ?? url.host);
@@ -187,6 +197,20 @@ export async function handle(
         // Core signs this form post, so it has no session and is not JSON.
         if (action === "POST " + ssoPath + "backchannel-logout")
           return finish(await handleBackchannelLogout(request, s, env, run));
+      }
+      if (freePath || method !== "GET") {
+        if (freePath) {
+          const secret = env.BLASTO_FREE_SERVICE_SECRET ?? "";
+          rule("free.serviceReady", !!secret.trim(), !!(env.MACHINE_PEPPER ?? "").trim(), !!sql);
+          const supplied = request.headers.get("X-Blasto-Service-Secret") ||
+            call("auth.bearer", request.headers.get("Authorization") ?? "");
+          const digest = async (value: string) => new Uint8Array(
+            await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+          );
+          const [actual, expected] = await Promise.all([digest(supplied), digest(secret)]);
+          rule("free.service", equal(actual, expected),
+            origin !== null || request.headers.has("Sec-Fetch-Mode"));
+        }
       }
       if (method !== "GET") {
         if (redeemInvite) {
@@ -243,6 +267,7 @@ export async function handle(
             atomic,
             locale,
             recovery,
+            sql,
           );
         } catch (e) {
           return failure(e, request, locale);
@@ -306,6 +331,7 @@ async function route(
   atomic: Atomic,
   locale: Language,
   recovery?: Recovery,
+  sql?: Sql,
 ): Promise<Result | Later | Recheck | Response> {
   const path = url.pathname,
     method = req.method,
@@ -381,11 +407,15 @@ async function route(
       const [info] = licenseStates([[l, s.get<Tenant>("tenant:" + l.tenant_id)?.status ?? ""]]);
       const hours = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72);
       rule("license.offline", Number.isSafeInteger(hours), hours);
+      if (flag("free.checkin", l.plan, typeof b.machine_hash === "string" ? b.machine_hash : "")) {
+        rule("free.serviceReady", true, !!(env.MACHINE_PEPPER ?? "").trim(), !!sql);
+        await bindMachine(sql!, env.MACHINE_PEPPER!, grantForLicense(sql, l.id, s), str(b.machine_hash, 1, 256), Date.now(), atomic, s);
+      }
       const manifest: Manifest = {
         license_id: l.id,
         tenant_id: l.tenant_id,
         plan: l.plan,
-        entitlements: l.entitlements,
+        entitlements: withFreeCaps(l) as Manifest["entitlements"],
         ...licensePolicy(info),
         issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
         offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
@@ -467,6 +497,8 @@ async function route(
     });
   if (operation === "signup" || group === "invites" || group === "waitlist")
     return signup(s, url, method, to, b, locale, audit, atomic, ip);
+  if (operation === "free.grant" || operation === "free.machine" || operation === "free.status")
+    return freePremium(operation, b, url.searchParams, s, sql, env.MACHINE_PEPPER ?? "", secret, atomic, audit);
   if (operation === "overview") {
     const rows = summaries(licenses()).filter((x) => x.valid);
     return {
@@ -524,6 +556,7 @@ async function route(
         for (const l of licenses())
           if (l.tenant_id === id) s.delete("license:" + l.id);
         s.delete("tenant:" + id);
+        syncTenantGrants(sql, s, id!);
         audit(id);
       });
       return { data: {} };
@@ -536,6 +569,7 @@ async function route(
     );
     atomic(() => {
       s.put("tenant:" + t.id, t);
+      if (id) syncTenantGrants(sql, s, id);
       audit(t.id);
     });
     return { data: { tenant: t } };
@@ -546,9 +580,10 @@ async function route(
     return { data: {} };
   }
   if (operation === "codes.create") {
-    const plan = choice(b.plan, plans),
-      to = b.email ? email(b.email) : null;
-    check(!b.send_email || to, "Recipient email required");
+    const plan = choice(b.plan, plans);
+    rule("free.ownerPlan", plan);
+    const recipient = b.email ? email(b.email) : null;
+    check(!b.send_email || recipient, "Recipient email required");
     const code = call("license.code", plan, token());
     const invite: Invite = {
       id: crypto.randomUUID(),
@@ -575,8 +610,8 @@ async function route(
     return {
       data: { code: invite },
       mail:
-        to && b.send_email === true
-          ? [to, translate(locale, "mailInvite"), code]
+        recipient && b.send_email === true
+          ? [recipient, translate(locale, "mailInvite"), code]
           : undefined,
     };
   }
@@ -590,6 +625,7 @@ async function route(
       "Invalid, expired or exhausted invite",
     );
     const plan = invite?.plan ?? choice(b.plan, plans);
+    if (!redeem) rule("free.ownerPlan", plan);
     const address = !redeem && b.tenant_id ? null : email(b.email);
     const old = address
       ? tenants().find((t) => t.email === address)
@@ -707,6 +743,8 @@ async function route(
     }
     atomic(() => {
       s.put("license:" + id, l);
+      if (operation === "licenses.status")
+        syncGrant(sql, s, sql ? grantForLicense(sql, id) : undefined);
       audit(id, operation === "licenses.status" ? "license." + l.status : "license.extend");
     });
     return { data: { license: { ...l, ...summary(l) } }, mail };

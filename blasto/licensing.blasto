@@ -1,4 +1,5 @@
 import { need, refuse, flag, int, unhandled, answer, Answer } from "./command.blasto";
+import { capsJson, isFree } from "./free_premium.blasto";
 
 export interface Entitlements {
     products: string[];
@@ -22,9 +23,10 @@ export function entitlements(plan: string, products: string[]): string {
     const limits: Entitlements = {
         products: included, max_users: scale, max_workers: 2 * scale, max_bots: scale,
         max_projects: 5 * scale, storage_gb: 10 * scale,
-        shared_spaces: scale > 1, ai_features: scale > 1 || plan === "solo"
+        shared_spaces: scale > 1, ai_features: scale > 1 || plan === "solo" || isFree(plan)
     };
-    return JSON.stringify(limits);
+    const encoded = JSON.stringify(limits);
+    return isFree(plan) ? encoded.slice(0, encoded.chars() - 1) + `,"free_premium_caps":${capsJson()}}` : encoded;
 }
 
 /// A license with the status of its tenant. A missing tenant has an empty status.

@@ -8,6 +8,8 @@ export interface Config {
   LICENSE_OFFLINE_GRACE_HOURS?: string;
   BLASTO_ADMIN_API_KEY?: string;
   BLASTO_INVITE_SERVICE_SECRET?: string;
+  BLASTO_FREE_SERVICE_SECRET?: string;
+  MACHINE_PEPPER?: string;
   ALLOWED_ORIGINS?: string;
   EMAIL_FROM?: string;
   WAITLIST_ALERT_EMAIL?: string;

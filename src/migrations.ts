@@ -20,6 +20,14 @@ export const bootstrap = [
   "CREATE TABLE IF NOT EXISTS system_snapshots(id TEXT PRIMARY KEY,label TEXT NOT NULL,schema_version INTEGER NOT NULL,state_json TEXT NOT NULL,checksum TEXT NOT NULL,created_at INTEGER NOT NULL,is_last_known_good INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS snapshot_chunks(snapshot_id TEXT NOT NULL,part INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(snapshot_id,part))",
   "CREATE TABLE IF NOT EXISTS recovery_events(id TEXT PRIMARY KEY,kind TEXT NOT NULL,component TEXT NOT NULL,message TEXT NOT NULL,snapshot_id TEXT,details_json TEXT NOT NULL,created_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS free_premium_grants(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,license_id TEXT NOT NULL,email_hash TEXT NOT NULL,phone_hash TEXT,machine_hash TEXT,last_machine_transfer_at INTEGER,ip_hash TEXT NOT NULL,asn INTEGER NOT NULL,gate TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_email ON free_premium_grants(email_hash)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_phone ON free_premium_grants(phone_hash) WHERE phone_hash IS NOT NULL",
+  "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_machine ON free_premium_grants(machine_hash) WHERE machine_hash IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS free_premium_license ON free_premium_grants(license_id)",
+  "CREATE INDEX IF NOT EXISTS free_premium_tenant ON free_premium_grants(tenant_id)",
+  "CREATE TABLE IF NOT EXISTS free_premium_machines(machine_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,tenant_id TEXT NOT NULL,first_seen_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS free_premium_velocity(bucket_key TEXT PRIMARY KEY,count INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
 ];
 type Migration = {
   version: number;
@@ -49,6 +57,20 @@ export const migrations: Migration[] = [
       if (billing && (billing.pricing_version ?? 0) < 2) kv.put("billing", normalizeBilling(billing));
     },
   },
+  {
+    version: 4,
+    name: "Blasto Free grants, machines and velocity",
+    sql: [
+      "CREATE TABLE IF NOT EXISTS free_premium_grants(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,license_id TEXT NOT NULL,email_hash TEXT NOT NULL,phone_hash TEXT,machine_hash TEXT,last_machine_transfer_at INTEGER,ip_hash TEXT NOT NULL,asn INTEGER NOT NULL,gate TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_email ON free_premium_grants(email_hash)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_phone ON free_premium_grants(phone_hash) WHERE phone_hash IS NOT NULL",
+      "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_machine ON free_premium_grants(machine_hash) WHERE machine_hash IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS free_premium_license ON free_premium_grants(license_id)",
+      "CREATE INDEX IF NOT EXISTS free_premium_tenant ON free_premium_grants(tenant_id)",
+      "CREATE TABLE IF NOT EXISTS free_premium_machines(machine_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,tenant_id TEXT NOT NULL,first_seen_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS free_premium_velocity(bucket_key TEXT PRIMARY KEY,count INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
+    ].join(";"),
+  },
 ];
 const prefixes = ["tenant:", "license:", "invoice:", "code:", "audit:"];
 const safeKey = "recovery:safe";
@@ -63,10 +85,23 @@ export async function checksum(data: string) {
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
-function capture(kv: KeyValues) {
+const freeTables = ["free_premium_grants", "free_premium_machines", "free_premium_velocity"] as const;
+export function statements(sql: string) {
+  return sql.split(";").map((part) => part.trim()).filter(Boolean);
+}
+function capture(kv: KeyValues, sql?: AdminStorage["sql"]) {
   const entries = prefixes.flatMap((prefix) => Array.from(kv.list({ prefix })));
   const billing = kv.get("billing"); // Includes deals, policy and bundles.
   if (billing !== undefined) entries.push(["billing", billing]);
+  if (sql) {
+    for (const table of freeTables) {
+      try {
+        entries.push(["free-sql:" + table, sql.exec("SELECT * FROM " + table).toArray()]);
+      } catch {
+        /* Schema 3 snapshots have no Blasto Free tables. */
+      }
+    }
+  }
   return entries;
 }
 /** Accepts only pairs whose keys belong in a snapshot. */
@@ -144,7 +179,7 @@ export class Recovery {
   private async snapshot(label: string, guard?: () => void, promote = true) {
     const id = crypto.randomUUID(),
       schema = this.schema,
-      json = JSON.stringify(capture(this.kv)),
+      json = JSON.stringify(capture(this.kv, this.storage.sql)),
       hash = await checksum(json);
     this.storage.transactionSync(() => {
       guard?.();
@@ -210,7 +245,7 @@ export class Recovery {
     );
     const entries = JSON.parse(state);
     check(validEntries(entries), "Invalid snapshot", 409);
-    const current = capture(this.kv);
+    const current = capture(this.kv, this.storage.sql);
     // Preserve newer data for owner review without marking it as healthy.
     if (recovery && JSON.stringify(current) !== state)
       await this.snapshot(
@@ -219,8 +254,29 @@ export class Recovery {
         false,
       );
     this.storage.transactionSync(() => {
-      for (const [key] of current) this.kv.delete(key);
-      for (const [key, value] of entries) this.kv.put(key, value);
+      for (const [key] of current) if (!key.startsWith("free-sql:")) this.kv.delete(key);
+      for (const table of freeTables) {
+        try {
+          this.query("DELETE FROM " + table);
+        } catch {
+          /* Tables appear with schema 4. */
+        }
+      }
+      for (const [key, value] of entries) {
+        if (key.startsWith("free-sql:")) {
+          const table = key.slice("free-sql:".length);
+          if (!freeTables.includes(table as typeof freeTables[number]) || !Array.isArray(value)) continue;
+          for (const row of value as Record<string, SqlStorageValue>[]) {
+            const names = Object.keys(row);
+            this.query(
+              `INSERT INTO ${table}(${names}) VALUES(${names.map(() => "?")})`,
+              ...names.map((name) => row[name]),
+            );
+          }
+          continue;
+        }
+        this.kv.put(key, value);
+      }
       this.query(
         "UPDATE system_snapshots SET is_last_known_good=(id=?)",
         row.id,
@@ -323,7 +379,7 @@ export class Recovery {
         this.storage.transactionSync(() => {
           guard();
           for (const step of pending) {
-            this.query(step.sql);
+            for (const sql of statements(step.sql)) this.query(sql);
             step.apply?.(this.kv);
             this.query(
               "INSERT INTO schema_migrations VALUES(?,?,?,?,?)",

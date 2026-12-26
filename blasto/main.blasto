@@ -19,6 +19,7 @@ import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
 import { trustCommand } from "./trust.blasto";
 import { billingCommand } from "./catalog.blasto";
+import { freeCommand, freeGrantVerdict, machineAction, machineVerdict, nextTransfer, checkinBind, grantStatus, machineStatus, grantLive, grantLifecycle, hexHash, clientMachine, ipBucket, asnBucket, asnChecked, ownerPlan, freeServiceReady, freeServiceAuth, planName, isFree, gateName, capsJson, cooldownDays, ipLimit, asnLimit } from "./free_premium.blasto";
 
 function accessExample(issued: i64, expiry: i64, due: i64): string {
     const facts: AccessFacts = {
@@ -224,6 +225,7 @@ function dispatch(op: string, a: string[]): Answer {
     if (op.startsWith("trust.")) { return trustCommand(op, a); }
     if (op.startsWith("invoice.")) { return invoiceCommand(op, a); }
     if (op.startsWith("billing.")) { return billingCommand(op, a); }
+    if (op.startsWith("free.")) { return freeCommand(op, a); }
     return unhandled();
 }
 /// The text of a command, for the assertions below.
@@ -389,6 +391,8 @@ test(command("request.smtp", ["true", "true", "true", "false", "25"]) === "false
 // Routes
 test(command("route.resolve", ["GET", "/api/health"]) === "{\"operation\":\"health\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
 test(command("route.resolve", ["POST", "/api/licenses/redeem"]) === "{\"operation\":\"redeem\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
+test(command("route.resolve", ["POST", "/api/v1/free-premium/grant"]).includes("free.grant") === true);
+test(command("route.free", ["/api/v1/free-premium/status"]) === "status");
 test(command("route.resolve", ["PUT", "/api/v1/invites/redeem"]) === "{\"operation\":\"signup\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"redeem\"}");
 test(command("route.resolve", ["GET", "/api/v1/installer/grant"]) === "{\"operation\":\"installer\",\"open\":true,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
 test(command("route.resolve", ["GET", "/api/admin/trust/audit"]) === "{\"operation\":\"trust\",\"open\":false,\"group\":\"\",\"id\":\"\",\"action\":\"\"}");
@@ -419,6 +423,7 @@ test(stateExample("team", "active", "suspended_unpaid", 500) === "[{\"status\":\
 test(stateExample("solo", "suspended", "revoked", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
 test(stateExample("solo", "active", "", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
 test(command("license.entitlements", ["solo", "core"]) === "{\"products\":[\"core\"],\"max_users\":1,\"max_workers\":2,\"max_bots\":1,\"max_projects\":5,\"storage_gb\":10,\"shared_spaces\":false,\"ai_features\":true}");
+test(command("license.entitlements", ["free", "core"]).includes("\"free_premium_caps\":{\"daily_jobs\":50,\"burst_jobs_10m\":10,\"max_concurrent_jobs\":2,\"machine_transfer_cooldown_days\":90}") === true);
 test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "9", "true"]) === "active");
 test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "10", "true"]) === "grace");
 test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "3600010", "true"]) === "suspended_unpaid");
@@ -598,6 +603,55 @@ test(command("invoice.terms", ["", "", "", "0", "0", "false"]).includes("2592000
 test(command("invoice.state", ["invoice.sync", "paid", "open", "", "now"]).includes("paid") === true);
 test(command("invoice.grant", ["paid", "", "false", "active", "200", "100", "false", "open"]).includes("31536000200") === true);
 test(command("route.resolve", ["POST", "/api/admin/invoices/x/mark-paid"]).includes("invoice.mark-paid") === true);
+
+// Blasto Free
+test(planName() === "free");
+test(isFree("free") === true);
+test(isFree("solo") === false);
+test(gateName() === "sms");
+test(capsJson().includes("daily_jobs") === true);
+test(cooldownDays() === 90);
+test(ipLimit() === 3);
+test(asnLimit() === 20);
+test(hexHash("xyz") === "");
+test(clientMachine(" pc-1 ") === "pc-1");
+test(ipBucket("aa", "2026-12-26") === "ip:aa:2026-12-26");
+test(asnBucket("64500", "2026-12-26") === "asn:64500:2026-12-26");
+test(asnChecked(true, "64500") === true);
+test(asnChecked(false, "64500") === false);
+test(freeGrantVerdict(true, true, true, true, false, false, 2, 0, false) === yes());
+test(freeGrantVerdict(true, true, true, true, true, false, 0, 0, false) === no("FREE_EMAIL_CLAIMED", 409));
+test(freeGrantVerdict(true, true, true, true, false, true, 0, 0, false) === no("FREE_PHONE_CLAIMED", 409));
+test(freeGrantVerdict(true, true, true, true, false, false, 3, 0, false) === no("FREE_IP_VELOCITY", 429));
+test(freeGrantVerdict(true, true, true, true, false, false, 0, 20, true) === no("FREE_ASN_VELOCITY", 429));
+test(ownerPlan("free") === no("FREE_GRANT_REQUIRED", 400));
+test(freeServiceReady(false, true, true) === no("FREE_SERVICE_UNAVAILABLE", 503));
+test(freeServiceAuth(true, true) === no("FREE_SERVICE_UNAUTHORIZED", 401));
+test(machineAction(true, true, "", "m1", "", 0, 100) === "bind");
+test(machineAction(true, true, "m1", "m1", "self", 0, 100) === "refresh");
+test(machineAction(true, true, "m1", "m2", "", 0, 100) === "transfer");
+test(machineAction(true, true, "m1", "m2", "", 100, 100) === "wait");
+test(machineAction(true, true, "m1", "m2", "other", 0, 100) === "claimed");
+test(machineVerdict("claimed") === no("machine_already_claimed", 409));
+test(machineVerdict("wait") === no("FREE_TRANSFER_WAIT", 409));
+test(grantLive("active", "active", "active") === true);
+test(grantLive("active", "revoked", "active") === false);
+test(grantLive("active", "", "active") === false);
+test(grantLive("active", "active", "revoked") === false);
+test(grantLive("active", "active", "") === false);
+test(grantLifecycle(true, "revoked", "active") === "revoked");
+test(grantLifecycle(false, "active", "active") === "revoked");
+test(grantLifecycle(true, "active", "revoked") === "active");
+test(grantLifecycle(true, "active", "upgraded") === "upgraded");
+test(nextTransfer(0, 100) === 0);
+test(nextTransfer(100, 100) === 7776000100);
+test(checkinBind("free", "abc") === true);
+test(checkinBind("solo", "abc") === false);
+test(grantStatus(true, "active") === "active");
+test(grantStatus(false, "") === "none");
+test(machineStatus("") === "unbound");
+test(command("free.plan", [""]) === "free");
+test(discoveryExample().includes("free_premium") === true);
 
 function main(op: string, input: string): void {
     if (op === "license.states") {

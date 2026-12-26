@@ -650,9 +650,10 @@ test("Solo licenses issue, redeem and verify alongside existing plans", async ()
   const secret = "test-only";
   const { api, setup } = client({ LICENSE_SIGNING_SECRET: secret });
   assert.deepEqual((await api("capabilities")).plans, [
-    "free_comp", "trial", "solo", "pro", "team", "enterprise",
+    "free", "free_comp", "trial", "solo", "pro", "team", "enterprise",
   ]);
   await setup();
+  assert.equal((await api("admin/licenses", { email, plan: "free" }, 400)).error, "FREE_GRANT_REQUIRED");
   const expires_at = new Date(Date.now() + day).toISOString();
   for (const [plan, users, shared, ai] of [
     ["free_comp", 1, false, false],

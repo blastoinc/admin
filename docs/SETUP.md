@@ -79,6 +79,10 @@ For local development `npm run dev` provides D1. For Hyperdrive, set `CLOUDFLARE
 4. For live email, enable the commented EMAIL binding and set EMAIL_FROM to a verified sender. Leave EMAIL unbound during development. Send requests with `send_email: true` to opt in. Inspect the delivery field for sent, outbox or failed. Stored messages contain keys and codes. Failed delivery does not undo grants, and there is no automatic retry.
 5. Run `npm run deploy`, complete owner setup immediately and test sign-out, sign-in and 2FA. Configure edge rate limits on public endpoints. Keep stored state, secrets and outbox data private.
 
+### Blasto Free
+
+Trusted backends issue Blasto Free after SMS verification. Set `wrangler secret put BLASTO_FREE_SERVICE_SECRET` and `wrangler secret put MACHINE_PEPPER`, then send `X-Blasto-Service-Secret` or `Authorization: Bearer` from the backend. Browser requests are refused. Each email and phone can claim Blasto Free once. A computer can hold one Blasto Free grant. The same account can register that computer again. Moving the grant to a different computer is allowed once every 90 days.
+
 ### Signup integration
 
 Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).

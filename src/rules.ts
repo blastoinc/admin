@@ -6,6 +6,7 @@ export class Failure extends Error {
     message: string,
     public status = 400,
     public retryAfter?: number,
+    public next?: number,
   ) {
     super(message);
   }
