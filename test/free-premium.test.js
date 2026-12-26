@@ -81,7 +81,20 @@ function client(env = {}) {
     assert.equal(response.status, status, path + " " + (data.error ?? ""));
     return data;
   }
-  return { api, storage: state.storage };
+  let cookie = "";
+  async function owner(path, body, status = 200, method = body ? "POST" : "GET") {
+    const response = await app.fetch(new Request("https://admin.blasto.dev/api/" + path, {
+      method,
+      headers: { cookie, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    }));
+    const data = await response.json();
+    assert.equal(response.status, status, path + " " + (data.error ?? ""));
+    const header = response.headers.get("set-cookie");
+    if (header) cookie = header.split(";")[0];
+    return data;
+  }
+  return { api, owner, storage: state.storage };
 }
 
 const grantBody = (n, extra = {}) => ({
@@ -198,6 +211,44 @@ if (DatabaseSync) {
       body: { tenant_id: first.tenant_id, machine_hash: "computer-c" },
     });
     assert.equal(later.action, "transfer");
+  });
+
+  test("revoked licenses and deleted tenants cannot keep a Blasto Free computer", async () => {
+    const signing = await keys();
+    const { api, owner, storage: store } = client(signing);
+    await owner("auth/setup", { username: "owner", password: "test password" });
+    const first = await api("v1/free-premium/grant", { body: grantBody(1) });
+    await api("v1/free-premium/machine", {
+      body: { tenant_id: first.tenant_id, machine_hash: "computer-a" },
+    });
+    await owner("admin/licenses/" + first.license.id + "/status", { status: "revoked" });
+    const revoked = await api("v1/free-premium/status", { query: "?tenant_id=" + first.tenant_id });
+    assert.equal(revoked.status, "revoked");
+    assert.equal(revoked.machine_bound, false);
+    assert.equal((await api("v1/free-premium/machine", {
+      body: { tenant_id: first.tenant_id, machine_hash: "computer-b" },
+      status: 409,
+    })).error, "FREE_GRANT_INACTIVE");
+
+    const second = await api("v1/free-premium/grant", { body: grantBody(2) });
+    await api("v1/free-premium/machine", {
+      body: { tenant_id: second.tenant_id, machine_hash: "computer-a" },
+    });
+    await owner("admin/tenants/" + second.tenant_id, undefined, 200, "DELETE");
+    const deleted = await api("v1/free-premium/status", { query: "?license_id=" + second.license.id });
+    assert.equal(deleted.status, "revoked");
+    assert.equal((await api("v1/free-premium/machine", {
+      body: { license_id: second.license.id, machine_hash: "computer-c" },
+      status: 409,
+    })).error, "FREE_GRANT_INACTIVE");
+    assert.equal((await api("v1/free-premium/grant", { body: grantBody(1), status: 409 })).error, "FREE_EMAIL_CLAIMED");
+
+    const licensePlan = store.sql.exec("EXPLAIN QUERY PLAN SELECT * FROM free_premium_grants WHERE license_id=?", first.license.id).toArray();
+    const tenantPlan = store.sql.exec("EXPLAIN QUERY PLAN SELECT * FROM free_premium_grants WHERE tenant_id=?", first.tenant_id).toArray();
+    assert.match(JSON.stringify(licensePlan), /free_premium_license/);
+    assert.match(JSON.stringify(tenantPlan), /free_premium_tenant/);
+    assert.equal(JSON.stringify(licensePlan).includes("SCAN free_premium_grants"), false);
+    assert.equal(JSON.stringify(tenantPlan).includes("SCAN free_premium_grants"), false);
   });
 
   test("Blasto Free stays unavailable without SQL, pepper or the service secret", async () => {

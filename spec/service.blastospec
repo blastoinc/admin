@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 22,
+  "revision": 23,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, Blasto Free grants, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -47,7 +47,7 @@
       "language": "blasto/language.blasto negotiates Accept-Language, maps errors to catalog keys, and chooses Intl locales, calendar instants and relative time units.",
       "access": "blasto/auth.blasto, blasto/sso.blasto, blasto/turnstile.blasto and blasto/limits.blasto decide owner sign-in, codes and cookies, Core operator access, bot checks and fixed-window rate limits.",
       "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. It computes signed check-in metadata, allows five minutes of issue-time skew with strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key. blasto/recovery.blasto decides component health, rollout status and rollback.",
-      "free_premium": "blasto/free_premium.blasto decides Blasto Free grant uniqueness, IP and hosting ASN daily limits, one computer per grant, the 90 day transfer wait, service authentication and the signed free_premium_caps. src/free-premium.ts stores grants, machines and velocity in SQL and hashes client machine values with MACHINE_PEPPER.",
+      "free_premium": "blasto/free_premium.blasto decides Blasto Free grant uniqueness, IP and hosting ASN daily limits, one computer per grant, the 90 day transfer wait, service authentication, grant eligibility after revoke or tenant deletion, and the signed free_premium_caps. src/free-premium.ts stores grants, machines and velocity in SQL, looks up grants by license and tenant indexes, and hashes client machine values with MACHINE_PEPPER.",
       "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
       "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",

@@ -96,6 +96,19 @@ export function checkinBind(plan: string, machine: string): boolean {
     return isFree(plan) && machine !== "";
 }
 
+/// A grant can bind a computer only while its tenant and license still exist and are not revoked.
+export function grantLive(grantStatus: string, tenantStatus: string, licenseStatus: string): boolean {
+    return grantStatus === "active" && tenantStatus !== "" && tenantStatus !== "revoked" &&
+        licenseStatus !== "" && licenseStatus !== "revoked";
+}
+
+/// Keep claim hashes, but follow the tenant and license lifecycle.
+export function grantLifecycle(tenantPresent: boolean, licenseStatus: string, current: string): string {
+    if (current === "upgraded") { return current; }
+    if (!tenantPresent || licenseStatus === "" || licenseStatus === "revoked") { return "revoked"; }
+    return "active";
+}
+
 export function grantStatus(found: boolean, status: string): string {
     return found ? status : "none";
 }
@@ -134,5 +147,7 @@ export function freeCommand(op: string, a: string[]): Answer {
     if (op === "free.checkin") { return answer(checkinBind(a[0], a[1]).toString()); }
     if (op === "free.status") { return answer(grantStatus(flag(a, 0), a[1])); }
     if (op === "free.machineStatus") { return answer(machineStatus(a[0])); }
+    if (op === "free.live") { return answer(grantLive(a[0], a[1], a[2]).toString()); }
+    if (op === "free.lifecycle") { return answer(grantLifecycle(flag(a, 0), a[1], a[2])); }
     return unhandled();
 }

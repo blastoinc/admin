@@ -96,6 +96,38 @@ function hashFact(value: unknown) {
   return call("free.hash", typeof value === "string" ? value : "");
 }
 
+export function syncGrant(sql: Sql | undefined, s: KeyValues, grant: Grant | undefined, now = Date.now()) {
+  if (!sql || !grant) return grant;
+  const tenant = s.get<Tenant>("tenant:" + grant.tenant_id);
+  const license = s.get<License>("license:" + grant.license_id);
+  const status = call("free.lifecycle", !!tenant, license?.status ?? "", grant.status) as Grant["status"];
+  if (status === grant.status) return grant;
+  if (status === "revoked" && grant.machine_hash)
+    query(sql, "DELETE FROM free_premium_machines WHERE machine_hash=?", grant.machine_hash);
+  query(
+    sql,
+    "UPDATE free_premium_grants SET status=?, machine_hash=?, updated_at=? WHERE id=?",
+    status,
+    status === "revoked" ? null : grant.machine_hash,
+    now,
+    grant.id,
+  );
+  return { ...grant, status, machine_hash: status === "revoked" ? null : grant.machine_hash, updated_at: now };
+}
+
+export function syncTenantGrants(sql: Sql | undefined, s: KeyValues, tenant_id: string, now = Date.now()) {
+  if (!sql) return;
+  for (const grant of query<Grant>(sql, "SELECT * FROM free_premium_grants WHERE tenant_id=?", tenant_id))
+    syncGrant(sql, s, grant, now);
+}
+
+function grantIsLive(s: KeyValues, grant: Grant | undefined) {
+  if (!grant) return false;
+  const tenant = s.get<Tenant>("tenant:" + grant.tenant_id);
+  const license = s.get<License>("license:" + grant.license_id);
+  return flag("free.live", grant.status, tenant?.status ?? "", license?.status ?? "");
+}
+
 function statusPayload(sql: Sql, grant: Grant | undefined, now: number) {
   const found = !!grant;
   const bound = grant?.machine_hash ?? "";
@@ -122,27 +154,34 @@ export async function bindMachine(
   clientHash: string,
   now = Date.now(),
   atomic: <T>(fn: () => T) => T = (fn) => fn(),
+  s?: KeyValues,
 ) {
+  if (s) grant = syncGrant(sql, s, grant, now);
   const incoming = call("free.machine", clientHash);
   check(incoming, "Invalid input");
   const hashed = await pepperMachine(pepper, incoming);
   const claimed = machineRow(sql, hashed);
   const other = !claimed || !grant ? "" : claimed.grant_id === grant.id ? "self" : claimed.grant_id;
+  const live = s ? grantIsLive(s, grant) : grant?.status === "active";
   const action = call(
     "free.machineAction",
     !!grant,
-    grant?.status === "active",
+    live,
     grant?.machine_hash ?? "",
     hashed,
     other,
     grant?.last_machine_transfer_at ?? 0,
     now,
   );
-  if (action === "wait") {
-    const next = Number(call("free.nextTransfer", grant?.last_machine_transfer_at ?? 0, now));
-    throw new Failure("FREE_TRANSFER_WAIT", 409, undefined, next);
+  try {
+    rule("free.machineVerdict", action);
+  } catch (error) {
+    if (error instanceof Failure) {
+      const next = Number(call("free.nextTransfer", grant?.last_machine_transfer_at ?? 0, now));
+      if (next) error.next = next;
+    }
+    throw error;
   }
-  rule("free.machineVerdict", action);
   check(grant, "FREE_GRANT_MISSING", 404);
   return atomic(() => {
     if (action === "refresh") {
@@ -193,7 +232,7 @@ export async function freePremium(
     const tenant_id = queryParams.get("tenant_id") ?? (typeof b.tenant_id === "string" ? b.tenant_id : "");
     const license_id = queryParams.get("license_id") ?? (typeof b.license_id === "string" ? b.license_id : "");
     check(tenant_id || license_id, "Supply tenant_id or license_id");
-    const grant = tenant_id ? grantBy(store, "tenant_id", tenant_id) : grantBy(store, "license_id", license_id);
+    const grant = syncGrant(store, s, tenant_id ? grantBy(store, "tenant_id", tenant_id) : grantBy(store, "license_id", license_id), now);
     return { data: statusPayload(store, grant, now) };
   }
   if (operation === "free.machine") {
@@ -201,7 +240,7 @@ export async function freePremium(
     const license_id = typeof b.license_id === "string" ? b.license_id : "";
     check(tenant_id || license_id, "Supply tenant_id or license_id");
     const grant = tenant_id ? grantBy(store, "tenant_id", tenant_id) : grantBy(store, "license_id", license_id);
-    const result = await bindMachine(store, pepper, grant, str(b.machine_hash, 1, 256), now, atomic);
+    const result = await bindMachine(store, pepper, grant, str(b.machine_hash, 1, 256), now, atomic, s);
     return { data: { ...statusPayload(store, grantBy(store, "id", grant!.id), now), action: result.action } };
   }
   const email_hash = hashFact(b.email_hash);
@@ -294,8 +333,9 @@ export async function freePremium(
   };
 }
 
-export function grantForLicense(sql: Sql | undefined, license_id: string) {
-  return sql ? grantBy(sql, "license_id", license_id) : undefined;
+export function grantForLicense(sql: Sql | undefined, license_id: string, s?: KeyValues) {
+  const grant = sql ? grantBy(sql, "license_id", license_id) : undefined;
+  return s ? syncGrant(sql, s, grant) : grant;
 }
 
 export function withFreeCaps<T extends { plan: string; entitlements: object }>(license: T) {

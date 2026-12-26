@@ -24,6 +24,8 @@ export const bootstrap = [
   "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_email ON free_premium_grants(email_hash)",
   "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_phone ON free_premium_grants(phone_hash) WHERE phone_hash IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_machine ON free_premium_grants(machine_hash) WHERE machine_hash IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS free_premium_license ON free_premium_grants(license_id)",
+  "CREATE INDEX IF NOT EXISTS free_premium_tenant ON free_premium_grants(tenant_id)",
   "CREATE TABLE IF NOT EXISTS free_premium_machines(machine_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,tenant_id TEXT NOT NULL,first_seen_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS free_premium_velocity(bucket_key TEXT PRIMARY KEY,count INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
 ];
@@ -63,6 +65,8 @@ export const migrations: Migration[] = [
       "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_email ON free_premium_grants(email_hash)",
       "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_phone ON free_premium_grants(phone_hash) WHERE phone_hash IS NOT NULL",
       "CREATE UNIQUE INDEX IF NOT EXISTS free_premium_machine ON free_premium_grants(machine_hash) WHERE machine_hash IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS free_premium_license ON free_premium_grants(license_id)",
+      "CREATE INDEX IF NOT EXISTS free_premium_tenant ON free_premium_grants(tenant_id)",
       "CREATE TABLE IF NOT EXISTS free_premium_machines(machine_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,tenant_id TEXT NOT NULL,first_seen_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS free_premium_velocity(bucket_key TEXT PRIMARY KEY,count INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
     ].join(";"),

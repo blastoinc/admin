@@ -3,7 +3,7 @@ import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { signup, type SignupRoute } from "./signup.ts";
-import { bindMachine, freePremium, grantForLicense, withFreeCaps, type Sql } from "./free-premium.ts";
+import { bindMachine, freePremium, grantForLicense, syncGrant, syncTenantGrants, withFreeCaps, type Sql } from "./free-premium.ts";
 import { installer } from "./installer.ts";
 import { call, flag, read, recall, rule } from "./rules.ts";
 import { version, type Recovery } from "./migrations.ts";
@@ -409,7 +409,7 @@ async function route(
       rule("license.offline", Number.isSafeInteger(hours), hours);
       if (flag("free.checkin", l.plan, typeof b.machine_hash === "string" ? b.machine_hash : "")) {
         rule("free.serviceReady", true, !!(env.MACHINE_PEPPER ?? "").trim(), !!sql);
-        await bindMachine(sql!, env.MACHINE_PEPPER!, grantForLicense(sql, l.id), str(b.machine_hash, 1, 256), Date.now(), atomic);
+        await bindMachine(sql!, env.MACHINE_PEPPER!, grantForLicense(sql, l.id, s), str(b.machine_hash, 1, 256), Date.now(), atomic, s);
       }
       const manifest: Manifest = {
         license_id: l.id,
@@ -556,6 +556,7 @@ async function route(
         for (const l of licenses())
           if (l.tenant_id === id) s.delete("license:" + l.id);
         s.delete("tenant:" + id);
+        syncTenantGrants(sql, s, id!);
         audit(id);
       });
       return { data: {} };
@@ -568,6 +569,7 @@ async function route(
     );
     atomic(() => {
       s.put("tenant:" + t.id, t);
+      if (id) syncTenantGrants(sql, s, id);
       audit(t.id);
     });
     return { data: { tenant: t } };
@@ -741,6 +743,8 @@ async function route(
     }
     atomic(() => {
       s.put("license:" + id, l);
+      if (operation === "licenses.status")
+        syncGrant(sql, s, sql ? grantForLicense(sql, id) : undefined);
       audit(id, operation === "licenses.status" ? "license." + l.status : "license.extend");
     });
     return { data: { license: { ...l, ...summary(l) } }, mail };

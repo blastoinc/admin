@@ -19,7 +19,7 @@ import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
 import { trustCommand } from "./trust.blasto";
 import { billingCommand } from "./catalog.blasto";
-import { freeCommand, freeGrantVerdict, machineAction, machineVerdict, nextTransfer, checkinBind, grantStatus, machineStatus, hexHash, clientMachine, ipBucket, asnBucket, asnChecked, ownerPlan, freeServiceReady, freeServiceAuth, planName, isFree, gateName, capsJson, cooldownDays, ipLimit, asnLimit } from "./free_premium.blasto";
+import { freeCommand, freeGrantVerdict, machineAction, machineVerdict, nextTransfer, checkinBind, grantStatus, machineStatus, grantLive, grantLifecycle, hexHash, clientMachine, ipBucket, asnBucket, asnChecked, ownerPlan, freeServiceReady, freeServiceAuth, planName, isFree, gateName, capsJson, cooldownDays, ipLimit, asnLimit } from "./free_premium.blasto";
 
 function accessExample(issued: i64, expiry: i64, due: i64): string {
     const facts: AccessFacts = {
@@ -633,6 +633,16 @@ test(machineAction(true, true, "m1", "m2", "", 0, 100) === "transfer");
 test(machineAction(true, true, "m1", "m2", "", 100, 100) === "wait");
 test(machineAction(true, true, "m1", "m2", "other", 0, 100) === "claimed");
 test(machineVerdict("claimed") === no("machine_already_claimed", 409));
+test(machineVerdict("wait") === no("FREE_TRANSFER_WAIT", 409));
+test(grantLive("active", "active", "active") === true);
+test(grantLive("active", "revoked", "active") === false);
+test(grantLive("active", "", "active") === false);
+test(grantLive("active", "active", "revoked") === false);
+test(grantLive("active", "active", "") === false);
+test(grantLifecycle(true, "revoked", "active") === "revoked");
+test(grantLifecycle(false, "active", "active") === "revoked");
+test(grantLifecycle(true, "active", "revoked") === "active");
+test(grantLifecycle(true, "active", "upgraded") === "upgraded");
 test(nextTransfer(0, 100) === 0);
 test(nextTransfer(100, 100) === 7776000100);
 test(checkinBind("free", "abc") === true);
