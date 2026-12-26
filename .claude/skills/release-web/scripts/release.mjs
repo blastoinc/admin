@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+// Releases Blasto web backends from the compiled bundles that CI built and tested.
+// Only code and static assets change. Bindings, variables and secrets are inherited from the live Worker.
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, extname, join, relative } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+// Node's fetch ignores HTTPS_PROXY unless this is set at startup.
+if (process.env.HTTPS_PROXY && !process.env.NODE_USE_ENV_PROXY) {
+  const { status } = spawnSync(process.execPath, process.argv.slice(1), {
+    stdio: 'inherit', env: { ...process.env, NODE_USE_ENV_PROXY: '1' }
+  })
+  process.exit(status ?? 1)
+}
+
+const ACCOUNT = '800765dbbe7b8b915065582c1aa36e1c'
+const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers`
+// In a cloud session the network proxy replaces this placeholder with the saved token.
+const TOKEN = process.env.CLOUDFLARE_API_TOKEN || 'proxy-injected'
+
+// Release order. core-safety is the front door for core, so both use the core hostname.
+const SERVICES = {
+  'core-safety': { dev: 'blastoinc-dev-core-safety', prod: 'blasto-core-safety', host: 'core', localBuild: true },
+  admin: { dev: 'blastoinc-dev-admin', prod: 'blasto-admin', host: 'admin' },
+  core: { dev: 'blastoinc-dev-core', prod: 'blasto-core', host: 'core' },
+  vibe: { dev: 'blastoinc-dev-vibe', prod: 'blasto-vibe', host: 'vibe' },
+  pulse: { dev: 'blastoinc-dev-pulse', prod: 'blasto-pulse', host: 'pulse' },
+  'command-center': {
+    dev: 'blastoinc-dev-command', prod: 'command-center', host: 'command',
+    // Must match [assets] in web/wrangler.toml. release stops if that section changes.
+    assets: { run_worker_first: ['/api/*'] }, assetsToml: 'directory = "./dist"\nrun_worker_first = ["/api/*"]'
+  }
+}
+const RISKY = /(^|\/)(wrangler[^/]*\.(jsonc?|toml)|migrations\/.*)$/
+
+const fail = message => { throw new Error(message) }
+const gh = (...args) => execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 })
+const ghJson = path => JSON.parse(gh(path))
+const service = name => SERVICES[name] || fail(`Unknown service "${name}". Use one of: ${Object.keys(SERVICES).join(', ')}`)
+const hostOf = (s, env) => `https://${s.host}${env === 'dev' ? '.dev' : ''}.blasto.dev`
+
+async function cf(path, init = {}, token = TOKEN) {
+  const response = await fetch(API + path, {
+    ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers }, signal: AbortSignal.timeout(120000)
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || !data.success) {
+    fail(`Cloudflare ${init.method || 'GET'} ${path}: HTTP ${response.status} ${JSON.stringify(data.errors || [])}`)
+  }
+  return data.result
+}
+const postJson = (path, body, token) =>
+  cf(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, token)
+
+// The repository's public Git address works without GitHub API access.
+const mainSha = name => execFileSync('git', ['ls-remote', `https://github.com/blastoinc/${name}`, 'refs/heads/main'],
+  { encoding: 'utf8' }).split(/\s/)[0] || fail(`Could not read main of ${name}`)
+
+async function live(worker) {
+  const { deployments } = await cf(`/scripts/${worker}/deployments`)
+  const [current] = deployments
+  if (current.versions.length !== 1) fail(`${worker} is in a gradual rollout. Finish it first.`)
+  const id = current.versions[0].version_id
+  const version = await cf(`/scripts/${worker}/versions/${id}`)
+  const notes = version.annotations || {}
+  const sha = notes['workers/commit_sha'] || /main ([0-9a-f]{7,40})/.exec(notes['workers/message'] || '')?.[1] || ''
+  return { id, sha, version, created: current.created_on }
+}
+const same = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
+
+// Every check on the exact commit must be finished and green.
+function requireGreen(name, sha) {
+  const { check_runs: runs, total_count: total } = ghJson(`repos/blastoinc/${name}/commits/${sha}/check-runs?per_page=100`)
+  if (!total) fail(`${name} ${sha.slice(0, 7)} has no CI checks.`)
+  if (total > runs.length) fail(`${name} has more than 100 checks. Review them by hand.`)
+  const bad = runs.filter(r => r.status !== 'completed' || !['success', 'skipped', 'neutral'].includes(r.conclusion))
+  if (bad.length) fail(`${name} ${sha.slice(0, 7)} is not green: ${bad.map(r => `${r.name} ${r.conclusion || r.status}`).join(', ')}`)
+}
+
+function requireNoConfigChange(name, from, to) {
+  if (!from) fail(`The live ${name} Worker does not record its commit. Review it by hand, then pass --config-reviewed.`)
+  const { status, files = [] } = ghJson(`repos/blastoinc/${name}/compare/${from}...${to}`)
+  if (!['ahead', 'identical'].includes(status)) fail(`Live ${name} (${from}) is not an ancestor of ${to}: ${status}`)
+  if (files.length >= 300) fail(`${name} changed 300 or more files. Review them by hand, then pass --config-reviewed.`)
+  const risky = files.map(f => f.filename).filter(f => RISKY.test(f))
+  if (risky.length) fail(`${name} changed Worker configuration or migrations: ${risky.join(', ')}. Apply what they need, then pass --config-reviewed.`)
+}
+
+const walk = dir => readdirSync(dir, { withFileTypes: true, recursive: true })
+  .filter(e => e.isFile()).map(e => join(e.parentPath, e.name))
+
+function ciBundle(name, sha) {
+  const { workflow_runs: runs } = ghJson(`repos/blastoinc/${name}/actions/runs?head_sha=${sha}&per_page=100`)
+  const run = runs.find(r => r.path.endsWith('dev-bundle.yml') && r.conclusion === 'success' && r.head_branch === 'main')
+  if (!run) fail(`No successful "Dev stack bundle" run on main for ${name} ${sha.slice(0, 7)}. Run that workflow on main first.`)
+  const artifact = ghJson(`repos/blastoinc/${name}/actions/runs/${run.id}/artifacts`).artifacts
+    .find(a => a.name === 'dev-bundle' && !a.expired) || fail(`The ${name} bundle has expired. Run "Dev stack bundle" on main again.`)
+  const dir = mkdtempSync(join(tmpdir(), 'release-'))
+  const zip = join(dir, 'bundle.zip')
+  writeFileSync(zip, execFileSync('gh', ['api', `repos/blastoinc/${name}/actions/artifacts/${artifact.id}/zip`], { maxBuffer: 1 << 28 }))
+  execFileSync('unzip', ['-q', zip, '-d', join(dir, 'files')])
+  return { dir, files: join(dir, 'files') }
+}
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
+
+async function uploadAssets(worker, root, config) {
+  const files = new Map(), manifest = {}
+  const out = { config: { ...config } }
+  for (const file of walk(root)) {
+    const path = '/' + relative(root, file).replaceAll('\\', '/')
+    const bytes = readFileSync(file)
+    if (path === '/_headers' || path === '/_redirects') { out.config[path.slice(1)] = bytes.toString('utf8'); continue }
+    const type = MIME[extname(file)] || fail(`Add a content type for ${path}`)
+    const hash = createHash('sha256').update(bytes).update(extname(file)).digest('hex').slice(0, 32)
+    files.set(hash, { bytes, type }); manifest[path] = { hash, size: bytes.length }
+  }
+  if (!manifest['/index.html']) fail('The bundle has no index.html.')
+  const session = await postJson(`/scripts/${worker}/assets-upload-session`, { manifest })
+  out.jwt = session.jwt
+  for (const bucket of session.buckets || []) {
+    const form = new FormData()
+    for (const hash of bucket) {
+      const { bytes, type } = files.get(hash)
+      form.append(hash, new Blob([bytes.toString('base64')], { type }), hash)
+    }
+    // Cloudflare wants the session token here. The proxy of a cloud session replaces it, which ends in HTTP 401.
+    const result = await cf('/assets/upload?base64=true', { method: 'POST', body: form }, session.jwt).catch(error => {
+      if (!error.message.includes('HTTP 401')) throw error
+      fail(`Cloudflare refused the static files of ${worker}. A cloud session cannot upload them because its proxy replaces the upload token. Nothing was deployed. See "Command Center" in SKILL.md.`)
+    })
+    if (result?.jwt) out.jwt = result.jwt
+  }
+  return out
+}
+
+const bindingKey = list => JSON.stringify(list.filter(b => b.type !== 'assets')
+  .map(b => JSON.stringify(b, Object.keys(b).sort())).sort())
+
+async function probe(origin) {
+  const out = {}
+  for (const path of ['/', '/healthz', '/api/health']) {
+    const r = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
+    const text = await r.text()
+    out[path] = r.status
+    // A service in safe mode refuses writes but still answers 200.
+    if (path === '/api/health') {
+      try { const { ok, safe_mode } = JSON.parse(text); Object.assign(out, { ok, safe_mode }) } catch {}
+    }
+  }
+  return out
+}
+
+const switchTo = (worker, id, message) => postJson(`/scripts/${worker}/deployments`, {
+  strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }], annotations: { 'workers/message': message }
+})
+
+async function status(names) {
+  for (const name of names) {
+    const s = service(name), main = mainSha(name)
+    const [dev, prod] = await Promise.all([live(s.dev), live(s.prod)])
+    const show = v => `${v.sha.slice(0, 7) || 'unknown'} ${same(v.sha, main) ? 'current' : 'BEHIND'}`
+    console.log(`${name.padEnd(15)} main ${main.slice(0, 7)}  dev ${show(dev)}  prod ${show(prod)}`)
+  }
+}
+
+async function deploy(name, env, flags) {
+  const s = service(name)
+  const worker = s[env]
+  const sha = flags.sha || mainSha(name)
+  if (!/^[0-9a-f]{40}$/.test(sha)) fail('Pass the full commit hash.')
+  const before = await live(worker)
+  if (same(before.sha, sha) && !flags.force) return console.log(`${name} ${env}: already on ${sha.slice(0, 7)}, nothing to do.`)
+  if (env === 'prod' && !same((await live(s.dev)).sha, sha)) fail(`Release ${name} ${sha.slice(0, 7)} to dev before prod.`)
+
+  let bundle
+  if (s.localBuild) {
+    bundle = { files: flags.bundle || fail(`${name} has no CI bundle. Build it as described in SKILL.md and pass --bundle DIR.`) }
+  } else {
+    requireGreen(name, sha)
+    if (!flags['config-reviewed']) requireNoConfigChange(name, before.sha, sha)
+    bundle = ciBundle(name, sha)
+  }
+  try {
+    const files = walk(bundle.files)
+    const isAsset = f => f.includes('/dist/')
+    const modules = files.filter(f => !isAsset(f) && /\.(js|wasm)$/.test(f))
+    const mains = modules.filter(f => f.endsWith('.js'))
+    if (mains.length !== 1) fail(`Expected one script in the bundle, found ${mains.length}.`)
+    if (files.some(f => /\.(map|ts|blasto)$/.test(f))) fail('The bundle contains source files or maps.')
+
+    const runtime = before.version.resources.script_runtime
+    const bindings = before.version.resources.bindings
+    // CI builds the default entry, which has no MySQL driver.
+    if (bindings.some(b => b.type === 'hyperdrive')) fail(`${worker} uses Hyperdrive, but the CI bundle has no MySQL driver. Release it by hand.`)
+    const metadata = {
+      main_module: basename(mains[0]),
+      compatibility_date: runtime.compatibility_date,
+      compatibility_flags: runtime.compatibility_flags || [],
+      bindings: bindings.map(b => b.type === 'assets' ? { name: b.name, type: 'assets' } : { name: b.name, type: 'inherit' }),
+      annotations: { 'workers/message': `Deploy blastoinc/${name} main ${sha.slice(0, 7)} (${env})`, 'workers/commit_sha': sha }
+    }
+    if (runtime.limits) metadata.limits = runtime.limits
+    if (s.assets) {
+      const toml = Buffer.from(ghJson(`repos/blastoinc/${name}/contents/web/wrangler.toml?ref=${sha}`).content, 'base64').toString('utf8')
+      if (!toml.includes(`[assets]\n${s.assetsToml}\n[`)) fail('The [assets] section of web/wrangler.toml changed. Update SERVICES in release.mjs.')
+      const index = files.find(f => f.endsWith('/dist/index.html')) || fail('The bundle has no web build.')
+      metadata.assets = await uploadAssets(worker, index.slice(0, -'/index.html'.length), s.assets)
+    } else if (bindings.some(b => b.type === 'assets')) fail(`${worker} serves assets that this script does not know about.`)
+
+    const form = new FormData()
+    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }))
+    for (const file of modules) {
+      const type = file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript+module'
+      form.append(basename(file), new Blob([readFileSync(file)], { type }), basename(file))
+    }
+    const uploaded = await cf(`/scripts/${worker}/versions`, { method: 'POST', body: form })
+    // Compare settings before any traffic reaches the new version.
+    const next = await cf(`/scripts/${worker}/versions/${uploaded.id}`)
+    if (bindingKey(next.resources.bindings) !== bindingKey(bindings)) {
+      fail(`Version ${uploaded.id} does not keep the live bindings. It was not deployed.`)
+    }
+    if (flags['upload-only']) return console.log(`${name} ${env}: uploaded ${uploaded.id} with matching bindings. Not deployed.`)
+
+    const origin = hostOf(s, env)
+    const healthy = await probe(origin)
+    if (healthy.safe_mode) fail(`${name} ${env} is already in safe mode. Recover it before a release.`)
+    if ((await live(worker)).id !== before.id) fail(`${worker} was deployed by someone else meanwhile. Start again.`)
+    await switchTo(worker, uploaded.id, metadata.annotations['workers/message'])
+    let after
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await delay(4000)
+      after = await probe(origin).catch(error => ({ error: error.message }))
+      if (JSON.stringify(after) === JSON.stringify(healthy)) break
+    }
+    if (JSON.stringify(after) !== JSON.stringify(healthy)) {
+      const current = await live(worker)
+      if (current.id !== uploaded.id) fail(`${name} ${env}: responses changed to ${JSON.stringify(after)}, but someone else deployed ${current.id} meanwhile. Not rolled back.`)
+      await switchTo(worker, before.id, `Roll back ${name} ${env} to ${before.sha.slice(0, 7)}`)
+      fail(`${name} ${env}: responses changed from ${JSON.stringify(healthy)} to ${JSON.stringify(after)}. Rolled back to ${before.id}.`)
+    }
+    if ((await live(worker)).id !== uploaded.id) fail(`${worker} is not serving ${uploaded.id}.`)
+    console.log(`${name} ${env}: ${before.sha.slice(0, 7) || 'unknown'} -> ${sha.slice(0, 7)} ${JSON.stringify(after)}\n  undo: release.mjs rollback ${name} ${env} ${before.id}`)
+  } finally {
+    if (bundle.dir) rmSync(bundle.dir, { recursive: true, force: true })
+  }
+}
+
+const USAGE = `release.mjs status [service...]
+release.mjs deploy <service> <dev|prod> [--sha FULL_SHA] [--config-reviewed] [--upload-only] [--force] [--bundle DIR]
+release.mjs rollback <service> <dev|prod> <version-id>`
+
+async function main([command, ...rest]) {
+  const args = [], flags = {}
+  while (rest.length) {
+    const arg = rest.shift()
+    if (['--sha', '--bundle'].includes(arg)) flags[arg.slice(2)] = rest.shift() || fail(`${arg} needs a value`)
+    else if (['--config-reviewed', '--upload-only', '--force'].includes(arg)) flags[arg.slice(2)] = true
+    else if (arg.startsWith('--')) fail(`Unknown option ${arg}\n${USAGE}`)
+    else args.push(arg)
+  }
+  if (flags.bundle && !existsSync(flags.bundle)) fail(`No such folder: ${flags.bundle}`)
+  if (command === 'status') return status(args.length ? args : Object.keys(SERVICES))
+  const [name, env, id] = args
+  if (!['deploy', 'rollback'].includes(command) || !['dev', 'prod'].includes(env)) fail(USAGE)
+  if (command === 'deploy') return deploy(name, env, flags)
+  await switchTo(service(name)[env], id || fail(USAGE), `Roll back ${name} ${env}`)
+  console.log(`${name} ${env}: rolled back to ${id}`, await probe(hostOf(service(name), env)))
+}
+
+main(process.argv.slice(2)).catch(error => { console.error(`FAILED: ${error.message}`); process.exitCode = 1 })
