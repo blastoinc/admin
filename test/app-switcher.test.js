@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { runInNewContext } from "node:vm";
-import { blastoUi, pageScript } from "./page.js";
+import { blastoUi, kit, pageScript } from "./page.js";
 register("../scripts/loader.mjs", import.meta.url);
 const { checksum } = await import("../src/migrations.ts");
 const { handle } = await import("../src/app.ts");
-const { switcherOrigin } = await import("../src/app-switcher.ts");
+const { switcherApps, switcherOrigin } = await import("../src/app-switcher.ts");
 const { catalogs } = await import("../src/i18n.ts");
 const { renderHtml } = await import("../src/ui.ts");
 
@@ -148,23 +148,16 @@ test("origin validation rejects credentials, placeholders and non-local HTTP", (
 });
 
 test("sibling origins fill unset URLs on the shared Blasto environments", async () => {
-  const { siblingOrigin, switcherApps } = await import("../src/app-switcher.ts");
+  const { siblingOrigin } = await import("../src/app-switcher.ts");
   assert.equal(siblingOrigin("command-center", "admin.dev.blasto.dev"), "https://command.dev.blasto.dev");
   assert.equal(siblingOrigin("vibe", "admin.blasto.dev"), "https://vibe.blasto.dev");
   assert.equal(siblingOrigin("core", "admin.team.test"), "https://core.blasto.dev");
   assert.equal(siblingOrigin("bots", "localhost"), "https://bots.blasto.dev");
-  const { switcherHostSuffix, switcherSiblingMap } = await import("../src/app-switcher.ts");
+  const { switcherHostSuffix } = await import("../src/app-switcher.ts");
   assert.equal(switcherHostSuffix("admin.dev.blasto.dev"), "dev.blasto.dev");
   assert.equal(switcherHostSuffix("admin.blasto.dev"), "blasto.dev");
   assert.equal(switcherHostSuffix("localhost"), "blasto.dev");
   assert.equal(switcherHostSuffix(""), "blasto.dev");
-  assert.deepEqual(switcherSiblingMap("admin.dev.blasto.dev"), {
-    "command-center": "https://command.dev.blasto.dev",
-    vibe: "https://vibe.dev.blasto.dev",
-    pulse: "https://pulse.dev.blasto.dev",
-    bots: "https://bots.dev.blasto.dev",
-    admin: "https://admin.dev.blasto.dev",
-  });
   const apps = switcherApps({}, new URL("https://admin.dev.blasto.dev/"));
   assert.deepEqual(apps.map(app => app.web_url), [
     "https://command.dev.blasto.dev", "https://core.dev.blasto.dev", "https://vibe.dev.blasto.dev",
@@ -173,8 +166,6 @@ test("sibling origins fill unset URLs on the shared Blasto environments", async 
   const local = switcherApps({}, new URL("http://localhost:8787/"));
   assert.equal(local.find(app => app.id === "vibe").web_url, "https://vibe.blasto.dev");
   assert.equal(local.find(app => app.id === "bots").web_url, "https://bots.blasto.dev");
-  assert.match(renderHtml("en", true, "", [], "admin.dev.blasto.dev"), /"vibe":"https:\/\/vibe\.dev\.blasto\.dev"/);
-  assert.match(renderHtml("en", true, "", [], ""), /"vibe":"https:\/\/vibe\.blasto\.dev"/);
   const localAdmin = switcherApps({ BLASTO_LOCAL_MODE: "true" }, new URL("http://localhost:8787/"));
   assert.equal(localAdmin.find(app => app.id === "admin").web_url, "http://localhost:8787");
   const configured = switcherApps({ VIBE_URL: "https://vibe.team.test" }, new URL("https://admin.dev.blasto.dev/"));
@@ -204,137 +195,156 @@ test("both catalogs include all switcher labels", () => {
     for (const key of ["aria_label", "menu_label", "sheet_title", "current_badge", "search_placeholder",
       "no_results", "shortcut_hint", "loading", "error", "retry", "opening_web", "close"])
       assert.ok(catalog["switcher_" + key]?.trim());
-    for (const id of ["command-center", "vibe", "pulse", "bots", "admin"])
-      assert.ok(catalog["switcher_desc_" + id]?.trim());
+  }
+  // The server-rendered rows and the shared menu describe each app with the same words.
+  for (const [lang, catalog] of Object.entries(catalogs))
+    for (const app of kit.getDefaultApps({ lang }))
+      assert.equal(catalog["switcher_desc_" + app.id], app.description);
+});
+
+/** The list that the server embeds for a hostname. */
+const bootList = (hostname, env = {}) => switcherApps(env, new URL("https://" + hostname + "/"));
+
+/** Runs the dashboard and records every list it gives to the shared switcher. */
+async function dashboard({ lang = "en", hostname = "admin.blasto.dev", apps = bootList(hostname), html, respond, session = {} } = {}) {
+  const elements = {}, cache = new Map(), events = {}, ui = blastoUi();
+  const context = {
+    document: {
+      documentElement: {}, querySelector: key => elements[key] ??= {},
+      addEventListener: (type, fn) => { events[type] = fn; },
+    },
+    navigator: {}, URL, AbortController, BlastoUI: ui,
+    location: { assign() {} },
+    sessionStorage: {
+      getItem: k => cache.get(k) ?? null, setItem: (k, v) => cache.set(k, v), removeItem: k => cache.delete(k),
+    },
+    fetch: async url => {
+      if (url === "/api/app-switcher") return respond();
+      return { ok: true, json: async () => ({ authenticated: true, tenants: [], licenses: [], ...session }) };
+    },
+  };
+  await runInNewContext(pageScript(html ?? renderHtml(lang, true, "", apps)), context);
+  return {
+    elements, cache, events, ui, context,
+    refresh: () => runInNewContext("refreshApps()", context),
+    shown: () => ui.switchers.at(-1).apps,
+  };
+}
+const hosts = [["admin.blasto.dev", "blasto.dev"], ["admin.dev.blasto.dev", "dev.blasto.dev"]];
+const origins = domain => ["command", "core", "vibe", "pulse", "bots", "admin"].map(label => `https://${label}.${domain}`);
+
+test("signed-out sign-in and setup pages show all six apps of the same environment", async () => {
+  for (const [hostname, domain] of hosts)
+    for (const session of [{ sso_enabled: true }, { setup_required: true }, {}]) {
+      const page = await dashboard({ hostname, session: { authenticated: false, ...session }, respond: () => assert.fail() });
+      assert.deepEqual(page.shown().map(app => app.id), ids);
+      assert.deepEqual(page.shown().map(app => app.name), names);
+      assert.deepEqual(page.shown().map(app => app.web_url), origins(domain));
+      assert.equal(page.ui.switchers.at(-1).iconBase, "/app-icons/");
+      assert.match(page.elements["#root"].innerHTML, /data-blasto-app-switcher/);
+      assert.match(page.elements["#root"].innerHTML, /id="nav-sheet"[\s\S]*data-blasto-app-list/);
+    }
+});
+
+test("401, 402, server errors, network errors and empty lists never collapse the switcher", async () => {
+  const reply = (status, switcher) => () => ({ status, ok: status === 200, json: async () => ({ switcher }) });
+  const list = apps => ({ current_app: "admin", revision: 1, ...apps });
+  for (const [hostname, domain] of hosts)
+    for (const respond of [
+      reply(401), reply(402), reply(503), () => { throw new TypeError("offline"); },
+      reply(200, list({ apps: [], entitled_apps: [] })), reply(200, undefined),
+      reply(200, list({ entitled_apps: [{ ...entries[5], web_url: `https://admin.${domain}` }] })),
+    ]) {
+      const page = await dashboard({ hostname, respond });
+      await page.refresh();
+      assert.deepEqual(page.shown().map(app => app.id), ids);
+      assert.deepEqual(page.shown().map(app => app.web_url), origins(domain));
+    }
+});
+
+test("the dashboard falls back to the Blasto-resolved list that the server embedded", async () => {
+  const { dispatch } = await import("../src/index.ts");
+  const env = { VIBE_URL: "https://vibe.team.test" };
+  for (const [hostname, domain] of hosts) {
+    const response = await dispatch(new Request(`https://${hostname}/`), () => assert.fail(), env);
+    const html = await response.text();
+    const expected = origins(domain).with(2, env.VIBE_URL);
+    assert.deepEqual(bootList(hostname, env).map(app => app.web_url), expected);
+    assert.ok(html.includes("const bootApps = " + JSON.stringify(bootList(hostname, env)) + ";"));
+    for (const session of [{ authenticated: false }, {}]) {
+      const page = await dashboard({ html, session, respond: () => ({ status: 401, ok: false }) });
+      if (session.authenticated !== false) await page.refresh();
+      assert.deepEqual(page.shown().map(app => app.id), ids);
+      assert.deepEqual(page.shown().map(app => app.web_url), expected);
+    }
   }
 });
 
-test("dashboard always shows the five-app switcher and never reuses a cache after 402", async () => {
-  const elements = {}, cache = new Map();
-  const document = {
-    documentElement: {},
-    querySelector: key => elements[key] ??= {},
-  };
-  let response;
-  const context = {
-    document, navigator: {}, URL, AbortController,
-    BlastoUI: blastoUi(),
-    sessionStorage: {
-      getItem: k => cache.get(k), setItem: (k,v) => cache.set(k,v), removeItem: k => cache.delete(k),
-    },
-    fetch: async url => {
-      if (url === "/api/app-switcher") return response;
-      return { ok: true, json: async () => ({authenticated:true, tenants:[], licenses:[]}) };
-    },
-  };
-  const script = pageScript(renderHtml("en", true));
-  const refresh = async (status, entitled_apps) => {
-    response = { status, ok: status === 200, json: async () => ({
-      switcher: { current_app:"admin", revision:1, entitled_apps },
-    }) };
-    await runInNewContext("refreshApps()", context);
-    assert.match(elements["#apps"].innerHTML, /Blasto Admin/);
-    assert.match(elements["#apps"].innerHTML, /aria-label="Switch Blasto app"/);
-    assert.match(elements["#apps"].innerHTML, /aria-haspopup="menu"/);
-    assert.match(elements["#apps"].innerHTML, /aria-expanded="false"/);
-    assert.match(elements["#apps"].innerHTML, /aria-current="page"/);
-    assert.match(elements["#apps"].innerHTML, /class="app-grid"/);
-    for (const name of ["Command Center", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
-      assert.match(elements["#apps"].innerHTML, new RegExp(name));
-    assert.doesNotMatch(elements["#apps"].innerHTML, /Blasto Core/);
-    assert.match(elements["#apps"].innerHTML, /AI coding workspace/);
-  };
-  await runInNewContext(script, context);
-  await refresh(200, entries.slice(-1));
-  assert.equal(cache.size, 1);
-  await refresh(402);
-  assert.equal(cache.size, 0);
-  await refresh(503);
-  await refresh(200, []);
+test("no Admin browser script asks the shared kit for default addresses", async () => {
+  const { renderDevice } = await import("../src/device-page.ts");
+  const { topbarScript } = await import("../src/topbar.ts");
+  const apps = bootList("admin.dev.blasto.dev");
+  assert.equal(typeof kit.getDefaultApps, "function", "the shared kit still offers it");
+  for (const lang of ["en", "es"])
+    for (const html of [renderHtml(lang, true, "", apps), renderDevice(lang, "ABCD-EFGH", "", apps)]) {
+      // The kit has its own script tag. Everything else on the page is Admin's.
+      const own = html.replace(/<script data-blasto-ui>[\s\S]*?<\/script>/, "");
+      assert.ok(own.length < html.length);
+      assert.doesNotMatch(own, /getDefaultApps/);
+      // A list that is not empty, so the kit never reaches its own default.
+      assert.ok(own.includes(JSON.stringify(apps)));
+    }
+  assert.doesNotMatch(topbarScript(apps), /getDefaultApps/);
 });
 
-test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup", async () => {
-  const events = {}, opened = [], assigned = [];
-  let focused;
+test("resolved addresses replace the defaults, unsafe ones do not, and 402 drops the cached list", async () => {
+  let response;
+  const page = await dashboard({
+    apps: bootList("admin.blasto.dev", { VIBE_URL: "https://vibe.boot.test" }), respond: () => response,
+  });
+  const vibe = () => page.shown().find(app => app.id === "vibe").web_url;
+  const answer = (status, apps) => {
+    response = { status, ok: status === 200, json: async () => ({ switcher: { current_app: "admin", revision: 1, apps } }) };
+    return page.refresh();
+  };
+  assert.equal(vibe(), "https://vibe.boot.test");
+  await answer(200, [...entries, { ...entries[1], web_url: "javascript:void(0)", name: "unsafe" }]);
+  assert.deepEqual(page.shown().map(app => app.web_url), entries.map(app => app.web_url));
+  assert.ok(!page.shown().some(app => app.name === "unsafe"));
+  assert.equal(page.cache.size, 1);
+  // A failed refresh keeps the last list. A suspended license removes it.
+  await answer(503);
+  assert.equal(vibe(), entries[2].web_url);
+  await answer(402);
+  assert.equal(page.cache.size, 0);
+  assert.equal(vibe(), "https://vibe.boot.test");
+});
+
+test("quick jump searches the same six apps in Spanish and opens them safely", async () => {
+  const opened = [], assigned = [];
+  const page = await dashboard({
+    lang: "es",
+    respond: () => ({ ok: true, status: 200, json: async () => ({ switcher: { current_app: "admin", revision: 2, apps: entries } }) }),
+  });
+  await page.refresh();
+  Object.assign(page.context, { location: { assign: url => assigned.push(url) }, window: { open: (...args) => opened.push(args) } });
   const element = () => ({
-    focus() { focused = this; },
-    setAttribute(k,v) { this[k] = v; },
-    removeAttribute(k) { delete this[k]; },
-    scrollIntoView() {},
+    setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; }, scrollIntoView() {},
   });
-  const trigger = element(), input = element(), status = element();
-  const menuApps = entries.filter(app => app.id !== "core");
-  const menu = { hidden:true, children:menuApps.map(element), querySelectorAll() { return this.children; } };
-  const list = { children:menuApps.map(element) };
-  const dialog = {
-    querySelector: s => s === "input" ? input : status,
-    showModal() { this.open = true; },
-    close() { this.open = false; },
-  };
-  const host = { querySelector: s => s === "button" ? trigger : dialog };
-  host.addEventListener = (type, fn, {signal}) => {
-    host["on" + type] = fn;
-    signal.addEventListener("abort", () => delete host["on" + type]);
-  };
-  const elements = { "#apps":host, "#blasto-app-switcher-menu":menu, "#jump-list":list };
-  const document = {
-    documentElement: {},
-    querySelector: s => elements[s] ??= {},
-    addEventListener(type, fn, {signal}) {
-      events[type] = fn;
-      signal.addEventListener("abort", () => delete events[type]);
-    },
-  };
-  const context = {
-    document, navigator:{}, URL, AbortController,
-    BlastoUI: blastoUi(),
-    location: {assign: url => assigned.push(url)},
-    window: {open: (...args) => opened.push(args)},
-    fetch: async url => ({
-      ok:true, json: async () => url === "/api/app-switcher"
-        ? {switcher: {current_app:"admin", revision:2, entitled_apps:[
-          ...entries, {...entries[1], web_url:"javascript:void(0)", name:"unsafe"},
-        ]}}
-        : {authenticated:true, tenants:[], licenses:[]},
-    }),
-  };
-  const script = pageScript(renderHtml("es", true));
-  await runInNewContext(script, context);
-  await runInNewContext("refreshApps()", context);
-  assert.match(host.innerHTML, /Sus aplicaciones de Blasto/);
-  assert.match(host.innerHTML, /aria-current="page"/);
-  assert.doesNotMatch(host.innerHTML, /unsafe/);
-  assert.equal(host.innerHTML.match(/<img class="blasto-app-icon"[^>]+alt="" aria-hidden="true">/g).length, 5);
-  assert.match(host.innerHTML, /aria-label="Cambiar de aplicación de Blasto"/);
-  assert.match(host.innerHTML, /Espacio de programación con IA/);
-  assert.doesNotMatch(host.innerHTML, /Blasto Core/);
-  assert.match(host.innerHTML, /role="menuitemradio" aria-checked="true"/);
-  const key = (key, index = 0) => ({key, target:{dataset:{index}}, preventDefault() {}});
-  trigger.onclick();
-  menu.onkeydown(key("ArrowUp"));
-  assert.equal(focused, menu.children[4]);
-  menu.onkeydown(key("ArrowDown", 4));
-  assert.equal(focused, menu.children[0]);
-  const click = (index, button = 0) => host.onauxclick({
-    button, target:{closest: () => ({dataset:{index}})}, preventDefault() { this.prevented = true; },
+  const input = { ...element(), value: "" }, status = element(), list = { children: entries.map(element) };
+  const dialog = Object.assign(page.elements["#jump"] ??= {}, element(), {
+    querySelector: s => s === "input" ? input : s === "#jump-list" ? list : status,
+    showModal() { this.open = true; }, close() { this.open = false; },
   });
-  click(4);
-  assert.equal(focused, trigger);
-  assert.deepEqual(assigned, []);
-  trigger.onclick();
-  click(1, 1);
-  assert.deepEqual(opened, [[menuApps[1].web_url, "_blank", "noopener,noreferrer"]]);
-  const prior = document.activeElement = { ...element(), isConnected:true };
-  events.keydown({...key("k"), ctrlKey:true});
-  dialog.onkeydown(key("Tab"));
-  assert.equal(focused, input);
-  dialog.oncancel(key("Escape"));
-  assert.equal(focused, prior);
-  events.keydown({...key("k"), metaKey:true});
-  assert.equal(focused, input);
+  const key = (key, more) => ({ key, preventDefault() {}, ...more });
+  const open = () => page.events.keydown(key("k", { ctrlKey: true }));
+  open();
+  assert.equal(dialog.open, true);
+  assert.equal(list.innerHTML.match(/role="option"/g).length, 6);
+  assert.match(list.innerHTML, /Cree software con IA/);
   dialog.onkeydown(key("End"));
-  assert.equal(input["aria-activedescendant"], "jump-4");
-  dialog.onkeydown(key("Home"));
+  assert.equal(input["aria-activedescendant"], "jump-5");
+  dialog.onkeydown(key("ArrowDown"));
   assert.equal(input["aria-activedescendant"], "jump-0");
   input.value = "missing";
   input.oninput();
@@ -342,10 +352,14 @@ test("Spanish menu, keyboard wrapping, quick jump, safe navigation and cleanup",
   input.value = "ViBe";
   input.oninput();
   dialog.onkeydown(key("Enter"));
-  assert.deepEqual(assigned, [menuApps[1].web_url]);
-  assert.equal(focused, prior);
-  runInNewContext("clearApps()", context);
-  assert.match(host.innerHTML, /aria-haspopup="menu"/);
-  assert.match(host.innerHTML, /Blasto Admin/);
-  assert.match(host.innerHTML, /aria-current="page"/);
+  assert.equal(dialog.open, false);
+  assert.deepEqual(assigned, [entries[2].web_url]);
+  input.value = "";
+  open();
+  const click = (index, button) => list.onauxclick({ button, target: { closest: () => ({ dataset: { index } }) } });
+  click(1, 1);
+  assert.deepEqual(opened, [[entries[1].web_url, "_blank", "noopener,noreferrer"]]);
+  open();
+  click(5, 0);
+  assert.equal(assigned.length, 1, "the current app only closes the dialog");
 });

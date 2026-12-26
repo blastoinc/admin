@@ -1,5 +1,5 @@
 // Canonical catalog, origin policy, sibling hosts and menu-row decisions.
-// The API keeps six apps. The web switcher lists the five Blasto web apps.
+// The API, the desktop menu and the mobile menu all list the same six apps.
 
 export interface SwitcherCatalogApp {
     id: string;
@@ -59,6 +59,11 @@ export interface SwitcherSiblingIn {
     hostname: string;
 }
 
+export interface SwitcherRowsIn {
+    menu: boolean;
+    apps: SwitcherMenuApp[];
+}
+
 export interface SwitcherMenuApp {
     id: string;
     name: string;
@@ -70,18 +75,6 @@ export function switcherCatalog(): string {
     const apps: SwitcherCatalogApp[] = [
         { id: "command-center", name: "Command Center", icon_key: "command-center", uri_scheme: "blasto-command-center://" },
         { id: "core", name: "Blasto Core", icon_key: "core", uri_scheme: "" },
-        { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", uri_scheme: "blasto-vibe://" },
-        { id: "pulse", name: "Blasto Pulse", icon_key: "pulse", uri_scheme: "blasto-pulse://" },
-        { id: "bots", name: "Blasto Bots", icon_key: "bots", uri_scheme: "blasto-bots://" },
-        { id: "admin", name: "Blasto Admin", icon_key: "admin", uri_scheme: "" },
-    ];
-    return JSON.stringify(apps);
-}
-
-/// Five web apps shown in the 9-dot switcher, in canonical order without Core.
-export function switcherWebCatalog(): string {
-    const apps: SwitcherCatalogApp[] = [
-        { id: "command-center", name: "Command Center", icon_key: "command-center", uri_scheme: "blasto-command-center://" },
         { id: "vibe", name: "Blasto Vibe", icon_key: "vibe", uri_scheme: "blasto-vibe://" },
         { id: "pulse", name: "Blasto Pulse", icon_key: "pulse", uri_scheme: "blasto-pulse://" },
         { id: "bots", name: "Blasto Bots", icon_key: "bots", uri_scheme: "blasto-bots://" },
@@ -318,24 +311,22 @@ export function menuApp(resolved: SwitcherMenuApp[], id: string): SwitcherMenuAp
     return missing;
 }
 
-export function appIcon(id: string): string {
-    return `<img class="blasto-app-icon" src="/app-icons/${html.escape(id)}.svg" width="20" height="20" alt="" aria-hidden="true">`;
-}
-
-/// Render the five web switcher rows, deciding href, current page and disabled state.
-export function switcherMenuRows(resolved: SwitcherMenuApp[]): string {
+/// Render the six switcher rows with the shared Blasto UI classes, deciding href, current page
+/// and disabled state. Inside the desktop menu the rows are menu items. In the mobile menu they are links.
+export function switcherMenuRows(resolved: SwitcherMenuApp[], menu: boolean): string {
     let html = "";
-    const catalogApps: SwitcherCatalogApp[] = JSON.parse(switcherWebCatalog());
+    const catalogApps: SwitcherCatalogApp[] = JSON.parse(switcherCatalog());
     for (const catalog of catalogApps) {
         const found = menuApp(resolved, catalog.id);
         const current = catalog.id === "admin";
         const href = found.web_url !== "" ? ` href="${html.escape(found.web_url)}"` : "";
-        const tag = found.web_url !== "" || current ? "a" : "span";
+        const role = menu ? " role=\"menuitem\" tabindex=\"-1\"" : "";
         const currentAttr = current ? " aria-current=\"page\"" : "";
         const disabledAttr = found.web_url === "" && !current ? " aria-disabled=\"true\"" : "";
-        const check = current ? "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 8l4 4 8-8\"/></svg>" : "";
-        const description = found.description !== "" ? `<span class="app-desc">${html.escape(found.description)}</span>` : "";
-        html = `${html}<${tag} class="app-row" role="menuitem" tabindex="-1"${href}${currentAttr}${disabledAttr}>${appIcon(catalog.id)}<span class="app-copy"><span class="app-name">${html.escape(catalog.name)}</span>${description}</span>${check}</${tag}>`;
+        const icon = `<img class="blasto-app-item-icon" src="/app-icons/${html.escape(catalog.id)}.svg" alt="" width="24" height="24">`;
+        const check = current ? "<span class=\"blasto-app-item-check\"><svg class=\"blasto-app-check\" viewBox=\"0 0 18 18\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path d=\"M3.5 9.5l3.5 3.5 7.5-8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></span>" : "";
+        const description = found.description !== "" ? `<span class="blasto-app-item-desc">${html.escape(found.description)}</span>` : "";
+        html = `${html}<a class="blasto-app-item" data-blasto-app="${html.escape(catalog.id)}"${role}${href}${currentAttr}${disabledAttr}>${icon}<span class="blasto-app-item-copy"><span class="blasto-app-item-name">${html.escape(catalog.name)}</span>${description}</span>${check}</a>`;
     }
     return html;
 }

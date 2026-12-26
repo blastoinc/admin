@@ -152,7 +152,5 @@ $("code-form").onsubmit = (event) => {
     () => finish("connected"));
 };
 $("again").onclick = () => step(false);
-$("decline").onclick = () => send($("decline"), "decline", {}, null, undefined, () => finish("declined"));
-${topbarScript}
-</script></body></html>`;
+$("decline").onclick = () => send($("decline"), "decline", {}, null, undefined, () => finish("declined"));${topbarScript(apps)}</script></body></html>`;
 }

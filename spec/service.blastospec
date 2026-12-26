@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 20,
+  "revision": 21,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -102,9 +102,9 @@
         "enabled_by": "CORE_SSO_URL",
         "unset": "The local owner account and TOTP stay in use.",
         "config": {"CORE_SSO_URL": "Core issuer without a trailing slash", "CORE_SSO_CLIENT_ID": "admin by default", "CORE_SSO_CLIENT_SECRET": "secret", "CORE": "optional Worker service binding for server calls"},
-        "flow": "OpenID Connect authorization code with PKCE S256, state and nonce. GET / with a valid Admin session serves the app. Without a session, Admin starts one silent Core check with prompt=none unless blasto_sso_hold is set. A signed-in browser never receives the Sign in with Blasto Core card.",
+        "flow": "OpenID Connect authorization code with PKCE S256, state and nonce. GET / with a valid Admin session serves the app. Without a session, Admin starts one silent Core check with prompt=none unless the blasto_sso_hold cooldown is running. Tabs that check at the same time share one state. A late answer goes to GET / when another tab has already signed in or Core reports signed out. blasto/sso.blasto decides each step. A signed-in browser never receives the Sign in with Blasto Core card.",
         "state_cookie": {"name": "blasto_sso_state", "seconds": 300},
-        "hold_cookie": {"name": "blasto_sso_hold", "seconds": 43200, "set_by": ["silent start", "failed or declined callback", "logout"], "cleared_by": ["successful callback", "interactive GET /api/auth/sso/login"]},
+        "hold_cookie": {"name": "blasto_sso_hold", "seconds": 90, "set_by": ["callback after a silent check that returned signed out"], "never_set_by": ["silent start", "logout", "declined or failed callback"], "cleared_by": ["successful callback", "successful POST /api/auth/login", "interactive GET /api/auth/sso/login"]},
         "silent": {"prompt": "none", "errors": ["login_required", "interaction_required", "consent_required"], "fallback": "GET / serves the sign-in card"},
         "access_any": {"core_role": ["owner"], "app_role": ["admin", "operator"], "permissions": ["admin:read", "admin:operate", "admin:admin"]},
         "denied": {"status": 403, "error": "Operator permission required in Blasto Core"},
@@ -148,7 +148,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, then the shared styles. src/blasto-ui.ts is generated from blastoinc/branding ui by scripts/sync-blasto-ui.mjs and never edited by hand. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Verify both themes at 320px.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, then the shared styles. src/blasto-ui.ts is generated from blastoinc/branding ui 2.1.0 by scripts/sync-blasto-ui.mjs and never edited by hand. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
       "severity": "must"
     },
     {
@@ -351,9 +351,10 @@
         "contract": "blastoinc/branding contracts/app-switcher-v1.json",
         "canonical_order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
         "scope": "Use tenant_id or the sole tenant. With multiple unscoped tenants use the union of latest valid licenses and deployment origins only. Unknown tenants have no products.",
-        "origins": "Resolve catalog order, configured-origin precedence, sibling hosts and switcher row decisions in blasto/switcher.blasto. Use instance_urls then COMMAND_CENTER_URL, CORE_URL or BLASTO_CORE_URL, VIBE_URL, PULSE_URL, BOTS_URL. Operators get Admin last from ADMIN_PUBLIC_URL or the request origin. Only non-placeholder HTTPS origins or HTTP localhost and 127.0.0.1 with BLASTO_LOCAL_MODE=true. When an explicit URL is unset, fall back to the sibling origin: *.dev.blasto.dev uses the matching *.dev.blasto.dev host, *.blasto.dev uses *.blasto.dev, and localhost or any other host defaults to production. Sibling labels are command, core, vibe, pulse, bots and admin.",
+        "origins": "Resolve catalog order, configured-origin precedence, sibling hosts and server-rendered switcher rows in blasto/switcher.blasto. Use instance_urls then COMMAND_CENTER_URL, CORE_URL or BLASTO_CORE_URL, VIBE_URL, PULSE_URL, BOTS_URL. Operators get Admin last from ADMIN_PUBLIC_URL or the request origin. Only non-placeholder HTTPS origins or HTTP localhost and 127.0.0.1 with BLASTO_LOCAL_MODE=true. When an explicit URL is unset, fall back to the sibling origin: *.dev.blasto.dev uses the matching *.dev.blasto.dev host, *.blasto.dev uses *.blasto.dev, and localhost or any other host defaults to production. Sibling labels are command, core, vibe, pulse, bots and admin.",
         "suspension": "Honor LICENSE_SUSPENDED by omitting blocked products from entitled_apps. Return 200 even with only Admin or no destinations.",
-        "dashboard": "56px sticky unified top bar on every Admin HTML page, including mobile web viewports from 375px to 430px. Top left is always a 44px nine-dot app switcher with aria-label Switch Blasto app. The menu lists Command Center, Blasto Vibe, Blasto Pulse, Blasto Bots and Blasto Admin with a short description, aria-current=page on Admin, aria-haspopup=menu, aria-expanded, Escape and outside click. The same switcher stays visible in the top bar on phones and is repeated in the mobile menu sheet. Isolated 20px branding repo icons and a 1px dark mode ring. Public GET /app-icons/{app}.svg serves only the six bundled SVGs with caching and nosniff. Product links sit in .blasto-topbar-nav. Sign out stays far right whenever signed in. Cmd/Ctrl+K still searches by name. Refresh after login, changes and focus (60s throttle). Cache per operator and scope for transient failures and clear on logout. GET /api/app-switcher still returns the six-app catalog, including Core."
+        "dashboard": "Shared 56px sticky Blasto UI top bar on every Admin HTML page. Desktop order: nine-dot app switcher, Blasto Admin logo and name, page title, spacer, account and Sign out. Page navigation sits in a row below the bar and page actions stay in the page heading. Below 768px a menu button on the far left replaces the switcher and opens the navigation sheet with the same six apps, then the pages. The 280px menu and the sheet list Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto Bots and Blasto Admin with a plain one-line description and a checkmark with aria-current=page on Admin. Tapping an app in the sheet always navigates. Public GET /app-icons/{app}.svg serves only the six bundled SVGs with caching and nosniff. Cmd/Ctrl+K searches the same apps by name or description. Refresh after login, changes and focus (60s throttle). Cache per operator and scope for transient failures and clear on logout.",
+        "fallback": "Never collapse to one app. When signed out, or on 401, 402, a network or server error without a cache, or an empty list, show all six apps from the list that blasto/switcher.blasto resolved for the request and the server embedded in the page. *.dev.blasto.dev links to development and every other host to production. Valid origins from GET /api/app-switcher replace the embedded ones. Admin browser scripts never call BlastoUI.getDefaultApps for routing."
       },
       "endpoints": [
         {"method": "GET", "path": "/api/app-switcher", "auth": "owner", "optional": ["tenant_id"], "response": ["api_version", "switcher"], "switcher": {"current_app": "admin", "revision": "non-negative deterministic integer", "entitled_apps": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"], "apps": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"]}, "errors": {"401": "Sign in required"}},
@@ -463,7 +464,7 @@
         },
         {"method": "GET", "path": "/api/profile/theme", "auth": "owner", "response": ["ok", "api_version", "theme_preference", "synced"], "theme_preference": ["system", "light", "dark", null]},
         {"method": "PUT", "path": "/api/profile/theme", "auth": "owner", "required": ["theme_preference"], "response": ["ok", "api_version", "theme_preference", "synced"], "errors": {"400": "Expected system, light, dark"}},
-        {"method": "GET", "path": "/", "auth": "public", "requires": "CORE_SSO_URL", "status": "200 HTML when signed in or held, otherwise 302 to silent Core sign-in"},
+        {"method": "GET", "path": "/", "auth": "public", "requires": "CORE_SSO_URL", "status": "200 HTML when signed in or during the 90 second cooldown, otherwise 302 to silent Core sign-in"},
         {"method": "GET", "path": "/api/auth/sso/login", "auth": "public", "requires": "CORE_SSO_URL", "status": 302, "optional": ["auto"]},
         {"method": "GET", "path": "/api/auth/sso/callback", "auth": "state_cookie", "requires": "CORE_SSO_URL", "status": 302, "content_type": "text/html on errors"},
         {"method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "logout_token", "requires": "CORE_SSO_URL", "content_type": "application/x-www-form-urlencoded or application/json", "required": ["logout_token"], "response": ["ok", "api_version"]},
