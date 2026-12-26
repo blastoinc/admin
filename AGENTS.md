@@ -8,7 +8,7 @@ Follow `spec/i18n.blastospec` on every PR. Localize all UI and email copy in bot
 
 Keep the Node 22 server and Worker on the shared dispatch and API handlers. Isolate native imports from the Worker bundle. Keep PostgreSQL optional for source deployments. Preserve HMAC v1 verification and signed Ed25519 check-in behavior, including payment restoration without data loss. Maintain BlastoSpec v5, both test entrypoints and [self-hosting instructions](docs/self-hosting.md). Keep maps, credentials and TypeScript sources out of release images. Use an en dash for missing display values.
 
-For Trust & Guardrails, update the BlastoSpec v5 consumption and owner routes in `spec/service.blastospec` first. Gate each operation on Core discovery and keep the Core origin, bearer and allowed principal selection under server control. Keep Core network calls outside the Durable Object concurrency gate. Never persist or log lease tokens. Test older Core, partial capabilities and localized errors with fixtures.
+The Trust tab links to Blasto Core. Approvals and emergency stop live there. Admin does not proxy Core Trust APIs.
 
 Core sign-in (src/core-sso.ts) replaces the owner session only when `CORE_SSO_URL` is set. Require operator permission from Core introspection at sign-in and on recheck. Keep calls to Core outside the gate and never throw inside work passed to `run`. Never accept local owner sessions while Core sign-in is on, and never log tokens, passwords or the client secret.
 
@@ -31,7 +31,7 @@ Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on
 ## Language Requirement (Blasto Only)
 All Cloudflare Worker and Node service logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress business logic back into TypeScript or JavaScript. This is a merge requirement for people and agents.
 
-* Put every new or changed rule in `blasto/`: validation, limits, sign-in and permission decisions, routing, licensing, signup, installer, recovery, trust, pricing, pagination, language and formatting choices. `architecture.blasto_wasi` in [the service contract](spec/service.blastospec) lists the module for each domain.
+* Put every new or changed rule in `blasto/`: validation, limits, sign-in and permission decisions, routing, licensing, signup, installer, recovery, pricing, pagination, language and formatting choices. `architecture.blasto_wasi` in [the service contract](spec/service.blastospec) lists the module for each domain.
 * Keep TypeScript and JavaScript to the bridge: HTTP, storage and transactions, crypto, email and object storage, `Intl` formatting, HTML and CSS templates, browser scripts, the WASM loader, and build and test tooling. The bridge gathers facts, calls Blasto through `src/rules.ts` and carries out the answer. It must not repeat a rule, a limit or a default from `blasto/`.
 * Add an assertion to `blasto/main.blasto` for each rule. Run `npm run test:blasto`, `npm run build:blasto` and `npm test`, then commit `generated/blasto` with the sources. `node scripts/build-blasto.mjs --check` must pass.
 * `test/blasto-worker.test.js` fails when TypeScript calls a missing rule or stops calling an existing one. Never delete a Blasto rule to move it into TypeScript.

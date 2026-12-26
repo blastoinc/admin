@@ -6,7 +6,6 @@ import { detach, mirror, type Connect, type Session } from "./adapters/mirror.ts
 import { Recovery } from "./migrations.ts";
 import { handle } from "./app.ts";
 import type { Config } from "./email.ts";
-import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
@@ -15,7 +14,7 @@ import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
 import { switcherApps } from "./app-switcher.ts";
 import { turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts";
-export interface Env extends Config, CoreConfig, SsoConfig {
+export interface Env extends Config, SsoConfig {
   BUCKET?: R2Bucket;
   BLASTO_DATABASE?: string;
   DB?: D1Database;
@@ -80,7 +79,7 @@ function html(body: string, language: Language, headers: Record<string, string> 
     },
   });
 }
-export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & CoreConfig & SsoConfig = {}) {
+export function dispatch(request: Request, api: () => Promise<Response>, env: TurnstileConfig & Config & SsoConfig = {}) {
   const url = new URL(request.url);
   const { pathname: path, searchParams } = url;
   if (request.method === "GET" && path.startsWith("/app-icons/")) {

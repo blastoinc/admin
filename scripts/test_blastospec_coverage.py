@@ -143,7 +143,7 @@ if (path === "/api/after") {}
 
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["GET /device", "GET /api/admin/overview", "/api/v1/installer/*", "POST /api/admin/trust/approvals/{}/approve", "/api/admin/tenants/{}",
+        for route in ["GET /device", "GET /api/admin/overview", "/api/v1/installer/*", "/api/admin/invoices/{}/void", "/api/admin/tenants/{}",
                       "/api/admin/invoices/{}", "/api/admin/invoices/{}/mark-paid", "/api/admin/billing/deals/{}", "/api/v1/admin/invites/{}/revoke"]:
             with self.subTest(route):
                 self.assertTrue(routes.get(route, "").endswith(".blasto"))
@@ -178,8 +178,8 @@ if (path === "/api/after") {}
             for mount in ["/api/", "/api/v1/"]:
                 with self.subTest(mount + path):
                     self.assertEqual(gaps(mount + path), {mount + path})
-        # /api/admin/audit and the Core path /api/trust/audit are other endpoints.
-        self.assertEqual(gaps("/api/admin/trust/audit"), {"GET /api/admin/trust/audit"})
+        # /api/admin/audit is a different endpoint from invoice actions.
+        self.assertEqual(gaps("/api/admin/invoices/{}/void"), {"/api/admin/invoices/{}/void"})
         self.assertEqual(gaps("/api/v1/installer/packages/{}"), {"GET /api/v1/installer/packages/*"})
         # The versioned alias answers "missing" for invoices.
         self.assertNotIn("/api/v1/admin/invoices", routes)

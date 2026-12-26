@@ -25,7 +25,6 @@ export function capabilities(d: Discovery): string {
     ];
     for (const name of d.migrations) { names.push(name); }
     names.push("billing.invoices");
-    names.push("trust_guardrails.client");
     names.push("invite_codes");
     names.push("waitlist");
     names.push("invite_only_signup");
@@ -150,7 +149,6 @@ export function resolve(method: string, path: string): Route {
     const signup = signupPath(path);
     if (signup !== "") { return { operation: "signup", open: true, group: "", id: "", action: signup }; }
     if (path.startsWith("/api/v1/installer/")) { return routed("installer", true); }
-    if (path.startsWith("/api/admin/trust/")) { return routed("trust", false); }
     const rest = path.startsWith("/api/v1/admin/") ? path.stripPrefix("/api/v1/admin/") : path.stripPrefix("/api/admin/");
     if (rest === path) { return routed("missing", false); }
     const people = record(rest, "invites waitlist", "approve revoke");

@@ -1,5 +1,4 @@
 import type { Config } from "./email.ts";
-import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { licenseStates, type License, type Product, type Tenant } from "./licensing.ts";
 import { recall } from "./rules.ts";
@@ -119,7 +118,7 @@ function revisionOf(state: unknown) {
 
 /** Called only after operator authorization. Licenses are newest first, as in verification. */
 export function appSwitcher(
-  tenants: Tenant[], licenses: License[], env: Config & CoreConfig & SsoConfig,
+  tenants: Tenant[], licenses: License[], env: Config & SsoConfig,
   url: URL, now: number,
 ) {
   const id = url.searchParams.get("tenant_id");

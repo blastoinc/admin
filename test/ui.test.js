@@ -283,3 +283,24 @@ test("commercial invoices show localized amounts, available actions and submit a
   const post = requests.find(([method, url]) => method === "POST" && url === "/api/admin/invoices");
   assert.equal(JSON.parse(post[2]).amount_cents, 1500);
 });
+
+test("the Trust tab links to Blasto Core and does not repeat the Core console", async () => {
+  const apps = switcherApps({}, new URL("https://admin.blasto.dev/"));
+  const elements = {}, calls = [];
+  const document = { documentElement: {}, querySelector: (selector) => elements[selector] ??= {} };
+  await runInNewContext(pageScript(renderHtml("es", true, "", apps)), {
+    document, navigator: {}, BlastoUI: blastoUi(),
+    fetch: async (url, init) => {
+      calls.push([init.method, url]);
+      return { ok: true, json: async () => url === "/api/auth/session" ? { authenticated: true } : { tenants: [], licenses: [] } };
+    },
+  });
+  await document.onclick({ target: { closest: () => ({ dataset: { act: "tab:7" } }) } });
+  const html = elements["#root"].innerHTML;
+  const core = apps.find((app) => app.id === "core");
+  assert.ok(html.includes(catalogs.es["trust.help"]));
+  assert.ok(html.includes('href="' + core.web_url + '"'));
+  assert.ok(html.includes(catalogs.es["trust.open"]));
+  assert.doesNotMatch(html, /trust:section:|data-trust=|dry-run|circuit_breakers|lease/i);
+  assert.ok(!calls.some(([, url]) => String(url).includes("/trust")));
+});

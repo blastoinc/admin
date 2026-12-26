@@ -63,7 +63,6 @@ import {
 } from "./billing.ts";
 import { deliver, type Config } from "./email.ts";
 import { turnstileAction, verifyTurnstile } from "./turnstile.ts";
-import { trustRequest, type CoreConfig } from "./trust.ts";
 import {
   Failure,
   bool,
@@ -138,7 +137,7 @@ function localOrigin(origin: string) {
 export async function handle(
   request: Request,
   s: KeyValues,
-  env: Config & CoreConfig & SsoConfig = {},
+  env: Config & SsoConfig = {},
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
   recovery?: Recovery,
@@ -327,7 +326,7 @@ async function route(
   local: boolean,
   b: Body,
   s: KeyValues,
-  env: Config & CoreConfig & SsoConfig,
+  env: Config & SsoConfig,
   atomic: Atomic,
   locale: Language,
   recovery?: Recovery,
@@ -480,9 +479,6 @@ async function route(
   const recovered = await recovery?.route(action, b);
   if (recovered) return { data: recovered };
   rule("request.safe", !!recovery?.safe, method);
-  // Authorize inside the gate, then release it before waiting on Core.
-  if (operation === "trust")
-    return { later: () => trustRequest(req, b, env, locale) };
   const ip = req.headers.get("CF-Connecting-IP") || "unknown";
   if (operation === "installer")
     return installer({

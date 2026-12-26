@@ -122,7 +122,7 @@ This part is for developers. Register Admin in Core as an OpenID Connect client 
 | `CORE_SSO_CLIENT_SECRET` | Client secret. Store it with `wrangler secret put CORE_SSO_CLIENT_SECRET`. |
 | `CORE` | Optional Worker service binding to Core for calls between the servers. Not available on Node. |
 
-These settings are separate from `CORE_URL` and `CORE_API_TOKEN`, which connect Trust & Guardrails.
+These settings are separate from `CORE_URL`, which is an optional app switcher fallback for the Core origin.
 
 **While it is on.** Local owner sessions, owner setup and Admin 2FA are off. Manage passwords, 2FA and access in Core. If this browser already has a valid Admin session, opening Admin loads the app and does not show the Core sign-in card. If there is no Admin session, Admin asks Core once with a silent check. When Core already has a session, Admin signs the operator in and loads the app. When Core reports that nobody is signed in, Admin shows the sign-in card and waits 90 seconds before it checks silently again. The wait starts only after Core answers and ends early when the operator signs in. Admin confirms each session with Core at most every 15 seconds, so removing the operator permission takes effect within that time. Sign-out in Core reaches Admin immediately. If Core cannot be reached, operator requests return 503 `SSO_UNAVAILABLE` and sessions resume when Core is back. License checks, redemption and signup keep working.
 
@@ -134,13 +134,7 @@ These settings are separate from `CORE_URL` and `CORE_API_TOKEN`, which connect 
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
-Set `CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler variables. Store a Core bearer with `fleet:manage` using `wrangler secret put CORE_API_TOKEN`. For local development use the corresponding entries in the ignored `.dev.vars` with a test installation. Keep the bearer out of tenant instance URLs and the browser. Core enforces MFA and role checks. Lease issuance requires the owner role. Only the installation owner can set or clear a global stop.
-
-You can migrate each setting independently. If `CORE_URL` is unset or empty, Admin uses `BLASTO_CORE_URL`. If `CORE_API_TOKEN` is unset or empty, Admin uses `BLASTO_CORE_TOKEN`.
-
-By default the dashboard uses the bearer's own user and workspace. Only for a service or installation bearer, set `BLASTO_CORE_USER_IDS` to a comma-separated list of authorized Core user IDs. Leave it unset for personal tokens. Core validates the selected user and isolates each workspace.
-
-Open **Trust** as the Admin owner to go to the Trust screen in Blasto Core. Approvals and emergency stop live there. The owner-only Admin routes under `/api/admin/trust` stay listed in the [service contract](../spec/service.blastospec) for API clients. No Core setup is required for licensing, billing or recovery.
+Open **Trust** as the Admin owner to go to the Trust screen in Blasto Core. Approvals and emergency stop live there. Set `CORE_URL` or `BLASTO_CORE_URL` when the app switcher cannot find Core from the tenant origin. No Core setup is required for licensing, billing or recovery.
 
 ## Integration checks
 
