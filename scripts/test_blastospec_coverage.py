@@ -39,6 +39,16 @@ ROUTER_PATHS = {
     "/api/admin/licenses", "/api/admin/licenses/{}/extend", "/api/admin/licenses/{}/status",
 }
 
+# The public signup paths. Each one is served under both mounts.
+SIGNUP = '''
+export function signupPath(path: string): string {
+    const rest = path.startsWith("/api/v1/") ? path.stripPrefix("/api/v1/") : path.stripPrefix("/api/");
+    if (rest === "waitlist") { return "waitlist"; }
+    return rest === "invites/validate" ? "validate" : "";
+}
+'''
+SIGNUP_PATHS = {"/api/waitlist", "/api/v1/waitlist", "/api/invites/validate", "/api/v1/invites/validate"}
+
 
 def found(source):
     return {(method + " " + path).strip() for method, path in coverage.blasto_routes(source)}
@@ -78,6 +88,27 @@ class BlastoRoutes(unittest.TestCase):
         self.assertEqual(found('if (key === "POST audit/:id/undo") {}'), {"POST audit/:id/undo"})
         self.assertEqual(found('if (rest === "invites/redeem" || rest === "") {}'), {"invites/redeem"})
 
+    def test_relative_paths_are_joined_to_every_mount(self):
+        self.assertEqual(found(SIGNUP), {"/api/*", "/api/v1/*"} | SIGNUP_PATHS)
+
+    def test_table_is_joined_to_the_mount_of_the_bridge_that_calls_it(self):
+        source = '''
+function trustRoute(key: string): string { return key === "GET usage" ? "usage" : ""; }
+function file(action: string): string { return action.stripPrefix("GET packages/"); }
+function run(op: string, a: string[]): string {
+    if (op === "trust.route") { return trustRoute(a[0]); }
+    if (op === "installer.file") { return file(a[0]); }
+    return "";
+}'''
+        bridge = coverage.bridge_mounts([
+            'const key = url.pathname.slice("/api/admin/trust/".length); read("trust.route", key);',
+            'const action = url.pathname.replace("/api/v1/installer/", ""); call("installer.file", action);',
+            'const other = url.pathname.slice("/api/other/".length); call("other.route", other);',
+        ])
+        self.assertEqual(set(coverage.blasto_routes(source, bridge)),
+                         {("GET", "/api/admin/trust/usage"), ("GET", "/api/v1/installer/packages/*")})
+        self.assertEqual(found(source), {"GET usage", "GET packages/*"})
+
     def test_record_table_without_a_mount_is_relative(self):
         self.assertEqual(found('const row = record(rest.stripPrefix("billing/"), "products deals", "none");'),
                          {"billing/products", "billing/products/{}", "billing/deals", "billing/deals/{}"})
@@ -112,7 +143,7 @@ if (path === "/api/after") {}
 
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["GET /device", "GET /api/admin/overview", "/api/v1/installer/*", "POST approvals/{}/approve", "/api/admin/tenants/{}",
+        for route in ["GET /device", "GET /api/admin/overview", "/api/v1/installer/*", "POST /api/admin/trust/approvals/{}/approve", "/api/admin/tenants/{}",
                       "/api/admin/invoices/{}", "/api/admin/invoices/{}/mark-paid", "/api/admin/billing/deals/{}", "/api/v1/admin/invites/{}/revoke"]:
             with self.subTest(route):
                 self.assertTrue(routes.get(route, "").endswith(".blasto"))
@@ -127,8 +158,31 @@ if (path === "/api/after") {}
         for path in sorted(paths):
             with self.subTest(path):
                 self.assertIn(path, routes)
-                self.assertTrue(coverage.listed(path, spec, set()))
-                self.assertFalse(coverage.listed(path, spec - {path}, set()))
+                self.assertTrue(coverage.listed(path, spec))
+                self.assertFalse(coverage.listed(path, spec - {path}))
+
+    def test_repository_relative_routes_need_every_mounted_path(self):
+        spec = coverage.spec_paths("\n".join(coverage.read(f) for f in coverage.spec_files(REPO)))
+        routes = coverage.code_routes(REPO)
+        # No route may stay relative, because then nothing says which spec entry covers it.
+        self.assertEqual([r for r in routes if not r.rpartition(" ")[2].startswith("/")], [])
+        self.assertEqual([r for r in routes if not coverage.listed(r, spec)], [])
+
+        def gaps(*removed):
+            self.assertLessEqual(set(removed), spec)
+            return {r for r in routes if not coverage.listed(r, spec - set(removed))}
+
+        self.assertIn("/api/admin/waitlist", spec)
+        self.assertEqual(gaps("/api/waitlist", "/api/v1/waitlist"), {"/api/waitlist", "/api/v1/waitlist"})
+        for path in ["waitlist", "invites/validate", "invites/redeem"]:
+            for mount in ["/api/", "/api/v1/"]:
+                with self.subTest(mount + path):
+                    self.assertEqual(gaps(mount + path), {mount + path})
+        # /api/admin/audit and the Core path /api/trust/audit are other endpoints.
+        self.assertEqual(gaps("/api/admin/trust/audit"), {"GET /api/admin/trust/audit"})
+        self.assertEqual(gaps("/api/v1/installer/packages/{}"), {"GET /api/v1/installer/packages/*"})
+        # The versioned alias answers "missing" for invoices.
+        self.assertNotIn("/api/v1/admin/invoices", routes)
 
 
 class Enforcement(unittest.TestCase):
@@ -187,6 +241,29 @@ class Enforcement(unittest.TestCase):
         self.assertEqual(self.check()[0], 1)
         self.spec("/api/admin/trust/usage")
         self.assertEqual(self.check()[0], 0)
+
+    def test_same_suffix_under_another_mount_is_not_an_entry(self):
+        self.write("blasto/routes.blasto", SIGNUP)
+        self.spec("/api/admin/waitlist", *SIGNUP_PATHS)
+        code, output = self.check()
+        self.assertEqual(code, 0, output)
+        for missing in [{"/api/waitlist", "/api/v1/waitlist"}, *({path} for path in sorted(SIGNUP_PATHS))]:
+            with self.subTest(missing):
+                self.spec("/api/admin/waitlist", *(SIGNUP_PATHS - missing))
+                code, output = self.check()
+                self.assertEqual(code, 1, output)
+                for path in SIGNUP_PATHS:
+                    self.assertEqual(f"error: {path} (blasto/routes.blasto) is not listed" in output, path in missing, output)
+
+    def test_unclear_mount_fails_even_when_every_mount_lists_the_path(self):
+        self.write("blasto/routes.blasto", 'if (path.startsWith("/api/a/")) {}\nif (path.startsWith("/api/b/")) {}')
+        self.spec("/api/a/x", "/api/b/x")
+        for source in ['if (rest === "x") {}', 'if (key === "GET x") {}']:
+            with self.subTest(source):
+                self.write("blasto/table.blasto", source)
+                code, output = self.check()
+                self.assertEqual(code, 1, output)
+                self.assertIn("The prefix it is mounted under is unclear.", output)
 
     def test_each_record_path_needs_its_own_entry(self):
         self.write("blasto/routes.blasto", ROUTER)
