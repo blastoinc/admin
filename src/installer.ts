@@ -10,8 +10,8 @@ import { products } from "./licensing.ts";
 import { throttle, waitlisted } from "./signup.ts";
 import { call, flag, rule } from "./rules.ts";
 
-// Everything the stack installer sets up. Admin and core-safety, which guards Core, are not licensed products.
-const apps = ["admin", "core-safety", ...products] as const;
+// Everything the stack installer sets up, chosen in blasto/installer.blasto.
+const parts = () => call("installer.parts").split(",");
 // Seconds, chosen in blasto/installer.blasto.
 const seconds = (kind: "device" | "email" | "access" | "link") => Number(call("installer.lifetime", kind));
 type Device = {
@@ -63,7 +63,7 @@ async function release(objects: Objects, target: "cloudflare" | "on-premise") {
   const stored = await objects.get("installer/release.json");
   try {
     const { version, packages, images, signed }: Release = JSON.parse(new TextDecoder().decode(stored!));
-    rule("installer.release", target, version || "", ...apps.flatMap((id) => target === "cloudflare"
+    rule("installer.release", target, version || "", ...parts().flatMap((id) => target === "cloudflare"
       ? [packages![id].file, packages![id].sha256] : [images![id]]));
     return { version, packages, images, signed };
   } catch {
@@ -106,8 +106,8 @@ export async function installer(c: Context): Promise<Reply> {
         "&signature=" + await signature(secret, file, expires) }] as const;
     };
     return { version, ...(signed && { signed: { statement: signed.statement, signature: signed.signature } }),
-      ...(target === "cloudflare" ? { packages: Object.fromEntries(await Promise.all(apps.map(link))) }
-        : { images: Object.fromEntries(apps.map((id) => [id, images![id]])) }) };
+      ...(target === "cloudflare" ? { packages: Object.fromEntries(await Promise.all(parts().map(link))) }
+        : { images: Object.fromEntries(parts().map((id) => [id, images![id]])) }) };
   }
   const answer = (data: object) =>
     Response.json({ ok: true, api_version: "1", data }, { headers: { "Cache-Control": "no-store" } });
