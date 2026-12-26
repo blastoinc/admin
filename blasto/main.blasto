@@ -18,7 +18,7 @@ import { installerCommand, installComplete } from "./installer.blasto";
 import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
 import { trustCommand } from "./trust.blasto";
-import { billingCommand, defaultCatalog, upgradedOverageV3, v2Bundle, billingField } from "./catalog.blasto";
+import { billingCommand, defaultCatalog, upgradedOverageV3, v2Bundle, billingField, v2Monthly, v3ProductMonthly, v3ProductTeam, v3BundleMonthly, v3BundleTeam, v3BundleDiscount, v3SoloWorkers, v3TeamFee, v3PlatformWorkers, standardBundleMember } from "./catalog.blasto";
 
 function accessExample(issued: i64, expiry: i64, due: i64): string {
     const facts: AccessFacts = {
@@ -552,6 +552,19 @@ test(command("billing.defaults", [""]).includes("pricing_version") === true);
 test(defaultCatalog().includes("\"pricing_version\":3") === true);
 test(upgradedOverageV3("per_seat_cents", 1500) === 2000);
 test(v2Bundle("builder", 19) === true);
+test(v2Monthly("vibe") === 2900);
+test(v3ProductMonthly("vibe", 2900) === 2500);
+test(v3ProductMonthly("vibe", 2700) === 2700);
+test(v3ProductTeam("vibe", 2900, 2500) === 2000);
+test(v3BundleMonthly("builder", 3900, 19, true) === 3500);
+test(v3BundleMonthly("builder", 3900, 19, false) === 3900);
+test(v3BundleTeam("operations", 4500, 19, true) === 4200);
+test(v3BundleDiscount("complete", 6900, 21, true) === 17);
+test(v3SoloWorkers(2) === 3);
+test(v3TeamFee(4900) === 2900);
+test(v3PlatformWorkers(2) === 0);
+test(standardBundleMember("builder", "pulse") === true);
+test(standardBundleMember("builder", "bots") === false);
 test(billingField("free", "max_projects", true, 1) === yes());
 test(billingField("solo", "included_workers", true, 3) === yes());
 test(command("billing.interval", ["enterprise", "true", "monthly"]) === no("Enterprise tier is billed annually only", 400));

@@ -119,8 +119,15 @@ export function licensePolicy(state: LicenseState) {
     "license.manifest", state.status, state.is_trial, state.is_comped, state.trial_days,
   );
 }
-export function fallbackFree(plan: Plan, status: string) {
-  return flag("license.fallback", plan, status);
+export function fallbackFree(plan: Plan | string | undefined, status: string) {
+  return flag("license.fallback", plan ?? "", status);
+}
+export function effectiveEntitlements(
+  plan: Plan | string | undefined,
+  status: string,
+  entitlements: Entitlements,
+) {
+  return fallbackFree(plan, status) ? defaults("free") : entitlements;
 }
 export function describe(p: Payload, state: LicenseState) {
   const fallback = fallbackFree(p.plan, state.status);
@@ -134,7 +141,7 @@ export function describe(p: Payload, state: LicenseState) {
     is_trial: state.is_trial,
     trial_days_remaining: state.trial_days < 0 ? null : state.trial_days,
     expires_at: p.expires_at,
-    entitlements: fallback ? defaults("free") : p.entitlements,
+    entitlements: effectiveEntitlements(p.plan, state.status, p.entitlements),
     grace_until: null,
     tenant_id: p.tenant_id,
     license_id: p.license_id,

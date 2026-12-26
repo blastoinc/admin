@@ -465,7 +465,14 @@ async function route(
         if (!owner) return;
         const owned = licenses().filter((l) => l.tenant_id === owner.id);
         const states = summaries(owned);
-        return { tenant: owner, licenses: owned.filter((_, i) => states[i].valid) };
+        return {
+          tenant: owner,
+          licenses: owned.flatMap((license, i) =>
+            states[i].valid
+              ? [{ ...license, entitlements: states[i].entitlements }]
+              : [],
+          ),
+        };
       },
     });
   if (operation === "signup" || group === "invites" || group === "waitlist")

@@ -651,6 +651,12 @@ test("v1 normalization leaves customized defaults alone and is idempotent", asyn
   // Values that match an old default stay put once the data is v3.
   v3.policy.overage_policy.per_seat_cents = 500;
   assert.deepEqual(normalizeBilling(structuredClone(v3)), v3);
+  const customized = billingV1();
+  customized.bundles[0].products = ["pulse"];
+  const kept = normalizeBilling(customized);
+  assert.deepEqual(kept.bundles[0].products, ["pulse"]);
+  assert.equal(kept.bundles[0].monthly_cents, null);
+  assert.equal(kept.bundles[0].bundle_discount_pct, 10);
 });
 test("Solo licenses issue, redeem and verify alongside existing plans", async () => {
   const secret = "test-only";

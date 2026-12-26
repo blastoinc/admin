@@ -192,34 +192,36 @@ function v2Catalog(base: Billing, old: Partial<Billing>): Billing {
   const overage = { ...base.policy.overage_policy, ...old.policy?.overage_policy };
   for (const name of ["per_seat_cents", "per_worker_cents"] as const)
     overage[name] = Number(call("billing.overage", name, overage[name]));
-  const products = (old.products ?? base.products).map((p) => ({
-    ...p,
-    team_monthly_cents:
-      p.team_monthly_cents ??
-      (p.id === "vibe" ? 2500 : p.id === "bots" ? 2900 : p.id === "pulse" ? 1500 : null),
-  }));
+  const products = (old.products ?? base.products).map((p) => {
+    const team = Number(call("billing.v2TeamMonthly", p.id));
+    return {
+      ...p,
+      team_monthly_cents: p.team_monthly_cents ?? (team < 0 ? null : team),
+    };
+  });
   // A rounded price only replaces a default whose contents and product prices were never customized.
-  const v2Monthly = (id: string) =>
-    id === "vibe" ? 2900 : id === "bots" ? 3900 : id === "pulse" ? 1900 : undefined;
   const listPrice = (id: string) =>
-    id === "core" || products.find((x) => x.id === id)?.monthly_cents === v2Monthly(id);
-  const v2Bundles: Record<string, { monthly: number; team: number; discount: number }> = {
-    builder: { monthly: 3900, team: 3500, discount: 19 },
-    operations: { monthly: 5500, team: 4500, discount: 19 },
-    complete: { monthly: 6900, team: 4900, discount: 21 },
-  };
+    id === "core" || products.find((x) => x.id === id)?.monthly_cents === Number(call("billing.v2Monthly", id));
+  const sameMembers = (b: { id: string; products: string[] }) =>
+    Number(call("billing.bundleSize", b.id)) === b.products.length &&
+    b.products.every((id) => flag("billing.bundleMember", b.id, id));
   const bundles = (old.bundles ?? base.bundles).map((b) => {
-    const known = v2Bundles[b.id];
+    const known = sameMembers(b);
+    const team = Number(call("billing.v2BundleTeam", b.id));
     const row = {
       ...b,
       monthly_cents: b.monthly_cents ?? null,
-      team_monthly_cents: b.team_monthly_cents ?? known?.team ?? null,
+      team_monthly_cents: b.team_monthly_cents ?? (known && team >= 0 ? team : null),
     };
     return known &&
       row.monthly_cents === null &&
       flag("billing.legacy", b.id, b.bundle_discount_pct ?? -1) &&
       b.products.every(listPrice)
-      ? { ...row, monthly_cents: known.monthly, bundle_discount_pct: known.discount }
+      ? {
+          ...row,
+          monthly_cents: Number(call("billing.v2BundleMonthly", b.id)),
+          bundle_discount_pct: Number(call("billing.v2BundleDiscount", b.id)),
+        }
       : row;
   });
   return {
@@ -237,9 +239,11 @@ function v2Catalog(base: Billing, old: Partial<Billing>): Billing {
     tiers: {
       ...base.tiers,
       ...old.tiers,
-      solo: { max_users: 1, included_workers: 2, ...old.tiers?.solo },
+      solo: { max_users: 1, included_workers: Number(call("billing.v2SoloWorkers")), ...old.tiers?.solo },
       team: {
-        min_seats: 2, max_seats: 100, platform_fee_monthly_cents: 4900, platform_included_workers: 2,
+        min_seats: 2, max_seats: 100,
+        platform_fee_monthly_cents: Number(call("billing.v2TeamFee")),
+        platform_included_workers: Number(call("billing.v2PlatformWorkers")),
         included_workers_per_seat: 2, worker_pack_size: 5, worker_pack_monthly_cents: 2500,
         ...old.tiers?.team,
       },
@@ -254,32 +258,29 @@ function v3Catalog(base: Billing, old: Billing): Billing {
   const overage = { ...old.policy.overage_policy };
   for (const name of ["per_seat_cents", "per_worker_cents"] as const)
     overage[name] = Number(call("billing.overageV3", name, overage[name]));
-  const products = old.products.map((p) => {
-    const next = base.products.find((x) => x.id === p.id);
-    if (p.id === "vibe" && p.monthly_cents === 2900)
-      return {
-        ...p,
-        monthly_cents: next?.monthly_cents ?? p.monthly_cents,
-        team_monthly_cents: p.team_monthly_cents === 2500 ? next?.team_monthly_cents ?? 2000 : p.team_monthly_cents,
-      };
-    return p;
-  });
-  const v2Price = (id: string) =>
-    id === "builder" ? 3900 : id === "operations" ? 5500 : id === "complete" ? 6900 : undefined;
-  const v2Team = (id: string) =>
-    id === "builder" ? 3500 : id === "operations" ? 4500 : id === "complete" ? 4900 : undefined;
+  const products = old.products.map((p) => ({
+    ...p,
+    monthly_cents: Number(call("billing.v3ProductMonthly", p.id, p.monthly_cents)),
+    team_monthly_cents:
+      p.team_monthly_cents == null
+        ? p.team_monthly_cents
+        : Number(call("billing.v3ProductTeam", p.id, p.monthly_cents, p.team_monthly_cents)),
+  }));
+  const sameMembers = (b: Bundle) =>
+    Number(call("billing.bundleSize", b.id)) === b.products.length &&
+    b.products.every((id) => flag("billing.bundleMember", b.id, id));
   const bundles = old.bundles.map((b) => {
-    const known = base.bundles.find(
-      (x) =>
-        x.id === b.id && x.products.length === b.products.length && x.products.every((id) => b.products.includes(id)),
-    );
-    if (!known || !flag("billing.v2", b.id, b.bundle_discount_pct ?? -1)) return b;
+    const same = sameMembers(b) && flag("billing.v2", b.id, b.bundle_discount_pct ?? -1);
+    const monthly = b.monthly_cents ?? -1;
+    const team = b.team_monthly_cents ?? -1;
+    const discount = b.bundle_discount_pct ?? -1;
     return {
       ...b,
-      monthly_cents: b.monthly_cents === v2Price(b.id) ? known.monthly_cents : b.monthly_cents,
-      team_monthly_cents: b.team_monthly_cents === v2Team(b.id) ? known.team_monthly_cents : b.team_monthly_cents,
-      bundle_discount_pct:
-        b.monthly_cents === v2Price(b.id) ? known.bundle_discount_pct : b.bundle_discount_pct,
+      monthly_cents:
+        b.monthly_cents == null ? null : Number(call("billing.v3BundleMonthly", b.id, monthly, discount, same)),
+      team_monthly_cents:
+        b.team_monthly_cents == null ? null : Number(call("billing.v3BundleTeam", b.id, team, discount, same)),
+      bundle_discount_pct: Number(call("billing.v3BundleDiscount", b.id, monthly, discount, same)),
     };
   });
   const solo = old.tiers?.solo ?? base.tiers.solo;
@@ -292,12 +293,12 @@ function v3Catalog(base: Billing, old: Billing): Billing {
       free: { ...base.tiers.free, ...old.tiers?.free },
       solo: {
         ...solo,
-        included_workers: solo.included_workers === 2 ? 3 : solo.included_workers,
+        included_workers: Number(call("billing.v3SoloWorkers", solo.included_workers)),
       },
       team: {
         ...team,
-        platform_fee_monthly_cents: team.platform_fee_monthly_cents === 4900 ? 2900 : team.platform_fee_monthly_cents,
-        platform_included_workers: team.platform_included_workers === 2 ? 0 : team.platform_included_workers,
+        platform_fee_monthly_cents: Number(call("billing.v3TeamFee", team.platform_fee_monthly_cents)),
+        platform_included_workers: Number(call("billing.v3PlatformWorkers", team.platform_included_workers)),
       },
       enterprise: old.tiers?.enterprise ?? base.tiers.enterprise,
     },

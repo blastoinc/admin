@@ -166,6 +166,96 @@ export function upgradedOverageV3(name: string, value: i64): i64 {
     return value;
 }
 
+/// Frozen pricing version 2 list prices, used only while upgrading older catalogs.
+export function v2Monthly(id: string): i64 {
+    if (id === "vibe") { return 2900; }
+    if (id === "bots") { return 3900; }
+    if (id === "pulse") { return 1900; }
+    return -1;
+}
+
+export function v2TeamMonthly(id: string): i64 {
+    if (id === "vibe") { return 2500; }
+    if (id === "bots") { return 2900; }
+    if (id === "pulse") { return 1500; }
+    return -1;
+}
+
+export function v2BundleMonthly(id: string): i64 {
+    if (id === "builder") { return 3900; }
+    if (id === "operations") { return 5500; }
+    if (id === "complete") { return 6900; }
+    return -1;
+}
+
+export function v2BundleTeam(id: string): i64 {
+    if (id === "builder") { return 3500; }
+    if (id === "operations") { return 4500; }
+    if (id === "complete") { return 4900; }
+    return -1;
+}
+
+export function v2BundleDiscount(id: string): i64 {
+    if (id === "builder" || id === "operations") { return 19; }
+    if (id === "complete") { return 21; }
+    return -1;
+}
+
+export function standardBundleSize(id: string): i64 {
+    if (id === "builder" || id === "operations") { return 2; }
+    if (id === "complete") { return 4; }
+    return -1;
+}
+
+export function standardBundleMember(id: string, product: string): boolean {
+    if (id === "builder") { return product === "pulse" || product === "vibe"; }
+    if (id === "operations") { return product === "vibe" || product === "bots"; }
+    if (id === "complete") {
+        return product === "pulse" || product === "vibe" || product === "bots" || product === "core";
+    }
+    return false;
+}
+
+export function v2SoloWorkers(): i64 { return 2; }
+export function v2TeamFee(): i64 { return 4900; }
+export function v2PlatformWorkers(): i64 { return 2; }
+
+/// Upgrade a stored product price only when it still matches the v2 default.
+export function v3ProductMonthly(id: string, monthly: i64): i64 {
+    if (id === "vibe" && monthly === 2900) { return 2500; }
+    return monthly;
+}
+
+export function v3ProductTeam(id: string, monthly: i64, team: i64): i64 {
+    if (id === "vibe" && monthly === 2900 && team === 2500) { return 2000; }
+    return team;
+}
+
+export function v3BundleMonthly(id: string, monthly: i64, discount: i64, same: boolean): i64 {
+    if (!same || !v2Bundle(id, discount)) { return monthly; }
+    if (id === "builder" && monthly === 3900) { return 3500; }
+    return monthly;
+}
+
+export function v3BundleTeam(id: string, team: i64, discount: i64, same: boolean): i64 {
+    if (!same || !v2Bundle(id, discount)) { return team; }
+    if (id === "builder" && team === 3500) { return 3000; }
+    if (id === "operations" && team === 4500) { return 4200; }
+    return team;
+}
+
+export function v3BundleDiscount(id: string, monthly: i64, discount: i64, same: boolean): i64 {
+    if (!same || !v2Bundle(id, discount)) { return discount; }
+    if (id === "builder" && monthly === 3900) { return 20; }
+    if (id === "operations" && monthly === 5500) { return 14; }
+    if (id === "complete" && monthly === 6900) { return 17; }
+    return discount;
+}
+
+export function v3SoloWorkers(workers: i64): i64 { return workers === 2 ? 3 : workers; }
+export function v3TeamFee(fee: i64): i64 { return fee === 4900 ? 2900 : fee; }
+export function v3PlatformWorkers(workers: i64): i64 { return workers === 2 ? 0 : workers; }
+
 /// A bundle takes the new list price only when its old default discount was never changed.
 export function legacyBundle(id: string, discount: i64): boolean {
     return (id === "builder" && discount === 10) || (id === "operations" && discount === 15) ||
@@ -239,6 +329,30 @@ export function billingCommand(op: string, a: string[]): Answer {
     if (op === "billing.proration") { return answer(proration(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
     if (op === "billing.overage") { return answer(upgradedOverage(a[0], int(a, 1)).toString()); }
     if (op === "billing.overageV3") { return answer(upgradedOverageV3(a[0], int(a, 1)).toString()); }
+    if (op === "billing.v2Monthly") { return answer(v2Monthly(a[0]).toString()); }
+    if (op === "billing.v2TeamMonthly") { return answer(v2TeamMonthly(a[0]).toString()); }
+    if (op === "billing.v2BundleMonthly") { return answer(v2BundleMonthly(a[0]).toString()); }
+    if (op === "billing.v2BundleTeam") { return answer(v2BundleTeam(a[0]).toString()); }
+    if (op === "billing.v2BundleDiscount") { return answer(v2BundleDiscount(a[0]).toString()); }
+    if (op === "billing.bundleSize") { return answer(standardBundleSize(a[0]).toString()); }
+    if (op === "billing.bundleMember") { return answer(standardBundleMember(a[0], a[1]).toString()); }
+    if (op === "billing.v2SoloWorkers") { return answer(v2SoloWorkers().toString()); }
+    if (op === "billing.v2TeamFee") { return answer(v2TeamFee().toString()); }
+    if (op === "billing.v2PlatformWorkers") { return answer(v2PlatformWorkers().toString()); }
+    if (op === "billing.v3ProductMonthly") { return answer(v3ProductMonthly(a[0], int(a, 1)).toString()); }
+    if (op === "billing.v3ProductTeam") { return answer(v3ProductTeam(a[0], int(a, 1), int(a, 2)).toString()); }
+    if (op === "billing.v3BundleMonthly") {
+        return answer(v3BundleMonthly(a[0], int(a, 1), int(a, 2), flag(a, 3)).toString());
+    }
+    if (op === "billing.v3BundleTeam") {
+        return answer(v3BundleTeam(a[0], int(a, 1), int(a, 2), flag(a, 3)).toString());
+    }
+    if (op === "billing.v3BundleDiscount") {
+        return answer(v3BundleDiscount(a[0], int(a, 1), int(a, 2), flag(a, 3)).toString());
+    }
+    if (op === "billing.v3SoloWorkers") { return answer(v3SoloWorkers(int(a, 0)).toString()); }
+    if (op === "billing.v3TeamFee") { return answer(v3TeamFee(int(a, 0)).toString()); }
+    if (op === "billing.v3PlatformWorkers") { return answer(v3PlatformWorkers(int(a, 0)).toString()); }
     if (op === "billing.legacy") { return answer(legacyBundle(a[0], int(a, 1)).toString()); }
     if (op === "billing.v2") { return answer(v2Bundle(a[0], int(a, 1)).toString()); }
     if (op === "billing.name") { return answer(bundleName(a[0])); }

@@ -1,7 +1,7 @@
 import type { Config } from "./email.ts";
 import type { CoreConfig } from "./trust.ts";
 import type { SsoConfig } from "./core-sso.ts";
-import { licenseStates, type License, type Product, type Tenant } from "./licensing.ts";
+import { effectiveEntitlements, licenseStates, type License, type Product, type Tenant } from "./licensing.ts";
 import { recall } from "./rules.ts";
 import { invoke } from "./blasto-runtime.ts";
 
@@ -133,12 +133,13 @@ export function appSwitcher(
   const states = licenseStates(candidates.map((l) => [l, "active"]), now);
   for (const [i, l] of candidates.entries()) {
     if (!eligible.has(l.tenant_id)) continue;
-    const { valid } = states[i];
+    const { valid, status } = states[i];
+    const entitlements = effectiveEntitlements(l.plan, status, l.entitlements);
     // A suspension also ends the search, so it never falls through to an earlier grant.
     if (recall("license.switcher", valid, l.status) === "skip") continue;
     eligible.delete(l.tenant_id);
-    selected.push([l.id, l.issued_at, l.expires_at, l.status, l.entitlements]);
-    if (valid) for (const product of l.entitlements.products) products.add(product);
+    selected.push([l.id, l.issued_at, l.expires_at, l.status, entitlements]);
+    if (valid) for (const product of entitlements.products) products.add(product);
   }
 
   const input = entitledInput(env, url, products, tenant?.instance_urls);

@@ -134,6 +134,19 @@ test("latest valid license, expiration, revocation, payment suspension and resto
   assert.deepEqual(await apps(), [entries[2]]);
 });
 
+test("an expired trial grants only Free Core and Vibe in the app switcher", async () => {
+  const env = {
+    CORE_URL: entries[1].web_url, VIBE_URL: entries[2].web_url,
+    PULSE_URL: entries[3].web_url, BOTS_URL: entries[4].web_url,
+  };
+  const { get, tenant, license } = fixture(env);
+  tenant("a");
+  const l = license("a", ["core", "vibe", "bots", "pulse", "command-center"]);
+  l.plan = "trial";
+  l.expires_at = "2020-01-01";
+  assert.deepEqual((await get("?tenant_id=a")).entitled_apps, [entries[1], entries[2], entries[5]]);
+});
+
 test("origin validation rejects credentials, placeholders and non-local HTTP", () => {
   for (const url of [undefined, "", "https://", "javascript:void(0)", "https://app.example",
     "https://example.com", "https://example", "https://demo.example.org.", "https://*.team.test",
