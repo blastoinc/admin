@@ -3,7 +3,6 @@ import { blastoUiScript } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import { pageStart } from "./page-shell.ts";
 import { dashboardStyles } from "./ui-styles.ts";
-import { trustScript, trustStyles } from "./trust-ui.ts";
 import { timestampOptions } from "./datetime.ts";
 import { INTL_LOCALES } from "./locale-format.ts";
 import type { Language } from "./languages.ts";
@@ -15,7 +14,6 @@ export function renderHtml(language: Language, negotiated: boolean, siteKey = ""
 <style>
 ${dashboardStyles}
 ${appSwitcherStyles}
-${trustStyles}
 </style>${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>' : ""}</head><body>
 <div id="root"></div><div class="blasto-nav-backdrop" hidden></div><dialog id="modal" aria-labelledby="modal-title"></dialog><dialog id="jump"></dialog>
 <div id="blasto-toasts" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
@@ -51,7 +49,7 @@ function switcher() {
       (lang === k ? " selected" : "") + '>' + t(k) + '</option>').join("") + '</select>';
 }
 document.onchange = (event) => {
-  if (event.target.id !== "language") return trustChange(event.target);
+  if (event.target.id !== "language") return;
   setLanguage(event.target.value);
   document.cookie = "blasto_locale=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax";
   clearToasts();
@@ -78,7 +76,7 @@ function updateLabels() {
     team: t("team"),
     enterprise: t("enterprise"),
   };
-  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery"), t("signupInvites"), t("waitlist"), t("trust.title"), t("inv.title")];
+  tabs = [t("tenants"), t("codes"), t("billing"), t("audit"), t("settings"), t("updatesRecovery"), t("access"), t("trust.title"), t("inv.title")];
   labels = { products: t("productsTitle"), bundles: t("bundles"), deals: t("deals") };
 }
 let names, tabs, labels;
@@ -88,7 +86,8 @@ let current = 0,
   tenants = [],
   codes = [],
   query = "",
-  invitePage = 1;
+  invitePage = 1,
+  pageGeneration = 0;
 const toast = (message, kind = "success", action) => BlastoUI.toast(message, { kind, action });
 const clearToasts = () => $("#blasto-toasts")?.replaceChildren?.();
 // Failures of a page load or refresh. Failures of an action show next to its button instead.
@@ -437,8 +436,7 @@ function rows() {
 }
 async function render(requestedPage = invitePage) {
   const tab = current, language = lang;
-  const generation = ++trustGeneration;
-  if (trustTimer) clearTimeout(trustTimer);
+  const generation = ++pageGeneration;
   let content = "",
     buttons = "";
   if (tab === 0) {
@@ -499,47 +497,51 @@ async function render(requestedPage = invitePage) {
     );
   } else if (tab === 6) {
     buttons = btn(t("newInvite"), "newInvite", true);
-    const { invites, pagination } = (await admin("invites?page=" + requestedPage + "&page_size=25")).data;
-    if (generation !== trustGeneration) return;
+    const [{ requests }, { invites, pagination }] = await Promise.all([
+      admin("waitlist").then((r) => r.data),
+      admin("invites?page=" + requestedPage + "&page_size=25").then((r) => r.data),
+    ]);
+    if (generation !== pageGeneration) return;
     const pages = Math.max(pagination.total_pages, 1);
     if (requestedPage > pages) return render(pages);
     invitePage = pagination.page;
-    content = table(
-      [t("code"), t("uses"), t("expires"), t("status"), t("actions")],
-      invites.map(c => {
-        const status = c.revoked_at ? "revoked"
-          : Date.parse(c.expires_at) <= Date.now() ? "expired"
-          : c.uses_count >= c.max_uses ? "exhausted" : "active";
-        return [
-          "<code>" + esc(c.code) + "</code><small>" + esc(c.email || "") +
-            (c.email && c.note ? " · " : "") + esc(c.note) + "</small>",
-          c.uses_count + " / " + c.max_uses, date(c.expires_at), badge(status),
-          group(btn(t("copy"), "copySignup"),
-            !c.revoked_at && btn(t("revoke"), "revokeSignup:" + c.id, "danger")),
-        ];
-      }), t("noInvites"),
-    ) + '<div class="row spread pad"><span class="muted">' +
+    content =
+      '<h2 class="pad">' + t("waitlist") + "</h2>" +
+      table(
+        [t("name"), t("email"), t("company"), t("useCase"), t("status"), t("actions")],
+        requests.map(r => [
+          esc(r.name), esc(r.email), esc(r.company), esc(r.use_case), badge(r.status),
+          (r.status !== "pending" && r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" : "") + group(
+            r.status === "pending" && btn(t("approveInvite"), "approveSignup:" + r.id, true),
+            r.status === "pending" && btn(t("decline"), "declineSignup:" + r.id, "danger"),
+            r.status !== "pending" && r.invite_code && btn(t("copy"), "copySignup"),
+            btn(t("delete"), "deleteSignup:" + r.id, "danger"),
+          ),
+        ]), t("noRequests"),
+      ) +
+      '<h2 class="pad section-line">' + t("signupInvites") + "</h2>" +
+      table(
+        [t("code"), t("uses"), t("expires"), t("status"), t("actions")],
+        invites.map(c => {
+          const status = c.revoked_at ? "revoked"
+            : Date.parse(c.expires_at) <= Date.now() ? "expired"
+            : c.uses_count >= c.max_uses ? "exhausted" : "active";
+          return [
+            "<code>" + esc(c.code) + "</code><small>" + esc(c.email || "") +
+              (c.email && c.note ? " · " : "") + esc(c.note) + "</small>",
+            c.uses_count + " / " + c.max_uses, date(c.expires_at), badge(status),
+            group(btn(t("copy"), "copySignup"),
+              !c.revoked_at && btn(t("revoke"), "revokeSignup:" + c.id, "danger")),
+          ];
+        }), t("noInvites"),
+      ) + '<div class="row spread pad"><span class="muted">' +
       t("invitePage", { page: pagination.page, pages }) + " · " +
       t("inviteTotal", { total: pagination.total }) +
       "</span>" + group(
         btn(t("previous"), "invitePrev", "secondary", !pagination.has_prev),
         btn(t("next"), "inviteNext", "secondary", !pagination.has_next),
       ) + "</div>";
-  } else if (tab === 7) {
-    const { requests } = (await admin("waitlist")).data;
-    content = table(
-      [t("name"), t("email"), t("company"), t("useCase"), t("status"), t("actions")],
-      requests.map(r => [
-        esc(r.name), esc(r.email), esc(r.company), esc(r.use_case), badge(r.status),
-        (r.status !== "pending" && r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" : "") + group(
-          r.status === "pending" && btn(t("approveInvite"), "approveSignup:" + r.id, true),
-          r.status === "pending" && btn(t("decline"), "declineSignup:" + r.id, "danger"),
-          r.status !== "pending" && r.invite_code && btn(t("copy"), "copySignup"),
-          btn(t("delete"), "deleteSignup:" + r.id, "danger"),
-        ),
-      ]), t("noRequests"),
-    );
-  } else if (tab === 9) {
+  } else if (tab === 8) {
     const [data, owners, grants] = await Promise.all([admin("invoices"), admin("tenants"), admin("licenses")]);
     tenants = owners.tenants;
     licenses = grants.licenses;
@@ -563,31 +565,43 @@ async function render(requestedPage = invitePage) {
     const [status, updates, history] = await Promise.all([
       api("migrations/status"), api("updates/components"), api("recovery/snapshots"),
     ]);
-    const watch = status.watchdog;
-    buttons = status.safe_mode
-      ? btn(t("validateResume"), "resume", true)
-      : btn(t("createSnapshot"), "snapshot", true);
+    const lastGood = status.last_known_good_snapshot;
+    buttons = group(
+      lastGood && btn(t("rollback"), "rollback:" + lastGood, "danger"),
+      status.safe_mode
+        ? btn(t("validateResume"), "resume", true)
+        : btn(t("createSnapshot"), "snapshot", true),
+    );
     function snapshotLabel(label) {
       const match = /^Before schema v(\d+)$/.exec(label);
       return match ? t("beforeSchema", { version: match[1] }) : catalogLabel(label);
     }
+    const healthy = !status.show_history;
     content =
-      '<div class="pad"><h2>' + t("adminSchema", { version: status.schema_version }) +
-      '</h2>' + strip(status.safe_mode ? "safe_mode" : "monitoring", t("watchdog") + " · " +
-        t("rollbackThreshold", { count: watch.threshold, minutes: watch.window_ms / 60000 })) +
+      '<div class="pad">' + strip(status.safe_mode ? "safe_mode" : status.recovery_status === "healthy" ? "healthy" : "degraded",
+        t(status.safe_mode ? "safe_mode" : status.recovery_status === "healthy" ? "healthy" : status.recovery_status)) +
       (status.safe_mode ? "<p>" + t("writesPaused", { reason: esc(t(status.recovery_status)) }) + "</p>" : "") +
-      '</div><h2 class="pad">' + t("componentUpdates") + '</h2>' +
-      table([t("component"), t("health"), t("rollout"), t("recentCrashes")],
-        updates.components.map(c => [esc(c.component), badge(c.health), esc(t(c.rollout_status)), c.crashes]), t("noReports")) +
-      '<h2 class="pad">' + t("snapshots") + '</h2>' +
-      table([t("snapshot"), t("created"), t("schema"), t("restore")],
-        history.snapshots.map(s => [esc(snapshotLabel(s.label)) + (s.is_last_known_good ? " · " + t("lastGood") : ""),
-          date(s.created_at), s.schema_version, group(btn(t("rollback"), "rollback:" + esc(s.id), "danger"))]), t("noSnapshots")) +
-      '<h2 class="pad">' + t("migrationHistory") + '</h2>' +
-      table([t("version"), t("migration"), t("applied"), t("status")],
-        status.migrations.map(m => [m.version, esc(t(m.name)), date(m.applied_at), badge(m.status)]), t("noMigrations"));
-  } else if (tab === 8) {
-    content = await trustPage(generation);
+      "</div>";
+    if (!healthy) {
+      content +=
+        '<h2 class="pad">' + t("componentUpdates") + '</h2>' +
+        table([t("component"), t("health"), t("rollout"), t("recentCrashes")],
+          updates.components.map(c => [esc(c.component), badge(c.health), esc(t(c.rollout_status)), c.crashes]), t("noReports")) +
+        '<h2 class="pad">' + t("snapshots") + '</h2>' +
+        table([t("snapshot"), t("created"), t("schema"), t("restore")],
+          history.snapshots.map(s => [esc(snapshotLabel(s.label)) + (s.is_last_known_good ? " · " + t("lastGood") : ""),
+            date(s.created_at), s.schema_version, group(btn(t("rollback"), "rollback:" + esc(s.id), "danger"))]), t("noSnapshots")) +
+        '<h2 class="pad">' + t("migrationHistory") + '</h2>' +
+        table([t("version"), t("migration"), t("applied"), t("status")],
+          status.migrations.map(m => [m.version, esc(t(m.name)), date(m.applied_at), badge(m.status)]), t("noMigrations"));
+    }
+  } else if (tab === 7) {
+    const core = bootApps.find((app) => app.id === "core");
+    content = '<div class="pad"><p>' + t("trust.help") + "</p>" +
+      (core?.web_url
+        ? '<p><a class="btn btn-primary" href="' + esc(core.web_url) + '">' + t("trust.open") + "</a></p>"
+        : "<p>" + t("trust.missing") + "</p>") +
+      "</div>";
   } else {
     const outbox =
       (await admin("outbox")).outbox
@@ -617,7 +631,7 @@ async function render(requestedPage = invitePage) {
       '</div><h2 class="pad section-line">' + t("outboxTitle") + '</h2>' +
       outbox;
   }
-  if (tab !== current || language !== lang || generation !== trustGeneration) return;
+  if (tab !== current || language !== lang || generation !== pageGeneration) return;
   const title = tab ? tabs[tab] : t("dashboard");
   // An open sheet is replaced below. Closing it first releases the page and returns the focus.
   BlastoUI.closeNavSheet();
@@ -637,7 +651,6 @@ async function render(requestedPage = invitePage) {
     (root.querySelector(act ? '[data-act="' + act + '"]' : "#" + active.id) || $("#page-title")).focus({ preventScroll: true });
   }
   if (tab === 2) mountCalculator();
-  if (tab === 8 && trustFlags) await refreshTrust();
   if (!tab) {
     rows();
     $("input[type=search]").oninput = (e) => {
@@ -769,7 +782,7 @@ function newInvoice() {
     choose("inv.terms", "net_terms", invoiceOptions.terms) +
     choose("inv.activation", "activation_mode", invoiceOptions.modes) +
     input(t("inv.poNumber"), "po_number", "", "text", "") +
-    input(t("inv.cents"), "amount_cents", "", "number") +
+    input(t("inv.cents"), "amount_cents", "", "number", 'required min="0" step="0.01"') +
     input(t("notes"), "notes", "", "text", ""), t("inv.create")));
   const tenant = modal.querySelector('[name="tenant_id"]');
   const update = () => {
@@ -779,7 +792,7 @@ function newInvoice() {
   };
   tenant.onchange = update;
   update();
-  return submit(b => admin("invoices", { ...b, amount_cents: Number(b.amount_cents) }),
+  return submit(b => admin("invoices", { ...b, amount_cents: toCents(b.amount_cents) }),
     { done: refresh, message: "ui.savedNow" });
 }
 
@@ -788,6 +801,10 @@ const money = (n) =>
   n === null
     ? "-"
     : new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(n / 100);
+const percent = (n) => new Intl.NumberFormat(locale, { style: "percent" }).format(n / 100);
+const fromCents = (cents) => (cents == null || cents === "" ? "" : (Number(cents) / 100).toFixed(2));
+const toCents = (value) => (value === "" || value == null ? null : Math.round(Number(value) * 100));
+const moneyField = (name) => name === "cents" || name.endsWith("_cents") || name.endsWith(".cents");
 
 const seatPrice = (key, cents) => '<span class="seat-price">' + t(key, { price: money(cents) }) + "</span>";
 // Each line is [label, value, note, emphasized]. Values are escaped by the caller.
@@ -925,7 +942,7 @@ function calcFields() {
   }
   return (
     fields + input(t("calc.promo"), "deal_code", calc.deal_code, "text", 'maxlength="80" autocomplete="off"') +
-    toggle(t("calc.override"), "override", calc.override)
+    (String(calc.deal_code).trim() ? toggle(t("calc.override"), "override", calc.override) : "")
   );
 }
 function calculator() {
@@ -947,8 +964,13 @@ function readCalculator(form) {
     return;
   }
   if (data.has("seats")) calc.seats[tier] = data.get("seats");
+  const hadDeal = !!String(calc.deal_code).trim();
   for (const k of ["packs", "setup_tier", "setup_amount", "deal_code"]) if (data.has(k)) calc[k] = data.get(k);
-  calc.override = data.has("override");
+  const hasDeal = !!String(calc.deal_code).trim();
+  if (hadDeal !== hasDeal) {
+    if (!hasDeal) calc.override = false;
+    $("#calc-fields").innerHTML = calcFields();
+  } else calc.override = data.has("override");
   if (tier === "enterprise") $("#calc-setup").hidden = calc.setup_tier !== "custom";
   else {
     calc.interval = data.get("interval");
@@ -1130,6 +1152,8 @@ const input = (label, k, v = "", type = "text", extra = "required") =>
   field(label, k, type, extra + ' value="' + esc(v) + '"');
 const number = (label, k, v, required = true) =>
   input(label, k, v ?? "", "number", 'min="0" ' + (required ? "required" : ""));
+const dollars = (label, k, cents, required = true) =>
+  input(label, k, fromCents(cents), "number", 'min="0" step="0.01" ' + (required ? "required" : ""));
 const toggle = (label, k, v) =>
   '<label><input type="checkbox" name="' + k + '" ' + (v ? "checked" : "") + "> " + label + "</label>";
 const select = (label, k, opts, v) =>
@@ -1186,22 +1210,22 @@ function billingDialog(act, kind, id) {
     // Field names are paths in the request body.
     fields =
       "<p>" + t("tiers.editHelp") + "</p><h3>" + t("team") + "</h3>" +
-      number(t("tiers.platformFeeCents"), "team.platform_fee_monthly_cents", team.platform_fee_monthly_cents) +
+      dollars(t("tiers.platformFeeCents"), "team.platform_fee_monthly_cents", team.platform_fee_monthly_cents) +
       number(t("tiers.platformWorkers"), "team.platform_included_workers", team.platform_included_workers) +
       number(t("tiers.seatWorkers"), "team.included_workers_per_seat", team.included_workers_per_seat) +
       number(t("tiers.packSize"), "team.worker_pack_size", team.worker_pack_size) +
-      number(t("tiers.packCents"), "team.worker_pack_monthly_cents", team.worker_pack_monthly_cents) +
+      dollars(t("tiers.packCents"), "team.worker_pack_monthly_cents", team.worker_pack_monthly_cents) +
       number(t("tiers.minSeats"), "team.min_seats", team.min_seats) +
       number(t("tiers.maxSeats"), "team.max_seats", team.max_seats) +
       "<h3>" + t("enterprise") + "</h3>" +
-      number(t("tiers.annualSeatCents"), "enterprise.annual_seat_cents", enterprise.annual_seat_cents) +
+      dollars(t("tiers.annualSeatCents"), "enterprise.annual_seat_cents", enterprise.annual_seat_cents) +
       number(t("tiers.minSeats"), "enterprise.min_seats", enterprise.min_seats) +
-      number(t("tiers.floorCents"), "enterprise.min_annual_cents", enterprise.min_annual_cents) +
+      dollars(t("tiers.floorCents"), "enterprise.min_annual_cents", enterprise.min_annual_cents) +
       number(t("tiers.billedSeatWorkers"), "enterprise.included_workers_per_seat", enterprise.included_workers_per_seat) +
       number(t("tiers.packSize"), "enterprise.worker_pack_size", enterprise.worker_pack_size) +
-      number(t("tiers.setupStandardCents"), "enterprise.setup_fees.standard.cents", standard.cents) +
-      number(t("tiers.setupMinCents"), "enterprise.setup_fees.custom.min_cents", custom.min_cents) +
-      number(t("tiers.setupMaxCents"), "enterprise.setup_fees.custom.max_cents", custom.max_cents);
+      dollars(t("tiers.setupStandardCents"), "enterprise.setup_fees.standard.cents", standard.cents) +
+      dollars(t("tiers.setupMinCents"), "enterprise.setup_fees.custom.min_cents", custom.min_cents) +
+      dollars(t("tiers.setupMaxCents"), "enterprise.setup_fees.custom.max_cents", custom.max_cents);
   } else if (act === "policy") {
     title = t("policy");
     fields =
@@ -1214,8 +1238,8 @@ function billingDialog(act, kind, id) {
       ) +
       toggle(t("proration"), "auto_proration", p.auto_proration) +
       "<p>" + t("warning") + "</p>" +
-      number(t("seat"), "per_seat_cents", o.per_seat_cents) +
-      number(t("worker"), "per_worker_cents", o.per_worker_cents) +
+      dollars(t("seat"), "per_seat_cents", o.per_seat_cents) +
+      dollars(t("worker"), "per_worker_cents", o.per_worker_cents) +
       toggle(t("cancel"), "cancel_at_period_end", r.cancel_at_period_end) +
       number(t("refund"), "new_annual_refund_days", r.new_annual_refund_days);
   } else if (act === "quote") {
@@ -1226,7 +1250,7 @@ function billingDialog(act, kind, id) {
       select(t("interval"), "interval", ["monthly", "annual"]) +
       input(t("promo"), "deal_code", "", "text", "") +
       "<details><summary>" + t("preview") + "</summary>" +
-      number(t("currentPrice"), "current_cents", null, false) +
+      dollars(t("currentPrice"), "current_cents", null, false) +
       number(t("period"), "period_days", 30) +
       number(t("left"), "remaining_days", 15) +
       '</details><pre id="estimate"></pre>';
@@ -1237,22 +1261,28 @@ function billingDialog(act, kind, id) {
     if (kind === "products")
       fields +=
         input(t("description"), "description", x.description, "text", "") +
-        number(t("price"), "monthly_cents", x.monthly_cents) +
-        number(t("price.teamSeat"), "team_monthly_cents", x.team_monthly_cents, false) +
+        dollars(t("price"), "monthly_cents", x.monthly_cents) +
+        (x.team_monthly_cents != null
+          ? dollars(t("price.teamSeat"), "team_monthly_cents", x.team_monthly_cents, false)
+          : '<details><summary>' + t("price.teamSeat") + "</summary>" +
+            dollars(t("price.teamSeat"), "team_monthly_cents", x.team_monthly_cents, false) + "</details>") +
         number(
           t("inherit"),
           "annual_discount_pct",
           x.annual_discount_pct,
           false,
         );
-    if (kind === "bundles")
+    if (kind === "bundles") {
+      const hasFixed = x.fixed_monthly_cents != null || x.team_monthly_cents != null;
       fields +=
         choices(t("included"), "products", [...skus, "core"], x.products) +
         number(t("bundleDiscount"), "bundle_discount_pct", x.bundle_discount_pct) +
         // Both prices are always sent, so an unchanged save keeps them and a blank one is computed again.
-        number(t("price.fixedSolo"), "monthly_cents", x.fixed_monthly_cents, false) +
-        number(t("price.fixedTeam"), "team_monthly_cents", x.team_monthly_cents, false) +
-        "<p>" + t("price.fixedHelp") + "</p>";
+        "<details" + (hasFixed ? " open" : "") + "><summary>" + t("price.setFixed") + "</summary>" +
+        dollars(t("price.fixedSolo"), "monthly_cents", x.fixed_monthly_cents, false) +
+        dollars(t("price.fixedTeam"), "team_monthly_cents", x.team_monthly_cents, false) +
+        "<p>" + t("price.fixedHelp") + "</p></details>";
+    }
     if (kind === "deals")
       fields =
         input(t("code"), "code", x.code) +
@@ -1262,7 +1292,9 @@ function billingDialog(act, kind, id) {
           ["percent_off", "fixed_amount_off", "free_months", "trial_extension", "lifetime_free_comp"],
           x.type,
         ) +
-        number(t("value"), "value", x.value, false) +
+        (x.type === "fixed_amount_off"
+          ? dollars(t("value"), "value", x.value, false)
+          : number(t("value"), "value", x.value, false)) +
         number(t("limit"), "max_redemptions", x.max_redemptions, false) +
         number(t("used"), "redemptions_count", x.redemptions_count ?? 0) +
         input(t("expiry"), "expires_at", localInput(x.expires_at), "datetime-local", 'step="any"') +
@@ -1281,6 +1313,9 @@ function billingDialog(act, kind, id) {
       if (el.type === "checkbox")
         b[el.name] = el.closest("fieldset") ? data.getAll(el.name) : el.checked;
     }
+    for (const name of Object.keys(b))
+      if (moneyField(name) && b[name] != null) b[name] = toCents(b[name]);
+    if (kind === "deals" && b.type === "fixed_amount_off" && b.value != null) b.value = toCents(b.value);
     if (act === "quote") {
       const result = $("#estimate");
       result.innerHTML = "";
@@ -1326,7 +1361,6 @@ function billingDialog(act, kind, id) {
     : { message: "trust.saved", done: refresh });
 }
 
-${trustScript}
 const confirmed = (key) => confirm(t(key));
 // A failed email still leaves a saved invite. Retrying the write could create another one.
 function inviteSaved({ data }) {
@@ -1393,7 +1427,6 @@ document.onclick = async (e) => {
     }
     if (act === "sso")
       return await perform(button, async () => location.assign(security.sso_login_url), { success: "ssoOpening" });
-    if (act === "trust") return await trustClick(id, item, button);
     if (act === "newInvite") {
       show(t("newInvite"), form(
         field(t("customInvite"), "code", "text", 'maxlength="128"') +

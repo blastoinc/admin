@@ -66,7 +66,7 @@ For example, 25 seats with standard setup cost $25,200 in the first year.
 
 Set `monthly_cents` for a fixed Solo price and `team_monthly_cents` for a fixed Team seat price. Null computes the price: sum the product prices for the interval, apply `bundle_discount_pct` and round again. Saving `bundle_discount_pct` without a price returns that price to null. A product without a Team price uses its Solo price per seat.
 
-In the catalog, a bundle's `monthly_cents` is the price customers pay and `fixed_monthly_cents` is the stored Solo price, or null when the price is computed. The dashboard's bundle form shows both fixed prices and always sends them. Saving without changes keeps them. Clear a price field to return that price to the computed one. A fixed price takes precedence over the bundle discount.
+In the catalog, a bundle's `monthly_cents` is the price customers pay and `fixed_monthly_cents` is the stored Solo price, or null when the price is computed. The dashboard asks for prices in dollars and sends integer cents. Fixed-price fields stay hidden unless a bundle already has a fixed price or the operator opens **Set a fixed price**. Saving without changes keeps stored prices. Clear a price field to return that price to the computed one. A fixed price takes precedence over the bundle discount.
 
 ## Change Team and Enterprise terms
 
@@ -139,7 +139,7 @@ Schema version 3 upgrades saved billing data once, after taking a snapshot. Cust
 
 ## Annual commercial invoices and purchase orders
 
-In **Commercial Invoices**, select **New annual invoice**, choose a tenant and optionally a license, and enter the amount in US cents. Record the purchase order number when available. The payment method can be a Stripe invoice, wire, ACH, purchase order or check. Admin records payment and access changes. It does not collect funds or send an invoice to the customer.
+In **Commercial Invoices**, select **New annual invoice**, choose a workspace and optionally a license, and enter the amount in dollars. Record the purchase order number when available. The payment method can be a Stripe invoice, wire, ACH, purchase order or check. Admin records payment and access changes. It does not collect funds or send an invoice to the customer.
 
 Invoices open with Net 30 and activation on payment by default. Net 15, 30, 45 and 60 add that many 24-hour days to the issue timestamp. An explicit due date must be at or after issue. Invoice numbers are unique and generated when omitted.
 

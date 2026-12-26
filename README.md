@@ -99,26 +99,24 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 
 Edit Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotions and billing rules from the dashboard. The page includes a live pricing calculator. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
 
-## Trust & Guardrails
+## Trust
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
-[Connect Blasto Core](docs/SETUP.md#optional-blasto-core-connection) to review approvals and risk tiers, set daily and monthly hard limits, inspect usage alerts, and pause work by scope. Use the immutable Core log to search, export JSON or CSV, and undo eligible changes. Connector permissions, task leases, dry runs and circuit breakers are available when Core advertises them.
-
-The owner dashboard checks Core v1 capabilities on demand. Older installations can continue using all existing Admin features. Core owns its audit history and enforcement. Admin snapshots and the local Audit Log cover Admin data only.
+[Connect Blasto Core](docs/SETUP.md#optional-blasto-core-connection) and open **Trust** in Admin to go to the Trust screen in Core. Approvals and emergency stop live there. Older installations can continue using all existing Admin features. Core owns its audit history and enforcement. Admin snapshots and the local Audit Log cover Admin data only.
 
 ## Updates & Recovery
 
 Blasto Admin applies append-only SQLite migrations on first use after startup. Each pending batch gets a pre-migration snapshot and runs in a synchronous transaction. Use Node 22.13+ for the SQLite integration tests. Node 20 runs the portable tests.
 
-Create a snapshot after important changes. This makes it the last known good restore point. Rollback replaces tenants, licenses, billing (including deals), redeem codes and audit history. Changes after that snapshot are lost from the live data, including redemption counts. Owner credentials, sessions, signing material, email and migration history remain in place. Review issued licenses and code usage before resuming.
+Create a snapshot after important changes. This makes it the last known good restore point. Rollback replaces workspaces, licenses, billing (including deals), redeem codes and audit history. Changes after that snapshot are lost from the live data, including redemption counts. Owner credentials, sessions, signing material, email and migration history remain in place. Review issued licenses and code usage before resuming.
 
-Three owner-reported crashes for one component within five minutes trigger safe mode and automatic rollback. When the live data differs, the engine saves an unverified copy before replacing it. The dashboard shows unknown health for external components without reports. It does not deploy releases. If recovery fails, inspect the snapshot list and restore a verified snapshot. Resolve the cause before choosing **Validate & Resume**. This rechecks migration checksums, applies pending steps and resets the watchdog.
+Three owner-reported crashes for one component within five minutes pause writes and roll Admin back. When the live data differs, the engine saves an unverified copy before replacing it. The dashboard shows one health status with Rollback. Crash, snapshot and migration history appear only after a failure. It does not deploy releases. If recovery fails, inspect the snapshot list and restore a verified snapshot. Resolve the cause before choosing **Validate & Resume**. This rechecks migration checksums, applies pending steps and resumes writes.
 
 The recovery API uses version `2026-12-22` and Unix millisecond timestamps. Public `GET /api/health` reports recovery state. The other new routes require the owner session. A `POST /api/migrations/run` with `{"dry_run":true}` validates pending SQL in a transaction that rolls back. Omitting `dry_run` applies the plan and resumes writes on success.
 
 ## Invite-only signup
 
-Use Invite Codes to create and revoke signup access. Add a recipient email to send the code automatically. In Waitlist, approve a request to generate a code and email it in the requester language. Delete removes a request in any status after confirmation. It does not revoke an invite that was already issued. If mail is not configured or sending fails, the invite stays saved and the dashboard reports that the email was not sent. Configure EMAIL and EMAIL_FROM for live delivery. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed messages.
+Use **Access** to review waitlist requests and create or revoke invite codes. Add a recipient email to send the code automatically. Approve a waitlist request to generate a code and email it in the requester language. Delete removes a request in any status after confirmation. It does not revoke an invite that was already issued. If mail is not configured or sending fails, the invite stays saved and the dashboard reports that the email was not sent. Configure EMAIL and EMAIL_FROM for live delivery. WAITLIST_ALERT_EMAIL defaults to hello@blasto.dev. Check Settings for queued or failed messages. Redeem Codes stay with licenses.
 
 Core and product services must use the server-side BLASTO_INVITE_SERVICE_SECRET and require successful redemption before granting signup. See the [signup API contract](docs/SIGNUP.md) for caller configuration, CORS and error handling. Rate limit public submissions and invite attempts at the edge.

@@ -122,6 +122,14 @@ async function dashboard(backend, lang = "en") {
         form.oninput();
         if (name === "tier")
           form.elements = [field, ...controls(elements["#calc-fields"].innerHTML)];
+        if (name === "deal_code") {
+          const next = controls(elements["#calc-fields"].innerHTML);
+          const names = new Set(next.map((x) => x.name));
+          const kept = form.elements.filter((x) => x.name === "tier" || names.has(x.name));
+          for (const item of next)
+            if (!kept.some((x) => x.name === item.name)) kept.push(item);
+          form.elements = kept;
+        }
       }
       await settle();
       return { html: elements["#calc-results"].innerHTML, error: elements["#calc-error"].textContent };
@@ -202,7 +210,7 @@ test("the billing page shows Solo and Team per-seat prices and tier terms", asyn
   const html = (await dashboard(backend)).page();
   for (const key of [
     "price.soloMonthly", "price.soloAnnual", "price.teamMonthly", "price.teamAnnual", "tiers.title", "tiers.edit",
-    "calc.title", "calc.promo", "calc.override",
+    "calc.title", "calc.promo",
   ])
     assert.ok(html.includes(en[key]), key);
   const row = (id) => html.split("<tr").find((r) => r.includes(":" + id + '"'));
@@ -254,8 +262,8 @@ test("saving the bundle dialog keeps fixed prices and clearing one returns to co
     assert.equal(ui.modal.open, false, ui.modal.output.textContent);
   };
   await open();
-  assert.equal(ui.field("monthly_cents").value, "3900");
-  assert.equal(ui.field("team_monthly_cents").value, "3500");
+  assert.equal(ui.field("monthly_cents").value, "39.00");
+  assert.equal(ui.field("team_monthly_cents").value, "35.00");
   await ui.save();
   assert.deepEqual(stored(), original);
   // The percentage alone does not reset prices that the form still shows.
@@ -274,14 +282,14 @@ test("saving the bundle dialog keeps fixed prices and clearing one returns to co
   assert.equal(c.tiers.team.bundles[0].monthly_cents, 3600);
 
   await ui.click("edit:products:vibe");
-  assert.equal(ui.field("team_monthly_cents").value, "2500");
+  assert.equal(ui.field("team_monthly_cents").value, "25.00");
   ui.field("team_monthly_cents").value = "";
   await ui.save();
   assert.equal((await backend.api("billing/catalog")).tiers.team.products[0].monthly_cents, 2900);
 
   await ui.click("tiers");
-  ui.field("team.platform_fee_monthly_cents").value = "5900";
-  ui.field("enterprise.setup_fees.custom.max_cents").value = "3000000";
+  ui.field("team.platform_fee_monthly_cents").value = "59.00";
+  ui.field("enterprise.setup_fees.custom.max_cents").value = "30000.00";
   await ui.save();
   assert.equal(ui.modal.open, false, ui.modal.output.textContent);
   const expected = initialBilling().tiers;
@@ -322,6 +330,7 @@ test("the calculator itemizes quotes for every tier and shows localized errors",
   ({ html, error } = await ui.calculate({ deal_code: "save" }));
   assert.equal(html, "");
   assert.equal(error, en["Promo codes cannot stack on bundle and annual discounts without an override"]);
+  assert.ok(ui.elements["#calc-fields"].innerHTML.includes(en["calc.override"]));
   ({ html, error } = await ui.calculate({ override: true }));
   assert.equal(error, "");
   assert.equal(line(html, "calc.promoSavings"), "$306.24");

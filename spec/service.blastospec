@@ -3,8 +3,8 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 23,
-  "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, Blasto Free grants, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
+  "revision": 24,
+  "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, workspace licenses, Blasto Free grants, redeem codes, the public product catalog and a link to Trust in Blasto Core.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
   ],
@@ -46,7 +46,7 @@
       "validation": "blasto/validation.blasto implements locale, email, invite and slug normalization and validation, and the field.* checks for text, integers, choices, lists, passwords and dates.",
       "language": "blasto/language.blasto negotiates Accept-Language, maps errors to catalog keys, and chooses Intl locales, calendar instants and relative time units.",
       "access": "blasto/auth.blasto, blasto/sso.blasto, blasto/turnstile.blasto and blasto/limits.blasto decide owner sign-in, codes and cookies, Core operator access, bot checks and fixed-window rate limits.",
-      "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. It computes signed check-in metadata, allows five minutes of issue-time skew with strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key. blasto/recovery.blasto decides component health, rollout status and rollback.",
+      "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. It computes signed check-in metadata, allows five minutes of issue-time skew with strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key. blasto/recovery.blasto decides component health, rollout status, rollback and whether recovery history is shown.",
       "free_premium": "blasto/free_premium.blasto decides Blasto Free grant uniqueness, IP and hosting ASN daily limits, one computer per grant, the 90 day transfer wait, service authentication, grant eligibility after revoke or tenant deletion, and the signed free_premium_caps. src/free-premium.ts stores grants, machines and velocity in SQL, looks up grants by license and tenant indexes, and hashes client machine values with MACHINE_PEPPER.",
       "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
@@ -190,7 +190,7 @@
     },
     {
       "id": "billing-dashboard",
-      "rule": "In src/ui.ts, billingPage shows Solo flat and Team per-seat prices with mobile table labels. tierSummary and billingDialog display and edit Team and Enterprise terms. mountCalculator refreshes the itemized quote for each tier using the owner quote endpoint. Preserve calculator inputs on language changes and display localized errors. test/billing-ui.test.js uses pageScript and blastoUi from test/page.js to exercise these controls.",
+      "rule": "In src/ui.ts, billingPage shows Solo flat and Team per-seat prices with mobile table labels. Price fields take dollars and convert to integer cents for the API. Fixed-price and promo stacking overrides stay hidden unless a deal needs them. tierSummary and billingDialog display and edit Team and Enterprise terms. mountCalculator refreshes the itemized quote for each tier using the owner quote endpoint. Preserve calculator inputs on language changes and display localized errors. test/billing-ui.test.js uses pageScript and blastoUi from test/page.js to exercise these controls.",
       "severity": "must"
     },
     {
@@ -280,7 +280,7 @@
         "custom_code": {"normalize": "trim then uppercase", "pattern": "^[A-Z0-9][A-Z0-9_-]{5,63}$", "invalid_status": 400},
         "generated_code": "BLASTO-XXXX-XXXX",
         "waitlist_alert": "Update pending requests. Alert once per trimmed lowercase email until entry deletion.",
-        "waitlist_delete": "The owner can delete an entry in any status from the Waitlist tab after confirmation. Deletion clears the pending email index and alert marker so the address can join again, records waitChanged in the audit log and keeps any issued invite. Unknown IDs return 404.",
+        "waitlist_delete": "The owner can delete an entry in any status from the Access tab after confirmation. Deletion clears the pending email index and alert marker so the address can join again, records waitChanged in the audit log and keeps any issued invite. Unknown IDs return 404.",
         "invite_mail": "POST admin/invites with email and POST admin/waitlist/:id/approve send the invite code. Waitlist mail uses request.language. blasto/invite.blasto composes the English and Spanish message and shapes email_sent and email_error. Missing EMAIL or send failure keeps the invite and returns email_sent false with email_error. Delivery stays outside the Durable Object gate. Expiry timestamps use datetime.ts before composition.",
         "invite_pages": {"page": "1-indexed, default 1", "page_size": "default 25, max 100", "limit": "alias for page_size", "invalid_status": 400, "response": ["invites", "pagination"], "pagination": ["page", "page_size", "total", "total_pages", "has_prev", "has_next"], "order": "newest first", "logic": "blasto/pagination.blasto"}
       },
@@ -341,7 +341,7 @@
           "volume_discount_pct": {"101-250": 10, "251-500": 15, "501+": 20},
           "setup_cents": {"none": 0, "standard": 750000, "custom": [1500000, 2500000]}
         },
-        "bundle_price": "A stored monthly_cents or team_monthly_cents is the price. Null computes it from product prices and bundle_discount_pct. Writing bundle_discount_pct without a price resets that price to null. Catalog bundles report the resolved Solo price in monthly_cents and the stored one in fixed_monthly_cents. The dashboard sends both prices explicitly, so an unchanged save keeps them and a blank field sends null.",
+        "bundle_price": "A stored monthly_cents or team_monthly_cents is the price. Null computes it from product prices and bundle_discount_pct. Writing bundle_discount_pct without a price resets that price to null. Catalog bundles report the resolved Solo price in monthly_cents and the stored one in fixed_monthly_cents. The dashboard asks for dollars, converts to cents, and sends both prices explicitly, so an unchanged save keeps them and a blank field sends null. Fixed-price fields stay hidden unless a deal needs them.",
         "promo_stacking": {
           "blocked": "deal_code with annual billing on a bundle or the enterprise tier", "status": 400,
           "allowed_by": ["quote override_stacking", "deal allow_stacking", "policy allow_promo_stacking_on_bundle_annual"]
@@ -797,9 +797,9 @@
         "Admin discovery returns trust_guardrails or null and user_ids. Missing flags are unavailable. Ignore unknown fields. Keep licensing and recovery independent of Core.",
         "Use the admin surface and a fixed HTTPS origin. Only configured installation or service principals may select X-Blasto-User-Id. Core isolates each tenant.",
         "Relay v1 snake_case JSON with localized errors by code. Audit export also supports CSV. URL-encode opaque IDs and send inclusive UTC audit bounds.",
-        "Show Core risk tiers, pending decisions, UTC caps, usage alerts and freezes. Only reversible events with an undo hook offer Undo.",
-        "Show advertised secret redaction and session-local lease metadata from issuance and verification. Core v1 has no lease listing route.",
-        "Poll scoped stops, usage and breaker alerts. Pulse and Vibe supply signals to Core. Reset open rules before explicit resume. Dry-run never commits or dispatches."
+        "The Admin dashboard links to the Trust screen in Blasto Core. Approvals and emergency stop live there.",
+        "Owner routes under /api/admin/trust stay available for API clients. Never persist or log lease tokens.",
+        "Keep Core network calls outside the Durable Object concurrency gate. Previews stay free of dispatches and automatic retries."
       ],
       "endpoints": [
         { "method": "GET", "path": "/api/trust/approvals", "requires": "approvals" },

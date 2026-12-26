@@ -81,7 +81,7 @@ test("the signed-in dashboard follows the shared order and repeats the apps in t
   assert.match(html, /data-act="logout">Sign out<\/button><\/div><\/header>/);
   const sheet = html.split('id="nav-sheet"')[1].split('id="account-sheet"')[0];
   assert.match(sheet, /data-blasto-app-list/);
-  assert.match(sheet, /class="nav-item" data-act="tab:9"/);
+  assert.match(sheet, /class="nav-item" data-act="tab:8"/);
   assert.match(html, /<nav class="page-nav"[^>]*><button[^>]*data-act="tab:0" aria-current="page"/);
   assert.ok(page.ui.sheets.includes(page.elements["#nav-sheet"]) && page.ui.sheets.includes(page.elements["#account-sheet"]));
   assert.deepEqual(Array.from(page.ui.switchers.at(-1).apps, (app) => app.id), appIds);
@@ -140,13 +140,15 @@ test("invite actions page through results, reset after creation and distinguish 
     "POST /api/admin/waitlist/abc/approve": { data: { email_sent: true } },
   };
   const { click, elements, requests, ui } = await dashboard({}, undefined, routes);
+  const inviteGets = () => requests.filter(([method, url]) => method === "GET" && url.startsWith("/api/admin/invites?"));
+  const invitePosts = () => requests.filter(([method, url]) => method === "POST" && url === "/api/admin/invites");
   await click("tab:6");
   assert.match(elements["#root"].innerHTML, /data-act="invitePrev"[^>]* disabled/);
   await click("inviteNext");
-  assert.equal(requests.at(-1)[1], second);
+  assert.equal(inviteGets().at(-1)[1], second);
   assert.match(elements["#root"].innerHTML, /data-act="inviteNext"[^>]* disabled/);
   await click("invitePrev");
-  assert.equal(requests.at(-1)[1], first);
+  assert.equal(inviteGets().at(-1)[1], first);
   await click("inviteNext");
 
   const form = {
@@ -161,8 +163,8 @@ test("invite actions page through results, reset after creation and distinguish 
   assert.ok(modal.innerHTML.includes(catalogs.en.inviteEmail));
   await form.onsubmit({ preventDefault() {} });
   assert.equal(modal.open, false);
-  assert.equal(JSON.parse(requests.at(-2)[2]).email, "guest@example.org");
-  assert.equal(requests.at(-1)[1], first);
+  assert.equal(JSON.parse(invitePosts().at(-1)[2]).email, "guest@example.org");
+  assert.equal(inviteGets().at(-1)[1], first);
   assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailFailed);
   assert.equal(ui.calls.at(-1)[2].kind, "warning");
 
@@ -170,10 +172,9 @@ test("invite actions page through results, reset after creation and distinguish 
   routes["POST /api/admin/invites"] = { data: { email_sent: false } };
   await click("newInvite");
   await form.onsubmit({ preventDefault() {} });
-  assert.ok(!("email" in JSON.parse(requests.at(-2)[2])));
+  assert.ok(!("email" in JSON.parse(invitePosts().at(-1)[2])));
   assert.equal(ui.calls.at(-1)[1], catalogs.en.signupCreated);
 
-  await click("tab:7");
   await click("approveSignup:abc");
   assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailSent);
 });
@@ -185,12 +186,18 @@ test("every waitlist row can be deleted after confirmation", async () => {
     entry("c", "declined"), entry("d", "archived"),
   ];
   const list = "GET /api/admin/waitlist", remove = "DELETE /api/admin/waitlist/a";
-  const routes = { [list]: { data: { requests } }, [remove]: { data: { deleted: true } } };
+  const routes = {
+    [list]: { data: { requests } },
+    [remove]: { data: { deleted: true } },
+    "GET /api/admin/invites?page=1&page_size=25": { data: {
+      invites: [], pagination: { page: 1, total: 0, total_pages: 1, has_prev: false, has_next: false },
+    } },
+  };
   const prompts = [];
   let agree = false;
   const page = await dashboard({}, undefined, routes, { confirm: (text) => { prompts.push(text); return agree; } });
   const deletes = () => page.requests.filter(([method]) => method === "DELETE");
-  await page.click("tab:7");
+  await page.click("tab:6");
   const rows = page.elements["#root"].innerHTML.split("<tr").filter((row) => row.includes("@example.org"));
   assert.equal(rows.length, 4);
   for (const [i, { id, status }] of requests.entries()) {
@@ -209,7 +216,7 @@ test("every waitlist row can be deleted after confirmation", async () => {
   routes[list] = { data: { requests: requests.slice(1) } };
   await page.click("deleteSignup:a");
   assert.deepEqual(deletes(), [["DELETE", "/api/admin/waitlist/a", undefined]]);
-  assert.deepEqual(page.requests.at(-1).slice(0, 2), ["GET", "/api/admin/waitlist"]);
+  assert.ok(page.requests.some(([method, url]) => method === "GET" && url === "/api/admin/waitlist"));
   assert.ok(!page.elements["#root"].innerHTML.includes("deleteSignup:a"));
   assert.ok(page.ui.calls.some(([, message]) => message === catalogs.en.requestDeleted));
 
@@ -258,14 +265,14 @@ test("commercial invoices show localized amounts, available actions and submit a
     },
     "GET /api/admin/tenants": { tenants: [{ id: "t", email: "owner@example.org", name: "Owner" }] },
   });
-  await click("tab:9");
+  await click("tab:8");
   const html = elements["#root"].innerHTML;
   assert.match(html, /INV-2028-123456/);
   assert.match(html, /&lt;order&gt;/);
   assert.match(html, /\$15.00/);
   assert.match(html, /invoice:i:mark-paid/);
   assert.doesNotMatch(html, /invoice:i:void|2028-03-02T/);
-  const form = { isConnected: true, querySelector: () => ({}), fields: { tenant_id: "t", amount_cents: "1500" } };
+  const form = { isConnected: true, querySelector: () => ({}), fields: { tenant_id: "t", amount_cents: "15" } };
   const modal = Object.assign(elements["#modal"], {
     showModal() { this.open = true; }, close() { this.open = false; },
     querySelector: () => form, replaceChildren() {},

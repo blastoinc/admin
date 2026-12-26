@@ -216,7 +216,6 @@ test("SSR, preference and dashboard switch update copy and trial timestamps", as
     assert.ok(elements["#root"].innerHTML.includes(catalog.next));
     assert.ok(elements["#root"].innerHTML.includes(catalog.invitePage.replace("{{page}}", "1").replace("{{pages}}", "1")));
     assert.ok(elements["#root"].innerHTML.includes(catalog.inviteTotal.replace("{{total}}", "1")));
-    await openTab(7);
     assert.ok(elements["#root"].innerHTML.includes(catalog.approveInvite));
     assert.match(elements["#root"].innerHTML, /&lt;visitor&gt;/);
     await openTab(0);

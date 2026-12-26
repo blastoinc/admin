@@ -9,7 +9,6 @@ register("../scripts/loader.mjs", import.meta.url);
 const { handle } = await import("../src/app.ts");
 const { renderHtml } = await import("../src/ui.ts");
 const { catalogs } = await import("../src/i18n.ts");
-const { formatDateTime } = await import("../src/datetime.ts");
 const spec = JSON.parse(readFileSync(new URL("../spec/service.blastospec", import.meta.url)));
 const [core] = spec.consumes;
 const features = {
@@ -268,203 +267,25 @@ test("Core errors retain status, code and details with a localized message and n
   assert.equal(c.calls.length, 6);
 });
 
-const at = "2026-12-22T16:45:00Z";
-const windowUsage = {
-  scope: "bot", bot_id: "b", period: "daily", date: "2026-12-22",
-  metric: "spend_usd", used: 9.125, limit: 10, remaining: 0.875,
-};
-async function dashboard(flags = features) {
+
+test("the Trust tab links to Blasto Core and does not repeat the Core console", async () => {
+  const { switcherApps } = await import("../src/app-switcher.ts");
+  const apps = switcherApps({}, new URL("https://admin.blasto.dev/"));
   const elements = {}, calls = [];
-  const dialogForm = { isConnected: true, querySelector: () => ({}) };
-  elements["#modal"] = {
-    showModal() { this.open = true; },
-    close() { this.open = false; },
-    replaceChildren() { this.innerHTML = ""; },
-    querySelector: () => dialogForm,
-  };
-  const document = {
-    documentElement: {},
-    querySelector: selector => elements[selector] ??= {},
-  };
-  const entry = { at, surface: "pulse", action: "leases.issue", risk_tier: "write_reversible", undo: { lease: "l" } };
-  const alert = { id: "event", at, signal: "error", service: "calendar", source: "vibe" };
-  const lease = {
-    id: "l/1", bot_id: "b", task_id: "t", user: "u1", scopes: ["email:read"],
-    expires_at: 4102444800, revoked: false, surface: "admin",
-  };
-  const pending = {
-    id: "a:b/c", action: "email.send", created_at: at, user: "<u>", status: "pending",
-    preview: { text: "<script>", at }, surface: "web", risk_tier: "high_risk",
-  };
-  const data = {
-    "auth/session": { authenticated: true },
-    "admin/overview": {},
-    "admin/tenants": { tenants: [] },
-    "admin/licenses": { licenses: [] },
-    capabilities: { trust_guardrails: flags, user_ids: ["u1"] },
-    approvals: { approvals: [pending, { ...pending, id: "final", status: "consumed" }] },
-    "kill-switch": { paused: true, stops: [{ id: "s", scope: "bot", scope_id: "b", at }] },
-    "kill-switch/pause": { drained: { jobs: 1, approvals: 2, leases: 3 } },
-    caps: { policies: [{ id: "p", scope: "user", daily: { tokens: 0 }, monthly: {} }] },
-    usage: {
-      headroom: [windowUsage, { ...windowUsage, metric: "tokens", used: 0, limit: 0, remaining: 0 }],
-      alerts: [75, 90].map(threshold => ({ ...windowUsage, threshold })),
-      frozen: true,
-    },
-    audit: { entries: [
-      { ...entry, id: "inverse?" },
-      { ...entry, id: "read", risk_tier: "read" },
-      { ...entry, id: "missing", undo: undefined },
-    ] },
-    "audit/inverse%3F/undo": { undone: true, audit_id: "inv" },
-    leases: { lease, lease_token: "fixture-token" },
-    "leases/verify": { lease, valid: true },
-    "leases/l%2F1/revoke": { lease: { ...lease, revoked: true } },
-    breakers: { rules: [{ id: "r", open: true, signal: "error", threshold: 3, window_seconds: 60 }], alerts: [alert, alert] },
-    "dry-run": { decision: "deny", code: "paused", preview: {}, risk_tier: "high_risk", side_effects: [], headroom: [] },
-  };
-  let poll;
-  const context = {
-    document, navigator: {}, URLSearchParams,
-    BlastoUI: blastoUi(),
-    FormData: class {
-      constructor(f) { return Object.entries(f.values); }
-    },
+  const document = { documentElement: {}, querySelector: (selector) => elements[selector] ??= {} };
+  await runInNewContext(pageScript(renderHtml("es", true, "", apps)), {
+    document, navigator: {}, BlastoUI: blastoUi(),
     fetch: async (url, init) => {
-      const path = url.replace(/^\/api\/(?:admin\/trust\/)?/, "");
-      calls.push({ path, ...init });
-      return { ok: true, json: async () => data[path.split("?")[0]] || {} };
+      calls.push([init.method, url]);
+      return { ok: true, json: async () => url === "/api/auth/session" ? { authenticated: true } : { tenants: [], licenses: [] } };
     },
-    setTimeout(fn, ms) { if (ms === 15000) poll = fn; return ms; },
-    clearTimeout(ms) { if (ms === 15000) poll = null; },
-  };
-  const html = renderHtml("es", true);
-  await runInNewContext(pageScript(html), context);
-  const click = act => document.onclick({ target: { closest: () => ({ dataset: { act } }) } });
-  await click("tab:8");
-  const submit = async (kind, values) => {
-    const output = {}, result = {};
-    const target = {
-      dataset: { trust: kind }, values, isConnected: true,
-      querySelector: selector => selector === "output" ? output : result,
-    };
-    await document.onsubmit({ target, preventDefault() {}, submitter: { value: "" } });
-    return { output: result.textContent, result: result.innerHTML };
-  };
-  return {
-    click, calls, document, submit, poll: () => poll?.(),
-    async save(values) {
-      dialogForm.values = values;
-      await dialogForm.onsubmit({ preventDefault() {} });
-    },
-    get modal() { return elements["#modal"].innerHTML; },
-    get page() { return elements["#root"].innerHTML; },
-    get results() { return elements["#trust-results"]?.innerHTML; },
-    get stops() { return elements["#trust-stops"]?.innerHTML; },
-  };
-}
-
-test("dashboard degrades without discovery and hides unsupported operations", async () => {
-  const old = await dashboard(null);
-  assert.ok(old.page.includes(catalogs.es["trust.unavailable"]));
-  assert.equal(old.calls.at(-1).path, "capabilities");
-  const partial = await dashboard({ api_version: "v1", base: core.base, audit: true });
-  assert.ok(partial.page.includes(catalogs.es["trust.audit"]));
-  assert.doesNotMatch(partial.page, /trust:section:approvals|data-trust="pause"|name="risk_tier"/);
-  assert.doesNotMatch(partial.results, /trust:undo/);
-});
-
-test("dashboard localizes decisions and scoped stops, escapes previews and polls only while visible", async () => {
-  const ui = await dashboard();
-  assert.ok(ui.results.includes(formatDateTime(at, "es")));
-  assert.ok(ui.stops.includes(formatDateTime(at, "es")));
-  assert.ok(ui.results.includes(catalogs.es["trust.high_risk"]));
-  assert.match(ui.results, /&lt;script&gt;/);
-  assert.doesNotMatch(ui.results, /<script>|2026-12-22|trust:approve:final|trust:deny:final/);
-  assert.match(ui.results, /trust:approve:a%3Ab%2Fc/);
-  await ui.click("trust:approve:a%3Ab%2Fc");
-  assert.equal(ui.calls.filter(c => c.path === "approvals/a%3Ab%2Fc/approve").length, 1);
-  const { output } = await ui.submit("pause", { scope: "org", scope_id: "abc" });
-  assert.match(output, /1.*2.*3/);
-  assert.equal(ui.calls.filter(c => c.path === "kill-switch/pause").length, 1);
-  await ui.document.onchange({ target: { name: "principal", value: "u1" } });
-  assert.equal(ui.calls.at(-1).headers["X-Blasto-User-Id"], "u1");
-  await ui.document.onchange({ target: { id: "language", value: "en" } });
-  assert.ok(ui.results.includes(formatDateTime(at, "en")));
-  await ui.poll();
-  assert.equal(ui.calls.at(-1).path, "approvals");
-  await ui.click("tab:0");
-  const count = ui.calls.length;
-  await ui.poll();
-  assert.equal(ui.calls.length, count);
-});
-
-test("usage windows, reversible audit, redaction, breaker alerts and dry-run use Core data", async () => {
-  const ui = await dashboard();
-  await ui.click("trust:section:hard_caps");
-  await ui.submit("filter", { bot_id: "bot/1" });
-  assert.equal(ui.calls.at(-1).path, "usage?bot_id=bot%2F1");
-  assert.match(ui.results, /9,125/);
-  for (const threshold of [75, 90, 100]) assert.ok(ui.results.includes(threshold + ""));
-  assert.ok(ui.results.includes(catalogs.es["trust.frozen"]));
-  assert.doesNotMatch(ui.results, /2026-12-22/);
-  await ui.click("trust:section:audit");
-  await ui.submit("filter", { actor: "a", from: "2026-02-01T12:30", rowLimit: "50" });
-  const query = new URLSearchParams(ui.calls.at(-1).path.split("?")[1]);
-  assert.equal(query.get("from"), new Date("2026-02-01T12:30").toISOString());
-  assert.equal(query.get("limit"), "50");
-  assert.equal(query.get("actor"), "a");
-  assert.equal(ui.results.match(/trust:undo:/g).length, 1);
-  await ui.click("trust:undo:inverse%3F");
-  assert.ok(ui.calls.some(c => c.path === "audit/inverse%3F/undo"));
-  await ui.click("trust:section:scoped_leases");
-  assert.ok(ui.results.includes(catalogs.es["trust.redaction"]));
-  await ui.click("trust:section:circuit_breakers");
-  assert.equal(ui.results.match(/>calendar</g).length, 1);
-  assert.ok(ui.results.includes(catalogs.es["trust.vibe"]));
-  assert.match(ui.results, /trust:reset:r/);
-  await ui.click("trust:section:dry_run");
-  const { result } = await ui.submit("dry", { action: "email.send", "usage.tokens": "0", payload: "{}" });
-  assert.ok(result.includes(catalogs.es["trust.error.paused"]));
-  assert.equal(ui.calls.at(-1).path, "dry-run");
-  assert.deepEqual(JSON.parse(ui.calls.at(-1).body), { action: "email.send", payload: {}, usage: { tokens: 0 } });
-  assert.ok(!ui.calls.some(c => /commit|evaluate|usage\/record/.test(c.path)));
-});
-
-test("lease tokens appear once, metadata is scoped to the selected user and revocation uses the ID", async () => {
-  const ui = await dashboard();
-  await ui.click("trust:section:scoped_leases");
-  await ui.click("trust:issue");
-  const context = { bot_id: "b", task_id: "t", scopes: "email:read" };
-  await ui.save({ ...context, ttl_seconds: "60" });
-  const issue = ui.calls.find(c => c.path === "leases");
-  assert.deepEqual(JSON.parse(issue.body), { ...context, scopes: ["email:read"], ttl_seconds: 60 });
-  assert.match(ui.modal, /fixture-token/);
-  assert.ok(ui.results.includes(formatDateTime(4102444800000, "es")));
-  await ui.click("close");
-  assert.doesNotMatch(ui.modal + ui.results, /fixture-token/);
-  await ui.document.onchange({ target: { name: "principal", value: "u1" } });
-  assert.doesNotMatch(ui.results, /email:read/);
-  await ui.click("trust:verify");
-  await ui.save({ ...context, lease_token: "fixture-token" });
-  assert.match(ui.results, /trust:revoke:l%2F1/);
-  await ui.click("trust:revoke:l%2F1");
-  await ui.save({ reason: "finished" });
-  assert.ok(ui.results.includes(catalogs.es.revoked));
-  assert.ok(ui.calls.every(c => !c.path.includes("fixture-token")));
-  assert.doesNotMatch(ui.results, /trust:revoke:l%2F1/);
-});
-
-test("reset and resume are distinct writes, each carrying the operator's reason", async () => {
-  const ui = await dashboard();
-  await ui.click("trust:section:circuit_breakers");
-  await ui.click("trust:reset:r");
-  await ui.save({ reason: "fixed" });
-  const writes = () => ui.calls.filter(c => c.method === "POST");
-  assert.deepEqual(writes().map(c => c.path), ["breakers/r/reset"]);
-  assert.deepEqual(JSON.parse(writes()[0].body), { reason: "fixed" });
-  await ui.click("trust:resume:s");
-  await ui.save({ reason: "verified" });
-  assert.equal(writes()[1].path, "kill-switch/resume");
-  assert.deepEqual(JSON.parse(writes()[1].body), { scope: "bot", scope_id: "b", reason: "verified" });
+  });
+  await document.onclick({ target: { closest: () => ({ dataset: { act: "tab:7" } }) } });
+  const html = elements["#root"].innerHTML;
+  const core = apps.find((app) => app.id === "core");
+  assert.ok(html.includes(catalogs.es["trust.help"]));
+  assert.ok(html.includes('href="' + core.web_url + '"'));
+  assert.ok(html.includes(catalogs.es["trust.open"]));
+  assert.doesNotMatch(html, /trust:section:|data-trust=|dry-run|circuit_breakers|lease/i);
+  assert.ok(!calls.some(([, url]) => String(url).includes("/trust")));
 });

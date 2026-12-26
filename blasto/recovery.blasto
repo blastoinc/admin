@@ -18,6 +18,11 @@ export function rolloutStatus(component: string, crashes: i64, safe: boolean): s
     return component === "admin" ? "current" : "unknown";
 }
 
+/// Show crash, snapshot and migration history only after a failure.
+export function showHistory(safe: boolean, status: string, degraded: boolean, failed: boolean): boolean {
+    return safe || degraded || failed || status !== "healthy";
+}
+
 /// Snapshots hold license data only. Any other key marks a damaged or foreign snapshot.
 export function snapshotKey(key: string): boolean {
     return key === "billing" || key.startsWith("tenant:") || key.startsWith("license:") ||
@@ -32,5 +37,8 @@ export function recoveryCommand(op: string, a: string[]): Answer {
     if (op === "recovery.rollout") { return answer(rolloutStatus(a[0], int(a, 1), flag(a, 2))); }
     if (op === "recovery.loop") { return answer((int(a, 0) >= crashThreshold() && !flag(a, 1)).toString()); }
     if (op === "recovery.keys") { return answer(a.every(snapshotKey).toString()); }
+    if (op === "recovery.showHistory") {
+        return answer(showHistory(flag(a, 0), a[1], flag(a, 2), flag(a, 3)).toString());
+    }
     return unhandled();
 }
