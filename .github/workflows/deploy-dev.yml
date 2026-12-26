@@ -1,41 +1,54 @@
 name: Deploy to dev
-# Started by hand. Releases the commit at the top of main after its checks pass.
-# Never run "wrangler deploy" here. It would drop the live databases, sign-in settings and service links.
+# Started by hand. Releases the top of main of every checked backend after its checks pass.
 on:
   workflow_dispatch:
     inputs:
-      service:
-        description: What to deploy
-        type: choice
-        options: [admin, core-safety]
-        default: admin
-      config_reviewed:
-        description: I applied the changed Worker configuration and migrations by hand
+      core-safety:
+        description: Core Safety
         type: boolean
         default: false
+      admin:
+        description: Admin
+        type: boolean
+        default: false
+      core:
+        description: Core
+        type: boolean
+        default: false
+      vibe:
+        description: Vibe
+        type: boolean
+        default: false
+      pulse:
+        description: Pulse
+        type: boolean
+        default: false
+      command-center:
+        description: Command Center
+        type: boolean
+        default: false
+      website:
+        description: Website (it has no dev site, so nothing is deployed here)
+        type: boolean
+        default: false
+      skip_order:
+        description: Deploy without them, if a backend that these need is behind and not checked
+        type: boolean
+        default: false
+      reviewed:
+        description: Backends whose changed Worker configuration and migrations I applied by hand, such as core, pulse
+        type: string
       version_id:
-        description: To undo a release, paste the version ID to restore. Leave empty to deploy.
+        description: To undo a release, check one backend and paste the version ID to restore
         type: string
 permissions:
   actions: read
-  checks: read
   contents: read
 concurrency: deploy
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment:
-      name: dev
-      url: https://${{ inputs.service == 'core-safety' && 'core' || 'admin' }}.dev.blasto.dev
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/deploy-worker
-        with:
-          service: ${{ inputs.service }}
-          target: dev
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          config-reviewed: ${{ inputs.config_reviewed }}
-          version-id: ${{ inputs.version_id }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: dev
+      request: ${{ toJSON(inputs) }}
+    secrets: inherit

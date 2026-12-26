@@ -1,4 +1,4 @@
-// The deploy buttons run .claude/skills/release-web/scripts/release.mjs. Cloudflare and GitHub are faked here.
+// The deploy page runs .claude/skills/release-web/scripts/release.mjs. Cloudflare and GitHub are faked here.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -9,25 +9,30 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../.claude/skills/release-web/scripts/release.mjs", import.meta.url));
 const old = "a".repeat(40), next = "b".repeat(40);
-const ci = { name: "test", status: "completed", conclusion: "success", check_suite: { id: 1 } };
-const button = (conclusion) => ({
-  name: "deploy", status: conclusion ? "completed" : "in_progress", conclusion, check_suite: { id: 2 },
+const run = (path, conclusion = "success") => ({
+  id: 1, name: path, path: `.github/workflows/${path}.yml`, head_branch: "main",
+  status: conclusion ? "completed" : "in_progress", conclusion,
 });
+const ci = [run("ci"), run("dev-bundle")];
 
-function release(args, { dev = old, prod = old, checks = [ci], compare = "ahead", files = [], newest = "before" } = {}) {
+// "live" maps a Worker to the commit that it runs. Every other Worker runs the old one. main is at the next one.
+function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", request, env: extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "release-test-"));
   try {
-    const log = join(dir, "calls");
+    const log = join(dir, "calls"), output = join(dir, "output");
     writeFileSync(log, "");
+    writeFileSync(output, "");
     // gh answers with the first path that matches.
     writeFileSync(join(dir, "gh.json"), JSON.stringify([
-      ["/check-runs", { total_count: checks.length, check_runs: checks }],
-      ["/actions/runs?", { workflow_runs: [
-        { path: ".github/workflows/deploy-dev.yml", check_suite_id: 2 }, { path: ".github/workflows/ci.yml", check_suite_id: 1 }] }],
+      ["/artifacts", { artifacts: [{ id: 1, name: "dev-bundle" }] }],
+      ["/dispatches", { workflow_run_id: 7, html_url: "https://github.test/7" }],
+      ["/actions/runs?", { total_count: runs.length, workflow_runs: runs }],
       ["/compare/", { status: compare, files: files.map((filename) => ({ filename })) }],
+      ["/commits/main", { sha: next }],
     ]));
     writeFileSync(join(dir, "gh"), `#!${process.execPath}
 const path = process.argv[3]
+if (path.startsWith("repos/blastoinc/core/") && process.env.GH_TOKEN !== "private") throw new Error("HTTP 404")
 const [, answer] = JSON.parse(require("node:fs").readFileSync(__dirname + "/gh.json")).find(([part]) => path.includes(part)) ||
   [0, { sha: path.split("/").pop() }]
 console.log(JSON.stringify(answer))
@@ -35,7 +40,7 @@ console.log(JSON.stringify(answer))
     chmodSync(join(dir, "gh"), 0o755);
     writeFileSync(join(dir, "fetch.mjs"), `
 import { appendFileSync } from "node:fs";
-const live = { "blastoinc-dev-core-safety": ${JSON.stringify(dev)}, "blasto-core-safety": ${JSON.stringify(prod)} };
+const live = ${JSON.stringify(live)};
 const current = {};
 globalThis.fetch = async (url, init = {}) => {
   const { pathname, hostname } = new URL(url);
@@ -48,7 +53,7 @@ globalThis.fetch = async (url, init = {}) => {
   else if (kind === "deployments") result = { deployments: [{ versions: [{ version_id: current[worker] || "before" }] }] };
   else if (init.method === "POST") result = { id: "uploaded" };
   else if (!id) result = { items: [{ id: ${JSON.stringify(newest)} }] };
-  else result = { annotations: { "workers/commit_sha": live[worker] },
+  else result = { annotations: { "workers/commit_sha": live[worker] || ${JSON.stringify(old)} },
     resources: { script_runtime: { compatibility_date: "2025-09-01" }, bindings: [{ name: "AI", type: "ai" }] } };
   return Response.json({ success: true, result });
 };
@@ -57,25 +62,95 @@ globalThis.fetch = async (url, init = {}) => {
     mkdirSync(bundle);
     writeFileSync(join(bundle, "worker.js"), "export default {}");
     if (args[0] === "deploy") args = [...args, "--bundle", bundle];
-    const env = { ...process.env, PATH: dir + ":" + process.env.PATH, GITHUB_ACTIONS: "true", CLOUDFLARE_API_TOKEN: "test" };
+    const env = { ...process.env, PATH: dir + ":" + process.env.PATH, GITHUB_ACTIONS: "true", GITHUB_REF: "refs/heads/main",
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, "summary"), GH_TOKEN: "admin", DEPLOY_GITHUB_TOKEN: "private",
+      CLOUDFLARE_API_TOKEN: "test", REQUEST: JSON.stringify(request), ...extra };
     delete env.HTTPS_PROXY;
-    const run = spawnSync(process.execPath, ["--import", join(dir, "fetch.mjs"), script, ...args], { env, encoding: "utf8" });
-    return { code: run.status, out: run.stdout.trim(), error: run.stderr.trim(), calls: readFileSync(log, "utf8") };
+    const child = spawnSync(process.execPath, ["--import", join(dir, "fetch.mjs"), script, ...args], { env, encoding: "utf8" });
+    const [, commands] = /^commands=(.*)$/m.exec(readFileSync(output, "utf8")) || [];
+    return { code: child.status, out: child.stdout.trim(), error: child.stderr.trim(), calls: readFileSync(log, "utf8"),
+      commands: commands && JSON.parse(commands) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
-test("production takes the commit that dev runs, and only from main", () => {
-  assert.equal(release(["commit", "core-safety", "prod"], { dev: next }).out, next);
-  const { code, error } = release(["commit", "core-safety", "prod"], { compare: "diverged" });
-  assert.equal(code, 1);
-  assert.match(error, /is not on main/);
+// The page sends every checkbox and field.
+const check = (...names) => ({
+  ...Object.fromEntries(["core-safety", "admin", "core", "vibe", "pulse", "command-center", "website"].map((n) => [n, names.includes(n)])),
+  skip_order: false, reviewed: "", version_id: "",
 });
 
-test("a deploy ignores the checks of the deploy buttons themselves", () => {
+test("dev gets the top of main of every checked backend and says that the website has no dev site", () => {
+  const { code, out, error, commands, calls } = release(["plan", "dev"],
+    { request: check("core-safety", "admin", "core", "vibe", "pulse", "command-center", "website") });
+  assert.equal(code, 0, error);
+  assert.match(out, /::notice title=Website::The website has no dev site/);
+  assert.deepEqual(Object.keys(commands), ["core-safety", "admin", "core", "vibe", "pulse", "command-center"]);
+  assert.equal(commands["core-safety"], `deploy core-safety dev --sha ${next} --bundle bundle`);
+  assert.equal(commands.core, `deploy core dev --sha ${next}`);
+  assert.equal(calls, "");
+  assert.deepEqual(release(["plan", "dev"], { request: check("website") }).commands, {});
+});
+
+test("production gets the commit that dev runs, and the website goes through its own workflow", () => {
+  const dev = "c".repeat(40);
+  const { code, error, commands } = release(["plan", "prod"],
+    { live: { "blastoinc-dev-admin": dev }, request: check("admin", "website") });
+  assert.equal(code, 0, error);
+  assert.deepEqual(commands, { admin: `deploy admin prod --sha ${dev}`, website: "publish" });
+  assert.match(release(["plan", "prod"], { live: { "blastoinc-dev-admin": dev }, compare: "diverged", request: check("admin") }).error,
+    /is not on main/);
+});
+
+test("a needed backend that is behind and not checked stops the plan", () => {
+  const stopped = release(["plan", "dev"], { live: { "blastoinc-dev-admin": next }, request: check("core") });
+  assert.equal(stopped.code, 1);
+  assert.match(stopped.error, /core-safety is not checked, but core needs it and dev runs aaaaaaa instead of bbbbbbb/);
+  assert.doesNotMatch(stopped.error, /admin is not checked/);
+  assert.equal(stopped.commands, undefined);
+  const anyway = release(["plan", "dev"], { request: { ...check("core"), skip_order: true } });
+  assert.equal(anyway.code, 0, anyway.error);
+  assert.match(anyway.out, /Warning: core-safety is not checked/);
+  const upToDate = release(["plan", "dev"], { live: { "blastoinc-dev-core": next }, request: check("core") });
+  assert.deepEqual(upToDate.commands, {});
+});
+
+test("the plan lists every problem before anything is live", () => {
+  const { code, error, calls } = release(["plan", "dev"], { files: ["wrangler.jsonc"], request: check("core-safety", "admin") });
+  assert.equal(code, 1);
+  assert.match(error, /core-safety changed Worker configuration.*admin changed Worker configuration/);
+  assert.equal(calls, "");
+  const reviewed = { ...check("core-safety", "admin"), reviewed: "admin, core-safety" };
+  assert.match(release(["plan", "dev"], { files: ["wrangler.jsonc"], request: reviewed }).commands.admin, / --config-reviewed$/);
+  for (const [request, reason, env] of [
+    [check(), /Nothing is checked/],
+    [{ ...check("admin"), reviewed: "core" }, /not checked: core/],
+    [{ ...check("admin", "core"), version_id: "x" }, /check only the backend/],
+    [{ ...check("admin"), version_id: "x" }, /is not a version ID/],
+    [check("core"), /secret DEPLOY_GITHUB_TOKEN/, { DEPLOY_GITHUB_TOKEN: "" }],
+    [check("admin"), /secret CLOUDFLARE_API_TOKEN/, { CLOUDFLARE_API_TOKEN: "" }],
+    [check("admin"), /Choose the main branch/, { GITHUB_REF: "refs/heads/other" }],
+  ]) assert.match(release(["plan", "dev"], { request, env }).error, reason);
+});
+
+test("a version ID restores one backend", () => {
+  const version_id = "0123abcd-0000-4000-8000-000000000000";
+  assert.deepEqual(release(["plan", "prod"], { request: { ...check("core"), version_id } }).commands,
+    { core: `rollback core prod ${version_id}` });
+});
+
+test("the jobs of the workflow wait for the same backends as the script expects", () => {
+  const needs = /const NEEDS = (\{[\s\S]*?\n\})/.exec(readFileSync(script, "utf8"))[1];
+  const workflow = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  const jobs = [...workflow.matchAll(/^ {2}([\w-]+):\n {4}needs: \[plan(?:, )?(.*)\]\n.*\['([\w-]+)'\]/gm)];
+  assert.deepEqual(Object.fromEntries(jobs.map(([, name, list]) => [name, list ? list.split(", ") : []])),
+    new Function(`return ${needs}`)());
+  for (const [, name, , condition] of jobs) assert.equal(condition, name);
+});
+
+test("a deploy ignores the runs of the deploy page itself", () => {
   const { code, error, calls } = release(["deploy", "core-safety", "dev", "--sha", next],
-    { checks: [ci, button(null), button("failure")] });
+    { runs: [...ci, run("deploy-dev", null), run("deploy-production", "failure")] });
   assert.equal(code, 0, error);
   assert.equal(calls, "versions blastoinc-dev-core-safety\ndeployments blastoinc-dev-core-safety\n");
 });
@@ -89,8 +164,8 @@ test("settings and secrets come from the live version, also after a rollback", (
 test("nothing is uploaded when a check, the configuration or dev is not ready", () => {
   const args = ["deploy", "core-safety", "dev", "--sha", next];
   for (const [state, reason, target = args] of [
-    [{ checks: [{ ...ci, conclusion: "failure" }] }, /is not green: test failure/],
-    [{ checks: [button("success")] }, /has no CI checks/],
+    [{ runs: [run("ci", "failure")] }, /is not green: ci failure/],
+    [{ runs: [run("deploy-dev")] }, /has no CI checks/],
     [{ files: ["wrangler.toml"] }, /changed Worker configuration/],
     [{}, /to dev before prod/, ["deploy", "core-safety", "prod", "--sha", next]],
   ]) {
