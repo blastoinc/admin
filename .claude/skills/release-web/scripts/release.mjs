@@ -85,11 +85,11 @@ async function live(worker) {
 }
 const same = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
 
-// Every workflow run on the exact commit must be finished and green. Fine-grained tokens cannot read check runs.
+// The latest run of every workflow on the exact commit must be finished and green. Fine-grained tokens cannot read check runs.
 function requireGreen(name, sha) {
   const { workflow_runs: all, total_count: total } = ghJson(`repos/blastoinc/${name}/actions/runs?head_sha=${sha}&per_page=100`)
   if (total > all.length) fail(`${name} has more than 100 workflow runs. Review them by hand.`)
-  const runs = all.filter(r => !BUTTON.test(r.path))
+  const runs = all.filter(r => !BUTTON.test(r.path) && !all.some(other => other.path === r.path && other.id > r.id))
   if (!runs.length) fail(`${name} ${sha.slice(0, 7)} has no CI checks.`)
   const bad = runs.filter(r => r.status !== 'completed' || !['success', 'skipped', 'neutral'].includes(r.conclusion))
   if (bad.length) fail(`${name} ${sha.slice(0, 7)} is not green: ${bad.map(r => `${r.name} ${r.conclusion || r.status}`).join(', ')}`)

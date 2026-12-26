@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../.claude/skills/release-web/scripts/release.mjs", import.meta.url));
 const old = "a".repeat(40), next = "b".repeat(40);
-const run = (path, conclusion = "success") => ({
-  id: 1, name: path, path: `.github/workflows/${path}.yml`, head_branch: "main",
+const run = (path, conclusion = "success", id = 1) => ({
+  id, name: path, path: `.github/workflows/${path}.yml`, head_branch: "main",
   status: conclusion ? "completed" : "in_progress", conclusion,
 });
 const ci = [run("ci"), run("dev-bundle")];
@@ -153,6 +153,12 @@ test("a deploy ignores the runs of the deploy page itself", () => {
     { runs: [...ci, run("deploy-dev", null), run("deploy-production", "failure")] });
   assert.equal(code, 0, error);
   assert.equal(calls, "versions blastoinc-dev-core-safety\ndeployments blastoinc-dev-core-safety\n");
+});
+
+test("a repeated run replaces the failed one of the same workflow", () => {
+  const args = ["deploy", "core-safety", "dev", "--sha", next];
+  assert.equal(release(args, { runs: [run("ci", "success", 2), run("ci", "failure", 1)] }).code, 0);
+  assert.match(release(args, { runs: [run("ci", "failure", 2), run("ci", "success", 1)] }).error, /is not green: ci failure/);
 });
 
 test("settings and secrets come from the live version, also after a rollback", () => {
