@@ -92,4 +92,6 @@ runs:
         if [[ "$CONFIG_REVIEWED" == true ]]; then options+=(--config-reviewed); fi
         node "$GITHUB_ACTION_PATH/../../../.claude/skills/release-web/scripts/release.mjs" \
           deploy "$SERVICE" "$TARGET" "${options[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-        echo "To undo, start this workflow again with the version ID from the undo line." >> "$GITHUB_STEP_SUMMARY"
+        if grep -q "undo:" "$GITHUB_STEP_SUMMARY"; then
+          echo "To undo, start this workflow again with the version ID from the undo line." >> "$GITHUB_STEP_SUMMARY"
+        fi

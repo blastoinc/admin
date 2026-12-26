@@ -143,6 +143,33 @@ async function uploadAssets(worker, root, config) {
   return out
 }
 
+// The usual upload inherits settings and secrets from the newest version. After a rollback or an upload that never went
+// live, that is not the live one. Cloudflare's newer endpoint can name the version to inherit from.
+async function uploadVersion(worker, liveId, metadata, files) {
+  const modules = files.map(file => ({
+    name: basename(file), type: file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript+module', bytes: readFileSync(file)
+  }))
+  const { items: [newest] } = await cf(`/scripts/${worker}/versions?per_page=1`)
+  if (newest.id === liveId) {
+    const form = new FormData()
+    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }))
+    for (const { name, type, bytes } of modules) form.append(name, new Blob([bytes], { type }), name)
+    return cf(`/scripts/${worker}/versions`, { method: 'POST', body: form })
+  }
+  const { annotations, assets, ...rest } = metadata
+  const body = { ...rest, annotations: { 'workers/message': annotations['workers/message'] },
+    bindings: metadata.bindings.map(b => b.type === 'inherit' ? { ...b, version_id: liveId } : b) }
+  if (assets) {
+    const { _headers, _redirects, ...config } = assets.config
+    body.assets = { jwt: assets.jwt, config }
+    for (const [name, text] of Object.entries({ _headers, _redirects })) {
+      if (text) modules.push({ name, type: 'text/plain', bytes: Buffer.from(text) })
+    }
+  }
+  body.modules = modules.map(m => ({ name: m.name, content_type: m.type, content_base64: m.bytes.toString('base64') }))
+  return postJson(`/workers/${worker}/versions`, body)
+}
+
 const bindingKey = list => JSON.stringify(list.filter(b => b.type !== 'assets')
   .map(b => JSON.stringify(b, Object.keys(b).sort())).sort())
 
@@ -230,13 +257,7 @@ async function deploy(name, env, flags) {
       metadata.assets = await uploadAssets(worker, index.slice(0, -'/index.html'.length), s.assets)
     } else if (bindings.some(b => b.type === 'assets')) fail(`${worker} serves assets that this script does not know about.`)
 
-    const form = new FormData()
-    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }))
-    for (const file of modules) {
-      const type = file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript+module'
-      form.append(basename(file), new Blob([readFileSync(file)], { type }), basename(file))
-    }
-    const uploaded = await cf(`/scripts/${worker}/versions`, { method: 'POST', body: form })
+    const uploaded = await uploadVersion(worker, before.id, metadata, modules)
     // Compare settings before any traffic reaches the new version.
     const next = await cf(`/scripts/${worker}/versions/${uploaded.id}`)
     if (bindingKey(next.resources.bindings) !== bindingKey(bindings)) {

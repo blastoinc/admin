@@ -14,7 +14,7 @@ const button = (conclusion) => ({
   name: "deploy", status: conclusion ? "completed" : "in_progress", conclusion, check_suite: { id: 2 },
 });
 
-function release(args, { dev = old, prod = old, checks = [ci], compare = "ahead", files = [] } = {}) {
+function release(args, { dev = old, prod = old, checks = [ci], compare = "ahead", files = [], newest = "before" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "release-test-"));
   try {
     const log = join(dir, "calls");
@@ -40,12 +40,14 @@ const current = {};
 globalThis.fetch = async (url, init = {}) => {
   const { pathname, hostname } = new URL(url);
   if (hostname !== "api.cloudflare.com") return Response.json({ ok: true });
-  const [, worker, kind, id] = pathname.match(/scripts\\/([^/]+)\\/(\\w+)\\/?(.*)/);
-  if (init.method === "POST") appendFileSync(${JSON.stringify(log)}, kind + " " + worker + "\\n");
+  const [, api, worker, kind, id] = pathname.match(/workers\\/(\\w+)\\/([^/]+)\\/(\\w+)\\/?(.*)/);
+  const inherited = api === "workers" ? " from " + JSON.parse(init.body).bindings[0].version_id : "";
+  if (init.method === "POST") appendFileSync(${JSON.stringify(log)}, kind + " " + worker + inherited + "\\n");
   let result;
   if (kind === "deployments" && init.method === "POST") current[worker] = JSON.parse(init.body).versions[0].version_id;
   else if (kind === "deployments") result = { deployments: [{ versions: [{ version_id: current[worker] || "before" }] }] };
   else if (init.method === "POST") result = { id: "uploaded" };
+  else if (!id) result = { items: [{ id: ${JSON.stringify(newest)} }] };
   else result = { annotations: { "workers/commit_sha": live[worker] },
     resources: { script_runtime: { compatibility_date: "2025-09-01" }, bindings: [{ name: "AI", type: "ai" }] } };
   return Response.json({ success: true, result });
@@ -76,6 +78,12 @@ test("a deploy ignores the checks of the deploy buttons themselves", () => {
     { checks: [ci, button(null), button("failure")] });
   assert.equal(code, 0, error);
   assert.equal(calls, "versions blastoinc-dev-core-safety\ndeployments blastoinc-dev-core-safety\n");
+});
+
+test("settings and secrets come from the live version, also after a rollback", () => {
+  const { code, error, calls } = release(["deploy", "core-safety", "dev", "--sha", next], { newest: "rolled-back" });
+  assert.equal(code, 0, error);
+  assert.equal(calls, "versions blastoinc-dev-core-safety from before\ndeployments blastoinc-dev-core-safety\n");
 });
 
 test("nothing is uploaded when a check, the configuration or dev is not ready", () => {
