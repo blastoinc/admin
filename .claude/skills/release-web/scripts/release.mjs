@@ -150,7 +150,7 @@ async function uploadAssets(worker, root, config) {
     // Cloudflare wants the session token here. The proxy of a cloud session replaces it, which ends in HTTP 401.
     const result = await cf('/assets/upload?base64=true', { method: 'POST', body: form }, session.jwt).catch(error => {
       if (!error.message.includes('HTTP 401')) throw error
-      fail(`Cloudflare refused the static files of ${worker}. A cloud session cannot upload them because its proxy replaces the upload token. Nothing was deployed. See "Command Center" in SKILL.md.`)
+      fail(`Cloudflare refused the static files of ${worker}. A cloud session cannot upload them because its proxy replaces the upload token. Nothing was deployed. Use the deploy workflow. See "Command Center" in SKILL.md.`)
     })
     if (result?.jwt) out.jwt = result.jwt
   }
