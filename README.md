@@ -98,7 +98,7 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 
 ## Billing & Bundles
 
-Edit Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotions and billing rules from the dashboard. The page includes a live pricing calculator. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
+Edit Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotions and billing rules from the dashboard. The page includes a live pricing calculator. `GET /api/billing/catalog` names the products and bundles for anyone. It includes USD prices only for a trusted backend that sends `BLASTO_INVITE_SERVICE_SECRET`, because pricing is unannounced. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
 
 ## Trust
 

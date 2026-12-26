@@ -54,6 +54,7 @@ import {
   availability,
   available,
   catalog,
+  publicCatalog,
   change,
   normalizeBilling,
   quote,
@@ -413,7 +414,16 @@ async function route(
     return { data: JSON.parse(invoke("capabilities", JSON.stringify({
       plans, products, migrations: version.capabilities,
     }))) };
-  if (operation === "catalog") return { data: catalog(billing) };
+  if (operation === "catalog") {
+    const expected = env.BLASTO_INVITE_SERVICE_SECRET ?? "";
+    const supplied = req.headers.get("X-Blasto-Service-Secret") ||
+      call("auth.bearer", req.headers.get("Authorization") ?? "");
+    const [actual, wanted] = await Promise.all([supplied, expected].map(async (value) =>
+      new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))));
+    const prices = flag("billing.catalogPrices", !!expected.trim(), equal(actual, wanted),
+      req.headers.has("Origin") || req.headers.has("Sec-Fetch-Mode"));
+    return { data: prices ? { ...catalog(billing), prices_included: true } : publicCatalog(billing) };
+  }
   const checkin = operation === "checkin";
   if (checkin || operation === "verify") {
     if (checkin) check(b.license_key, "Invalid input");
