@@ -455,19 +455,26 @@ export class Recovery {
   }
   async route(action: string, b: Body) {
     switch (action) {
-      case "GET /api/migrations/status":
+      case "GET /api/migrations/status": {
+        const migrations = this.history(),
+          components = this.summary(),
+          status = this.kv.get<string>(safeKey) ?? "healthy";
         return {
           ...this.health(),
-          migrations: this.history(),
-          watchdog: {
-            threshold,
-            window_ms: windowMs,
-            components: this.summary(),
-          },
+          migrations,
+          watchdog: { threshold, window_ms: windowMs, components },
           events: this.query(
             "SELECT kind,component,snapshot_id,created_at FROM recovery_events ORDER BY rowid DESC LIMIT 20",
           ),
+          show_history: flag(
+            "recovery.showHistory",
+            this.safe,
+            status,
+            components.some((c) => c.health === "degraded" || c.health === "safe_mode"),
+            migrations.some((m) => m.status !== "applied"),
+          ),
         };
+      }
       case "POST /api/migrations/run":
         return {
           ...version,

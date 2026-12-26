@@ -472,6 +472,8 @@ test(command("recovery.health", ["admin", "3", "true"]) === "safe_mode");
 test(command("recovery.rollout", ["core", "0", "false"]) === "unknown");
 test(command("recovery.loop", ["3", "false"]) === "true");
 test(command("recovery.keys", ["billing", "tenant:a", "owner"]) === "false");
+test(command("recovery.showHistory", ["false", "healthy", "false", "false"]) === "false");
+test(command("recovery.showHistory", ["true", "healthy", "false", "false"]) === "true");
 test(command("mail.text", ["Hi", "Body", ""]) === "Hi\n\nBody\n\nhttps://admin.blasto.dev");
 test(command("mail.html", ["<b>&"]).includes("&lt;b&gt;&amp;") === true);
 

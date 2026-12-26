@@ -138,16 +138,9 @@ Set `CORE_URL` to the trusted Core HTTPS origin without a path in Wrangler varia
 
 You can migrate each setting independently. If `CORE_URL` is unset or empty, Admin uses `BLASTO_CORE_URL`. If `CORE_API_TOKEN` is unset or empty, Admin uses `BLASTO_CORE_TOKEN`.
 
-By default the dashboard uses the bearer's own user and tenant. Only for a service or installation bearer, set `BLASTO_CORE_USER_IDS` to a comma-separated list of authorized Core user IDs to enable the user selector. Leave it unset for personal tokens. Core validates the selected user and isolates each tenant. Approval filters and audit searches operate within that user's visibility.
+By default the dashboard uses the bearer's own user and workspace. Only for a service or installation bearer, set `BLASTO_CORE_USER_IDS` to a comma-separated list of authorized Core user IDs. Leave it unset for personal tokens. Core validates the selected user and isolates each workspace.
 
-Open **Trust & Guardrails** as the Admin owner. The client checks public Core `GET /api/capabilities` for API version `2026-12-22` and `capabilities.trust_guardrails` v1 at `/api/trust`. The owner-only Admin routes under `/api/admin/trust` are listed in the [service contract](../spec/service.blastospec). Missing flags disable the corresponding controls. No Core setup is required for licensing, billing or recovery.
-
-- Review the redacted preview before deciding a pending approval. A dry run simulates the decision without queuing, charging or dispatching the action.
-- Each policy replaces the selected scope's limits. Blank means unlimited and zero freezes immediately. Supply a bot ID to include bot usage. Core tracks UTC windows, alerts at 75% and 90%, and freezes at 100%. For AI limits, configure provider-enforced `BLASTO_AI_MAX_TOKENS` and `BLASTO_AI_MAX_SPEND_USD` bounds on Core.
-- Audit filters and row limits also apply to downloads. Undo submits the original event ID and Core records the inverse event.
-- Grant exact connector scopes for one task. Copy the one-time lease token into secure storage before closing the dialog. Core v1 has no lease list. The dashboard retains lease metadata in memory for the current page and selected user. Verify existing tokens with their original context and a subset of scopes, or revoke by ID.
-- Pause takes effect in Core immediately. Workers observe stopped claims on heartbeat. Review each visible stop. Resuming requires a reason and leaves cancelled work and revoked grants inactive.
-- Blasto Pulse and Blasto Vibe report signals directly to Core. Admin polls the selected view and stop status every 15 seconds while monitoring. Reset each tripped rule for the bot with a reason, then explicitly resume its bot stop.
+Open **Trust** as the Admin owner to go to the Trust screen in Blasto Core. Approvals and emergency stop live there. The owner-only Admin routes under `/api/admin/trust` stay listed in the [service contract](../spec/service.blastospec) for API clients. No Core setup is required for licensing, billing or recovery.
 
 ## Integration checks
 
