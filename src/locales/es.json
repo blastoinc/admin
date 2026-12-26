@@ -665,6 +665,8 @@
   "inviteRevoked": "Invitación revocada",
   "requestApproved": "Solicitud aprobada e invitación creada",
   "requestDeclined": "Solicitud rechazada",
+  "confirmRequest": "¿Eliminar esta solicitud de la lista de espera? Esta acción no se puede deshacer.",
+  "requestDeleted": "Solicitud eliminada de la lista de espera",
   "factorEnabled": "La autenticación de dos factores está activada",
   "factorDisabled": "La autenticación de dos factores está desactivada",
   "PUT /api/admin/billing/tiers": "Condiciones de Equipo y Empresa actualizadas",

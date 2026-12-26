@@ -665,6 +665,8 @@
   "inviteRevoked": "Invite revoked",
   "requestApproved": "Request approved and invite created",
   "requestDeclined": "Request declined",
+  "confirmRequest": "Delete this waitlist entry? This cannot be undone.",
+  "requestDeleted": "Waitlist entry deleted",
   "factorEnabled": "Two-factor authentication is on",
   "factorDisabled": "Two-factor authentication is off",
   "PUT /api/admin/billing/tiers": "Team & Enterprise terms updated",

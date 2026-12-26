@@ -530,9 +530,12 @@ async function render(requestedPage = invitePage) {
       [t("name"), t("email"), t("company"), t("useCase"), t("status"), t("actions")],
       requests.map(r => [
         esc(r.name), esc(r.email), esc(r.company), esc(r.use_case), badge(r.status),
-        r.status === "pending"
-          ? group(btn(t("approveInvite"), "approveSignup:" + r.id, true), btn(t("decline"), "declineSignup:" + r.id, "danger"))
-          : r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" + group(btn(t("copy"), "copySignup")) : "",
+        (r.status !== "pending" && r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" : "") + group(
+          r.status === "pending" && btn(t("approveInvite"), "approveSignup:" + r.id, true),
+          r.status === "pending" && btn(t("decline"), "declineSignup:" + r.id, "danger"),
+          r.status !== "pending" && r.invite_code && btn(t("copy"), "copySignup"),
+          btn(t("delete"), "deleteSignup:" + r.id, "danger"),
+        ),
       ]), t("noRequests"),
     );
   } else if (tab === 9) {
@@ -1336,6 +1339,8 @@ const changes = {
   revokeSignup: (id) => [() => admin("invites/" + id + "/revoke", {}), { message: "inviteRevoked" }],
   approveSignup: (id) => [() => admin("waitlist/" + id + "/approve", {}), { done: inviteSaved }],
   declineSignup: (id) => [() => admin("waitlist/" + id, { status: "declined" }, "PATCH"), { message: "requestDeclined" }],
+  deleteSignup: (id) => confirmed("confirmRequest") &&
+    [() => admin("waitlist/" + id, undefined, "DELETE"), { pending: "deleting", message: "requestDeleted" }],
   snapshot: () => [() => api("recovery/snapshots", {}), { message: "snapshotCreated" }],
   resume: () => [() => api("migrations/run", {}), { message: "writesResumed" }],
   rollback: (id) => confirmed("confirmRollback") &&

@@ -1088,6 +1088,65 @@ test("waitlist alerts once per address and approval is idempotent", async () => 
   assert.equal((await api("admin/outbox")).outbox.filter((mail) => mail.to === "hello@blasto.dev").length, 2);
 });
 
+test("the owner can delete a waitlist entry in any status and the address can join again", async () => {
+  const { api, setup, kv } = client();
+  await setup();
+  const join = async (address) => (await api("waitlist", { name: "Visitor", email: address })).data.request.id;
+  const alerts = async () => (await api("admin/outbox")).outbox.filter((mail) => mail.to === "hello@blasto.dev").length;
+  const statuses = ["pending", "approved", "declined", "archived"];
+  const other = await join("other@example.org");
+  for (const [i, status] of statuses.entries()) {
+    const address = status + "@example.org";
+    const path = (i % 2 ? "v1/" : "") + "admin/waitlist/";
+    const id = await join(address);
+    let invite;
+    if (status === "approved") invite = (await api(path + id + "/approve", {})).data.invite;
+    else if (status !== "pending") await api(path + id, { status }, 200, "PATCH");
+    const entry = (await api("admin/waitlist")).data.requests.find((r) => r.id === id);
+    assert.equal(entry.status, status);
+
+    const audited = (await api("admin/audit")).audit.length;
+    assert.deepEqual((await api(path + id, undefined, 200, "DELETE")).data, { deleted: true });
+    const { audit } = await api("admin/audit");
+    assert.equal(audit.length, audited + 1);
+    assert.equal(audit.filter((row) => row.action === "waitChanged" && JSON.stringify(row).includes(id)).length,
+      status === "pending" ? 1 : 2);
+    assert.deepEqual((await api("admin/waitlist")).data.requests.map((r) => r.id), [other]);
+    for (const key of ["waitlist:" + id, "pending-email:" + address, "waitlist-alerted:" + address])
+      assert.equal(kv.get(key), undefined, key);
+    assert.equal(kv.get("pending-email:other@example.org"), other);
+    assert.equal((await api(path + id, undefined, 404, "DELETE")).error, "Not found");
+    // An issued invite stays valid until the owner revokes it.
+    if (invite) assert.equal((await api("invites/validate", { code: invite.code })).data.valid, true);
+
+    const before = await alerts();
+    const again = await join(address);
+    assert.notEqual(again, id);
+    assert.equal(await alerts(), before + 1);
+    await api(path + again, undefined, 200, "DELETE");
+  }
+});
+
+test("deleting a waitlist entry needs the owner session and a known ID", async () => {
+  const { api, setup, fetch } = client();
+  await setup();
+  const { id } = (await api("waitlist", { name: "Visitor", email })).data.request;
+  for (const prefix of ["", "v1/"]) {
+    const path = prefix + "admin/waitlist/";
+    for (const headers of [{}, { cookie: "blasto_session=unknown" }, serviceHeader]) {
+      const res = await fetch(new Request("https://admin.blasto.dev/api/" + path + id, { method: "DELETE", headers }));
+      assert.equal(res.status, 401);
+    }
+    const audited = (await api("admin/audit")).audit.length;
+    assert.equal((await api(path + "unknown", undefined, 404, "DELETE")).error, "Not found");
+    assert.equal((await api("admin/audit")).audit.length, audited);
+  }
+  await api("auth/logout", {});
+  await api("admin/waitlist/" + id, undefined, 401, "DELETE");
+  await api("auth/login", user);
+  assert.deepEqual((await api("admin/waitlist")).data.requests.map((r) => r.id), [id]);
+});
+
 test("waitlist sends live alerts and preserves failed sends", async () => {
   const sent = [];
   const env = { EMAIL_FROM: "admin@blasto.dev", EMAIL: { async send(message) {

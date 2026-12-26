@@ -96,7 +96,7 @@ test("both catalogs translate every string of the shared components", () => {
 });
 
 /** Runs the signed-in dashboard on stub elements. */
-async function dashboard(session = {}, profile, routes = {}) {
+async function dashboard(session = {}, profile, routes = {}, globals = {}) {
   const elements = {}, ui = blastoUi(), requests = [];
   let theme = "system";
   ui.initTheme = (options) => {
@@ -107,14 +107,15 @@ async function dashboard(session = {}, profile, routes = {}) {
   const document = { documentElement: {}, querySelector: (key) => elements[key] ??= {} };
   const apps = switcherApps({}, new URL("https://admin.blasto.dev/"));
   await runInNewContext(pageScript(renderHtml("en", true, "", apps)), {
-    document, navigator: {}, BlastoUI: ui,
+    document, navigator: {}, BlastoUI: ui, ...globals,
     FormData: class {
       constructor(form) { return Object.entries(form.fields); }
     },
     fetch: async (url, init) => {
       requests.push([init.method, url, init.body]);
-      return { ok: true, json: async () => url === "/api/profile/theme" ? profile
-        : routes[init.method + " " + url] ?? { authenticated: true, tenants: [], licenses: [], ...session } };
+      const route = routes[init.method + " " + url];
+      return { ok: !route?.error, status: route?.error ? 404 : 200, json: async () => url === "/api/profile/theme" ? profile
+        : route ?? { authenticated: true, tenants: [], licenses: [], ...session } };
     },
   });
   return {
@@ -175,6 +176,54 @@ test("invite actions page through results, reset after creation and distinguish 
   await click("tab:7");
   await click("approveSignup:abc");
   assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailSent);
+});
+
+test("every waitlist row can be deleted after confirmation", async () => {
+  const entry = (id, status, extra) => ({ id, status, name: id, email: id + "@example.org", company: "", use_case: "", ...extra });
+  const requests = [
+    entry("a", "pending"), entry("b", "approved", { invite_code: "BLASTO-AAAA-BBBB" }),
+    entry("c", "declined"), entry("d", "archived"),
+  ];
+  const list = "GET /api/admin/waitlist", remove = "DELETE /api/admin/waitlist/a";
+  const routes = { [list]: { data: { requests } }, [remove]: { data: { deleted: true } } };
+  const prompts = [];
+  let agree = false;
+  const page = await dashboard({}, undefined, routes, { confirm: (text) => { prompts.push(text); return agree; } });
+  const deletes = () => page.requests.filter(([method]) => method === "DELETE");
+  await page.click("tab:7");
+  const rows = page.elements["#root"].innerHTML.split("<tr").filter((row) => row.includes("@example.org"));
+  assert.equal(rows.length, 4);
+  for (const [i, { id, status }] of requests.entries()) {
+    assert.match(rows[i], new RegExp('data-act="deleteSignup:' + id + '" class="btn btn-danger">' + catalogs.en.delete));
+    for (const act of ["approveSignup:", "declineSignup:"])
+      assert.equal(rows[i].includes(act + id), status === "pending");
+    assert.equal(rows[i].includes('data-act="copySignup"'), status === "approved");
+    assert.equal(rows[i].includes("<code>BLASTO-AAAA-BBBB</code>"), status === "approved");
+  }
+
+  await page.click("deleteSignup:a");
+  assert.deepEqual(prompts, [catalogs.en.confirmRequest]);
+  assert.equal(deletes().length, 0);
+
+  agree = true;
+  routes[list] = { data: { requests: requests.slice(1) } };
+  await page.click("deleteSignup:a");
+  assert.deepEqual(deletes(), [["DELETE", "/api/admin/waitlist/a", undefined]]);
+  assert.deepEqual(page.requests.at(-1).slice(0, 2), ["GET", "/api/admin/waitlist"]);
+  assert.ok(!page.elements["#root"].innerHTML.includes("deleteSignup:a"));
+  assert.ok(page.ui.calls.some(([, message]) => message === catalogs.en.requestDeleted));
+
+  // A failed delete reports the error and neither claims success nor draws the list again.
+  routes[remove] = { error: "Not found", message: catalogs.en["Not found"] };
+  const run = page.ui.runAction;
+  let result;
+  page.ui.runAction = async (...args) => (result = await run(...args));
+  const seen = page.ui.calls.length, sent = page.requests.length;
+  await page.click("deleteSignup:a");
+  assert.equal(result.ok, false);
+  assert.equal(result.error.message, catalogs.en["Not found"]);
+  assert.ok(!page.ui.calls.slice(seen).some(([, message]) => message === catalogs.en.requestDeleted));
+  assert.equal(page.requests.length, sent + 1);
 });
 
 test("Settings offers the theme control and a local owner keeps the choice in the browser", async () => {
