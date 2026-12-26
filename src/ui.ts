@@ -1576,7 +1576,7 @@ document.onclick = async (e) => {
         });
       };
       if (enable) await perform(button, () => api("auth/totp/setup", {}), { done: open, resetMs: 0 });
-      else openDashboard();
+      else open();
       return;
     }
     if (act === "copy" || act === "key")

@@ -129,6 +129,17 @@ async function dashboard(session = {}, profile, routes = {}, globals = {}) {
   };
 }
 
+test("turning off the second factor asks for a code and never reloads the page", async () => {
+  const { elements, requests, click } = await dashboard({ totp_enabled: true });
+  let shown = 0;
+  elements["#modal"].showModal = () => { shown++; };
+  const before = requests.length;
+  await click("totp");
+  assert.equal(shown, 1);
+  assert.match(elements["#modal"].innerHTML, /<form/);
+  assert.equal(requests.length, before);
+});
+
 test("invite actions page through results, reset after creation and distinguish saved from sent", async () => {
   const first = "/api/admin/invites?page=1&page_size=25";
   const second = "/api/admin/invites?page=2&page_size=25";
