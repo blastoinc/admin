@@ -42,7 +42,7 @@ function client(env = {}, language = "en") {
       new Request("https://admin.blasto.dev/api/" + path, {
         method,
         headers: {
-          ...(path.endsWith("invites/redeem") ? serviceHeader : {}),
+          ...(/(invites\/redeem|billing\/catalog)$/.test(path) ? serviceHeader : {}),
           cookie,
           "Accept-Language": language,
           "Content-Type": "application/json",
@@ -1029,6 +1029,36 @@ test("signup CORS and service-only competing redemptions", async () => {
     post(fetch, "invites/redeem", { code }, { Authorization: "Bearer test-only" })));
   assert.deepEqual(responses.map(r => r.status).sort(), [200, 410]);
   for (const res of responses) assert.equal(res.headers.get(allow), null);
+});
+
+test("the catalog hides prices from everyone but trusted services", async () => {
+  const load = async (app, headers = {}) => {
+    const res = await app.fetch(new Request("https://admin.blasto.dev/api/billing/catalog", { headers }));
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const app = client();
+  const full = await load(app, serviceHeader);
+  assert.equal(full.prices_included, true);
+  assert.equal(full.bundles[2].monthly_cents, 6900);
+  assert.equal((await load(app, { Authorization: "Bearer test-only" })).prices_included, true);
+  const unset = client({ BLASTO_INVITE_SERVICE_SECRET: undefined });
+  for (const shown of [
+    await load(app),
+    await load(app, { "X-Blasto-Service-Secret": "wrong" }),
+    await load(app, { ...serviceHeader, Origin: "https://blasto.dev" }),
+    await load(app, { ...serviceHeader, "Sec-Fetch-Mode": "cors" }),
+    await load(unset),
+    await load(unset, { "X-Blasto-Service-Secret": "" }),
+  ]) {
+    assert.equal(shown.prices_included, false);
+    assert.doesNotMatch(JSON.stringify(shown), /cents|discount|fee|overage/);
+    assert.deepEqual(shown.tiers, {});
+    assert.deepEqual(shown.deals, []);
+    assert.deepEqual(shown.products.map((p) => p.id), full.products.map((p) => p.id));
+    assert.deepEqual(shown.bundles.map((b) => b.products), full.bundles.map((b) => b.products));
+    assert.equal(shown.policy.default_trial_days, 14);
+  }
 });
 
 test("signup limits persist across restarts and aliases", async () => {

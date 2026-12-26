@@ -99,7 +99,7 @@ Set `tier` to `solo`, `team` or `enterprise`. An omitted tier means solo. Team a
 {"tier":"enterprise","seats":25,"setup_tier":"standard"}
 ```
 
-An optional `deal_code` applies one promotion after catalog discounts. Limit it to selected SKUs or bundles, or leave both lists empty. All selected SKUs must qualify. Only active, unexpired, unexhausted public promotions appear in discovery. Operators can quote private promotions.
+An optional `deal_code` applies one promotion after catalog discounts. Limit it to selected SKUs or bundles, or leave both lists empty. All selected SKUs must qualify. Only active, unexpired, unexhausted public promotions appear in the catalog, and only for trusted backends. The public catalog lists no prices or promotions. The website sends `X-Blasto-Service-Secret` with `BLASTO_INVITE_SERVICE_SECRET` to read them. Deploy the website before Admin so Checkout keeps the current prices. Operators can quote private promotions.
 
 | Type | Meaning of value |
 | --- | --- |
