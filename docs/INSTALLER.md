@@ -38,7 +38,8 @@ Optional Cloudflare Turnstile can protect the `/device` email and code forms. Le
 }
 ```
 
-3. Upload the packages first and `release.json` last. The new release is live as soon as `release.json` is replaced.
+3. Sign the description with `npm run sign-release` in the stack installer repository. This adds `signed` to `release.json`. Installed copies update only to a signed release.
+4. Upload the packages first and `release.json` last. The new release is live as soon as `release.json` is replaced.
 
 ```sh
 npx wrangler r2 object put BUCKET_NAME/installer/blasto-core-1.0.0.tgz --remote --file blasto-core-1.0.0.tgz
@@ -60,10 +61,17 @@ Admin does not hand out a registry login. The images must be readable without on
 
 The email must match the tenant in Admin. The newest license that covers every app is used. The address is checked again on each request, so suspending a tenant takes effect at once.
 
+## Updates of installed copies
+
+An installed copy asks `POST /api/v1/installer/updates` for the current release. It sends its own license key and its target, so nobody has to sign in. The answer holds only the release, with the same one hour links. The license must be valid and cover every app, as in the table above. A suspended tenant gets no updates and keeps what is installed.
+
+Admin passes `signed` on without checking it. The installer checks the signature with the public key it was built with, so a changed release or a compromised Admin cannot install other code.
+
 ## Safety
 
 - Device codes last 15 minutes, email codes 10 minutes and five attempts, and access 2 hours. Device codes and email codes work once.
 - Admin stores only hashes of them. They never appear in the outbox, the audit history or logs. A failed email leaves a record without the code.
+- A license key in an update request is never logged or stored. Requests are limited per address.
 - An approved sign-in appears in the audit history as "Installer connected".
 
 The routes, limits and errors are listed in the [service contract](../spec/service.blastospec).

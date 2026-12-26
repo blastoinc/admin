@@ -180,6 +180,39 @@ test("installer answers do not reveal accounts and explain missing plans", async
   assert.equal(await admin.grant(await admin.signIn(visitor), 403), "access_pending");
 });
 
+test("an installed copy gets the current release with its own license", async (t) => {
+  const admin = await service(t);
+  const { license, license_key } = await admin.owner("licenses", { email: customer, plan: "pro" });
+  const updates = (body, status) => admin.call("updates", { license_key, target: "cloudflare", ...body }, status);
+  const { release, ...rest } = await updates();
+  assert.deepEqual(rest, {});
+  assert.equal(release.version, "1.0.0");
+  assert.equal(release.signed, undefined);
+  assert.deepEqual(Object.keys(release.packages).sort(), [...apps].sort());
+  assert.equal((await admin.app.fetch(new Request(release.packages["core-safety"].url))).status, 200);
+  assert.deepEqual((await updates({ target: "on-premise" })).release, { version: "1.0.0", images: description.images });
+
+  // Admin passes the signature on as it was published, and nothing else from the description.
+  const signed = { statement: "{\"version\":\"1.1.0\"}", signature: "c2lnbmF0dXJl" };
+  admin.files.set("installer/release.json",
+    Buffer.from(JSON.stringify({ ...description, version: "1.1.0", signed: { ...signed, note: "x" }, note: "x" })));
+  assert.deepEqual((await updates({ target: "on-premise" })).release, { version: "1.1.0", signed, images: description.images });
+  assert.deepEqual((await admin.grant(await admin.signIn())).release.signed, signed);
+
+  assert.equal(await updates({ target: "other" }, 400), "Expected cloudflare, on-premise");
+  assert.equal(await updates({ license_key: "" }, 400), "Invalid text or missing required field");
+  for (const key of ["wrong", license_key.slice(0, -2) + (license_key.endsWith("AA") ? "BB" : "AA")])
+    assert.equal(await updates({ license_key: key }, 403), "no_license");
+  const small = await admin.owner("licenses", { email: customer, plan: "pro", entitlements: { products: ["pulse"] } });
+  assert.equal(await updates({ license_key: small.license_key }, 403), "plan_incomplete");
+  await admin.owner(`licenses/${license.id}/status`, { status: "revoked" });
+  assert.equal(await updates({}, 403), "no_license");
+  let last;
+  for (let i = 0; i < 40 && last?.status !== 429; i++)
+    last = await admin.fetch("v1/installer/updates", { body: { license_key: "wrong", target: "cloudflare" } });
+  assert.equal(last.status, 429);
+});
+
 test("installer codes are limited, replaceable and expire", async (t) => {
   const admin = await service(t);
   await admin.owner("licenses", { email: customer, plan: "pro" });

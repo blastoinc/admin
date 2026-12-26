@@ -413,16 +413,19 @@ async function route(
       plans, products, migrations: version.capabilities,
     }))) };
   if (operation === "catalog") return { data: catalog(billing) };
+  async function byKey(key: string) {
+    const info = await verifyOffline(key, secret());
+    // The HMAC authenticates the ID. A renewal can outlive the key's embedded expiry.
+    const l = info ? s.get<License>("license:" + info.license_id) : undefined;
+    return l?.license_key === key ? l : undefined;
+  }
   const checkin = operation === "checkin";
   if (checkin || operation === "verify") {
     if (checkin) check(b.license_key, "Invalid input");
     check(b.license_key || b.tenant_id, "Supply license_key or tenant_id");
     let l: License | undefined;
     if (b.license_key !== undefined) {
-      const info = await verifyOffline(str(b.license_key), secret());
-      // The HMAC authenticates the ID. A renewal can outlive the key's embedded expiry.
-      if (info) l = s.get<License>("license:" + info.license_id);
-      if (l?.license_key !== b.license_key) l = undefined;
+      l = await byKey(str(b.license_key));
     } else {
       const matches = licenses().filter((x) => x.tenant_id === b.tenant_id);
       l = matches[Math.max(0, summaries(matches).findIndex((x) => x.valid))];
@@ -518,6 +521,10 @@ async function route(
         const owned = licenses().filter((l) => l.tenant_id === owner.id);
         const states = summaries(owned);
         return { tenant: owner, licenses: owned.filter((_, i) => states[i].valid) };
+      },
+      async licensed(key) {
+        const l = await byKey(key);
+        return l && summaries([l])[0].valid ? l : undefined;
       },
     });
   if (operation === "signup" || group === "invites" || group === "waitlist")

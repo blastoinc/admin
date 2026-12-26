@@ -27,6 +27,8 @@ type Release = {
   version: string;
   packages?: Record<string, { file: string; sha256: string }>;
   images?: Record<string, string>;
+  /** The release as Blasto Inc signed it. The installer checks it, Admin only passes it on. */
+  signed?: { statement: string; signature: string };
 };
 type Context = {
   request: Request;
@@ -41,6 +43,8 @@ type Context = {
   secret: () => string;
   /** The tenant with this email and its valid licenses, newest first. */
   account: (email: string) => { tenant: Tenant; licenses: License[] } | undefined;
+  /** The license with this key while it and its tenant are valid. */
+  licensed: (key: string) => Promise<License | undefined>;
 };
 type Reply =
   | { data: { data: object }; notice?: [string, string, string, string] }
@@ -58,10 +62,10 @@ async function signature(secret: string, file: string, expires: number) {
 async function release(objects: Objects, target: "cloudflare" | "on-premise") {
   const stored = await objects.get("installer/release.json");
   try {
-    const { version, packages, images }: Release = JSON.parse(new TextDecoder().decode(stored!));
+    const { version, packages, images, signed }: Release = JSON.parse(new TextDecoder().decode(stored!));
     rule("installer.release", target, version || "", ...apps.flatMap((id) => target === "cloudflare"
       ? [packages![id].file, packages![id].sha256] : [images![id]]));
-    return { version, packages, images };
+    return { version, packages, images, signed };
   } catch {
     /* A missing or damaged description is reported like an incomplete one. */
   }
@@ -89,6 +93,24 @@ export async function installer(c: Context): Promise<Reply> {
     check(id && device, "INSTALLER_LINK_INVALID", 410);
     return { id, device };
   };
+
+  const covers = ({ entitlements }: License) =>
+    products.every((product) => entitlements.products.includes(product));
+  /** The parts of the current release for one target, with links that work for an hour. */
+  async function offer(target: "cloudflare" | "on-premise", secret: string) {
+    const { version, packages, images, signed } = await release(objects!, target);
+    const expires = Date.now() + seconds("link") * 1000;
+    const link = async (id: string) => {
+      const { file, sha256 } = packages![id];
+      return [id, { sha256, url: origin + "/api/v1/installer/packages/" + file + "?expires=" + expires +
+        "&signature=" + await signature(secret, file, expires) }] as const;
+    };
+    return { version, ...(signed && { signed: { statement: signed.statement, signature: signed.signature } }),
+      ...(target === "cloudflare" ? { packages: Object.fromEntries(await Promise.all(apps.map(link))) }
+        : { images: Object.fromEntries(apps.map((id) => [id, images![id]])) }) };
+  }
+  const answer = (data: object) =>
+    Response.json({ ok: true, api_version: "1", data }, { headers: { "Cache-Control": "no-store" } });
 
   if (action === "POST device") {
     limit("start", c.ip);
@@ -194,28 +216,26 @@ export async function installer(c: Context): Promise<Reply> {
     const target = choice(url.searchParams.get("target"), ["cloudflare", "on-premise"] as const);
     const licenses = c.account(access.email)?.licenses ?? [];
     // Every app checks its own product, so a smaller plan would fail halfway through the install.
-    const license = licenses.find(({ entitlements }) =>
-      products.every((product) => entitlements.products.includes(product)));
+    const license = licenses.find(covers);
     const waiting = !licenses.length && waitlisted(s, access.email).some(({ status }) => status === "pending");
     rule("installer.grant", licenses.length > 0, waiting, !!license);
     check(license, "plan_incomplete", 403);
     const secret = c.secret();
-    return { later: async () => {
-      const { version, packages, images } = await release(objects, target);
-      const expires = Date.now() + seconds("link") * 1000;
-      const link = async (id: string) => {
-        const { file, sha256 } = packages![id];
-        return [id, { sha256, url: origin + "/api/v1/installer/packages/" + file + "?expires=" + expires +
-          "&signature=" + await signature(secret, file, expires) }] as const;
-      };
-      return Response.json({ ok: true, api_version: "1", data: {
-        account: { email: access.email },
-        license: { key: license.license_key, public_key, tenant_id: license.tenant_id, server: origin },
-        release: { version, ...(target === "cloudflare"
-          ? { packages: Object.fromEntries(await Promise.all(apps.map(link))) }
-          : { images: Object.fromEntries(apps.map((id) => [id, images![id]])) }) },
-      } }, { headers: { "Cache-Control": "no-store" } });
-    } };
+    return { later: async () => answer({
+      account: { email: access.email },
+      license: { key: license.license_key, public_key, tenant_id: license.tenant_id, server: origin },
+      release: await offer(target, secret),
+    }) };
+  }
+
+  // An installed copy asks for the current release with its own license, without a browser.
+  if (action === "POST updates") {
+    limit("update", c.ip);
+    const target = choice(b.target, ["cloudflare", "on-premise"] as const);
+    const license = await c.licensed(str(b.license_key, 1, 4096));
+    rule("installer.grant", !!license, false, !!license && covers(license));
+    const secret = c.secret();
+    return { later: async () => answer({ release: await offer(target, secret) }) };
   }
 
   const file = call("installer.file", action);
