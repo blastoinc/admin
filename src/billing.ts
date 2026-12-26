@@ -412,6 +412,23 @@ interface Line {
   worker_packs_cents: number;
   first_year_total_cents: number;
 }
+/** The catalog for anyone. It lists allowed fields, so a new price field stays private. */
+export function publicCatalog(c: Billing) {
+  const { pricing_version, products, bundles, policy } = catalog(c);
+  return {
+    currency: "USD",
+    pricing_version,
+    prices_included: false,
+    tiers: {},
+    products: products.map(({ id, sku, name, description }) => ({ id, sku, name, description })),
+    bundles: bundles.map(({ id, name, products }) => ({ id, name, products })),
+    deals: [],
+    policy: {
+      default_trial_days: policy.default_trial_days,
+      payment_offline_grace_days: policy.payment_offline_grace_days,
+    },
+  };
+}
 export function quote(c: Billing, b: Body) {
   const { products, bundles, policy, tiers } = c;
   const tier = choice(b.tier ?? "solo", ["solo", "team", "enterprise"]),

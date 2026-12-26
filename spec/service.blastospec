@@ -52,7 +52,7 @@
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
       "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",
       "invoices": "blasto/invoices.blasto validates annual commercial invoices, Net terms, transitions, duplicate grants and license changes. src/invoices.ts persists invoice:, license: and audit: atomically through shared KV. Recovery snapshots include invoices and accept older states without them.",
-      "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line. blasto/catalog.blasto holds the default catalog and decides bundle prices, editable ranges, deals, stacking and proration.",
+      "billing": "blasto/billing.blasto computes period, volume and quote for POST /api/admin/billing/quote using Quote, Rate and Setup inputs and returning a Line. blasto/catalog.blasto holds the default catalog and decides bundle prices, editable ranges, deals, stacking, proration and who may read catalog prices.",
       "runtime": "invoke in src/blasto-runtime.ts runs generated/blasto/program.wasm. The Worker imports it through src/blasto-program.ts and src/wasm.d.ts. The Node loader and bundle use scripts/blasto-node.mjs.",
       "verification": "scripts/build-blasto.mjs --check verifies the sources and module against generated/blasto/SHA256SUMS. test/blasto-worker.test.js exercises the bridge and Worker dispatch, and fails when a rule called from TypeScript is missing or a Blasto rule is no longer called."
     },
@@ -407,7 +407,9 @@
           "method": "GET",
           "path": "/api/billing/catalog",
           "auth": "public",
-          "response": ["ok", "api_version", "currency", "pricing_version", "tiers", "products", "bundles", "deals", "policy"]
+          "rule": "Prices are unannounced. Without the service secret, or with an Origin or Sec-Fetch-Mode header, return prices_included false, plan names and descriptions, trial and grace days, and empty tiers and deals. Never return an amount, discount or fee. This is a deliberate exception to retaining public fields.",
+          "prices": {"secret": "BLASTO_INVITE_SERVICE_SECRET", "headers_any": ["X-Blasto-Service-Secret: <secret>", "Authorization: Bearer <secret>"], "reject_headers": ["Origin", "Sec-Fetch-Mode"]},
+          "response": ["ok", "api_version", "currency", "pricing_version", "prices_included", "tiers", "products", "bundles", "deals", "policy"]
         },
         {
           "method": "POST",

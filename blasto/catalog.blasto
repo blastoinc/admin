@@ -193,6 +193,11 @@ export function defaultCatalog(): string {
 "deals":[]}`;
 }
 
+// Prices are unannounced. Only a trusted service may read them, never a browser.
+export function catalogPrices(configured: boolean, matches: boolean, browser: boolean): boolean {
+    return configured && matches && !browser;
+}
+
 export function billingCommand(op: string, a: string[]): Answer {
     if (op === "billing.defaults") { return answer(defaultCatalog()); }
     if (op === "billing.annual") { return answer(period(int(a, 0), true, int(a, 1)).toString()); }
@@ -221,6 +226,7 @@ export function billingCommand(op: string, a: string[]): Answer {
     if (op === "billing.proration") { return answer(proration(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
     if (op === "billing.overage") { return answer(upgradedOverage(a[0], int(a, 1)).toString()); }
     if (op === "billing.legacy") { return answer(legacyBundle(a[0], int(a, 1)).toString()); }
+    if (op === "billing.catalogPrices") { return answer(catalogPrices(flag(a, 0), flag(a, 1), flag(a, 2)).toString()); }
     if (op === "billing.name") { return answer(bundleName(a[0])); }
     return unhandled();
 }
