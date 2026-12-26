@@ -18,7 +18,7 @@ import { installerCommand } from "./installer.blasto";
 import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
 import { trustCommand } from "./trust.blasto";
-import { billingCommand, catalogPrices } from "./catalog.blasto";
+import { billingCommand, catalogPrices, publicFields } from "./catalog.blasto";
 import { freeCommand, freeGrantVerdict, machineAction, machineVerdict, nextTransfer, checkinBind, grantStatus, machineStatus, grantLive, grantLifecycle, hexHash, clientMachine, ipBucket, asnBucket, asnChecked, ownerPlan, freeServiceReady, freeServiceAuth, planName, isFree, gateName, capsJson, cooldownDays, ipLimit, asnLimit } from "./free_premium.blasto";
 
 function accessExample(issued: i64, expiry: i64, due: i64): string {
@@ -507,6 +507,11 @@ test(catalogPrices(true, true, false) === true);
 test(catalogPrices(false, true, false) === false);
 test(catalogPrices(true, false, false) === false);
 test(catalogPrices(true, true, true) === false);
+test(publicFields().includes("default_trial_days") === true);
+test(publicFields().includes("cents") === false);
+test(publicFields().includes("discount") === false);
+test(publicFields().includes("tiers") === false);
+test(publicFields().includes("deals") === false);
 test(command("billing.ordered", ["2", "1"]) === no("The minimum cannot exceed the maximum", 400));
 test(command("billing.seatPrices", ["70800", "5900"]) === yes());
 test(command("billing.change", ["POST", "true"]) === no("Duplicate ID", 409));

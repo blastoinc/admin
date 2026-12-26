@@ -412,21 +412,21 @@ interface Line {
   worker_packs_cents: number;
   first_year_total_cents: number;
 }
-/** The catalog for anyone. It lists allowed fields, so a new price field stays private. */
+/** The catalog for anyone. Blasto lists the visible fields, so a new price field stays private. */
 export function publicCatalog(c: Billing) {
-  const { pricing_version, products, bundles, policy } = catalog(c);
+  const { currency, pricing_version, products, bundles, policy } = catalog(c);
+  const fields = read<Record<"products" | "bundles" | "policy", string[]>>("billing.publicFields");
+  const pick = (row: object, names: string[]) =>
+    Object.fromEntries(Object.entries(row).filter(([name]) => names.includes(name)));
   return {
-    currency: "USD",
+    currency,
     pricing_version,
     prices_included: false,
     tiers: {},
-    products: products.map(({ id, sku, name, description }) => ({ id, sku, name, description })),
-    bundles: bundles.map(({ id, name, products }) => ({ id, name, products })),
+    products: products.map((p) => pick(p, fields.products)),
+    bundles: bundles.map((b) => pick(b, fields.bundles)),
     deals: [],
-    policy: {
-      default_trial_days: policy.default_trial_days,
-      payment_offline_grace_days: policy.payment_offline_grace_days,
-    },
+    policy: pick(policy, fields.policy),
   };
 }
 export function quote(c: Billing, b: Body) {
