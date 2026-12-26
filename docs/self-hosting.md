@@ -54,6 +54,8 @@ Follow [Worker setup](SETUP.md). Run `npm run setup` to select Hyperdrive with M
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
 
+Blasto Free grant, computer and status routes need BLASTO_FREE_SERVICE_SECRET and MACHINE_PEPPER. Call them only from a trusted backend.
+
 Preserve LICENSE_SIGNING_SECRET or the stored HMAC secret. Existing keys and /api/licenses/verify keep their v1 meaning. Generate a separate Ed25519 pair in a protected environment. These commands write base64 DER to private files.
 
 ```sh
@@ -67,7 +69,7 @@ Set LICENSE_ED25519_PRIVATE_KEY from private.b64 and LICENSE_ED25519_PUBLIC_KEY 
 
 1. POST JSON containing license_key to /api/v1/licenses/checkin. Missing signing configuration returns 503. Invalid or replaced keys must be rejected.
 2. Verify the signed field with verifyManifest and the pinned public key. It contains unpadded base64url JSON and an Ed25519 signature over that encoded segment, separated by a dot. Require the expected tenant and license IDs. Reject invalid signatures and older responses. Use only verified fields for decisions and links.
-3. Call accessState before protected actions. Refresh daily at nextCheckInAt. Only during connectivity loss, permit cached active access for up to LICENSE_OFFLINE_GRACE_HOURS after that deadline (default 72), capped at license expiry. Grace is computed locally. On HTTP 402 LICENSE_SUSPENDED immediately replace cached permission with denial. Keep customer data and renewal access available. Retry after payment. Offline clients learn of revocation on reconnect or lose access at the deadline.
+3. For a Blasto Free license, include machine_hash on check-in so Admin can bind that computer. The signed entitlements include free_premium_caps. Call accessState before protected actions. Refresh daily at nextCheckInAt. Only during connectivity loss, permit cached active access for up to LICENSE_OFFLINE_GRACE_HOURS after that deadline (default 72), capped at license expiry. Grace is computed locally. On HTTP 402 LICENSE_SUSPENDED immediately replace cached permission with denial. Keep customer data and renewal access available. Retry after payment. Offline clients learn of revocation on reconnect or lose access at the deadline.
 4. After confirming non-payment, the owner can POST a status of suspended_unpaid to /api/admin/licenses/:id/status or PATCH /api/admin/tenants/:id for tenant-wide suspension. Expired and revoked licenses retain their reason and yield suspended_unpaid access. After confirmed payment restore the affected status to active. For expired licenses include a future expires_at and distribute the returned replacement key. Restore a separately suspended tenant as well. Check in immediately to resume service.
 
 Payment confirmation is operator-driven. This service does not collect funds or control disconnected products directly. Legacy HMAC verification alone cannot enforce online suspension.

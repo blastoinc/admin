@@ -46,6 +46,7 @@ Business rules live in `blasto/`. TypeScript handles HTTP, storage, crypto, emai
 | `validation.blasto`, `language.blasto` | Input fields, languages, error messages, dates and relative times |
 | `auth.blasto`, `sso.blasto`, `turnstile.blasto`, `limits.blasto` | Owner sign-in, Core sign-in, bot checks and rate limits |
 | `licensing.blasto`, `recovery.blasto` | Plans, license status, check-ins, tenant access, component health and snapshots |
+| `free_premium.blasto` | Blasto Free grants, computer binding, daily limits and signed job caps |
 | `billing.blasto`, `catalog.blasto` | Quotes, default catalog, bundle prices, editable ranges, deals and proration |
 | `signup.blasto`, `invite.blasto`, `pagination.blasto`, `mail.blasto` | Signup codes, waitlist, invite email, list pages and message layout |
 | `installer.blasto`, `trust.blasto`, `switcher.blasto` | Installer sign-in and releases, Trust & Guardrails requests, app switcher |

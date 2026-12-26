@@ -16,6 +16,7 @@ export type Tenant = {
   updated_at: string;
 };
 export const plans = [
+  "free",
   "free_comp",
   "trial",
   "solo",
@@ -24,6 +25,12 @@ export const plans = [
   "enterprise",
 ] as const;
 export type Plan = (typeof plans)[number];
+export type FreePremiumCaps = {
+  daily_jobs: number;
+  burst_jobs_10m: number;
+  max_concurrent_jobs: number;
+  machine_transfer_cooldown_days: number;
+};
 export type Entitlements = {
   products: Product[];
   max_users: number;
@@ -33,6 +40,7 @@ export type Entitlements = {
   storage_gb: number;
   shared_spaces: boolean;
   ai_features: boolean;
+  free_premium_caps?: FreePremiumCaps;
 };
 export const defaults = (plan: Plan) => read<Entitlements>("license.entitlements", plan, ...products);
 export interface Payload {

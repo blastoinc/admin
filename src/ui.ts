@@ -70,6 +70,7 @@ const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {
+    free: t("free"),
     free_comp: t("free_comp"),
     trial: t("trial"),
     solo: t("solo"),
@@ -695,6 +696,7 @@ function issue(mode) {
   const fields =
     '<label>' + t("plan") + '<select name="plan">' +
     Object.entries(names)
+      .filter(([k]) => k !== "free")
       .map(
         ([k, v]) =>
           '<option value="' + k + '" ' + (mode === k ? "selected" : "") + ">" + v + "</option>",

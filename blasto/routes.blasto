@@ -30,6 +30,7 @@ export function capabilities(d: Discovery): string {
     names.push("waitlist");
     names.push("invite_only_signup");
     names.push("installer.sign_in");
+    names.push("free_premium");
     const features = JSON.stringify(names);
     const plans = JSON.stringify(d.plans);
     const products = JSON.stringify(d.products);
@@ -127,7 +128,16 @@ export function openOperation(action: string): string {
     if (action === "GET /api/billing/catalog") { return "catalog"; }
     if (action === "POST /api/v1/licenses/checkin") { return "checkin"; }
     if (action === "POST /api/licenses/verify") { return "verify"; }
-    return action === "POST /api/licenses/redeem" ? "redeem" : "";
+    if (action === "POST /api/licenses/redeem") { return "redeem"; }
+    if (action === "POST /api/v1/free-premium/grant") { return "free.grant"; }
+    if (action === "POST /api/v1/free-premium/machine") { return "free.machine"; }
+    return action === "GET /api/v1/free-premium/status" ? "free.status" : "";
+}
+
+export function freePath(path: string): string {
+    if (path === "/api/v1/free-premium/grant") { return "grant"; }
+    if (path === "/api/v1/free-premium/machine") { return "machine"; }
+    return path === "/api/v1/free-premium/status" ? "status" : "";
 }
 
 /// Name the operation of an API request.
@@ -182,6 +192,7 @@ export function iconApp(path: string): string {
 export function routeCommand(op: string, a: string[]): Answer {
     if (op === "route.resolve") { return answer(JSON.stringify(resolve(a[0], a[1]))); }
     if (op === "route.signup") { return answer(signupPath(a[0])); }
+    if (op === "route.free") { return answer(freePath(a[0])); }
     if (op === "route.versioned") { return answer(versioned(a[0]).toString()); }
     if (op === "route.icon") { return answer(iconApp(a[0])); }
     return unhandled();

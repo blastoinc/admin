@@ -8,6 +8,8 @@
  "migrations":[{"tag":"v1","new_sqlite_classes":["AdminDO"]}]
  // Choose a database with: npm run setup. Without one, all data stays in AdminDO.
  // Required for invite redemption: wrangler secret put BLASTO_INVITE_SERVICE_SECRET
+ // Required for Blasto Free grants: wrangler secret put BLASTO_FREE_SERVICE_SECRET
+ // Required for Blasto Free computer binding: wrangler secret put MACHINE_PEPPER
  // ALLOWED_ORIGINS optionally adds comma-separated origins for waitlist and validation.
  // Optional Cloudflare Email Sending
  // ,"send_email":[{"name":"EMAIL"}]

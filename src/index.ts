@@ -65,6 +65,7 @@ export class AdminDO {
       (fn) => this.state.storage.transactionSync(fn),
       this.recovery,
       (task) => this.state.waitUntil?.(task),
+      (this.database?.storage ?? this.state.storage).sql,
     );
   }
 }

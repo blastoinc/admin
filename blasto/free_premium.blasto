@@ -1,0 +1,138 @@
+import { need, refuse, flag, int, only, unhandled, answer, Answer } from "./command.blasto";
+
+/// Blasto Free is the freemium plan. Caps live here so the bridge never repeats them.
+export function planName(): string { return "free"; }
+
+export function isFree(plan: string): boolean { return plan === planName(); }
+
+export function gateName(): string { return "sms"; }
+
+export function dailyJobs(): i64 { return 50; }
+export function burstJobs(): i64 { return 10; }
+export function concurrentJobs(): i64 { return 2; }
+export function cooldownDays(): i64 { return 90; }
+export function ipLimit(): i64 { return 3; }
+export function asnLimit(): i64 { return 20; }
+
+export function capsJson(): string {
+    return `{"daily_jobs":${dailyJobs()},"burst_jobs_10m":${burstJobs()},"max_concurrent_jobs":${concurrentJobs()},"machine_transfer_cooldown_days":${cooldownDays()}}`;
+}
+
+export function hexHash(value: string): string {
+    const lower = value.trim().toLowerCase();
+    return lower.length === 64 && only(lower, "abcdef0123456789") ? lower : "";
+}
+
+export function clientMachine(value: string): string {
+    const text = value.trim();
+    return text.length >= 1 && text.length <= 256 ? text : "";
+}
+
+export function ipBucket(hash: string, day: string): string { return `ip:${hash}:${day}`; }
+export function asnBucket(asn: string, day: string): string { return `asn:${asn}:${day}`; }
+
+/// Hosting, VPN and datacenter networks share a tighter daily ASN budget.
+export function asnChecked(hosting: boolean, asn: string): boolean {
+    return hosting && asn !== "" && asn !== "0";
+}
+
+export function freeGrantVerdict(
+    emailOk: boolean, phoneOk: boolean, ipOk: boolean, asnOk: boolean,
+    emailTaken: boolean, phoneTaken: boolean, ipCount: i64, asnCount: i64, hosting: boolean
+): string {
+    if (!emailOk || !phoneOk || !ipOk) { return refuse("Invalid input", 400); }
+    if (hosting && !asnOk) { return refuse("Invalid input", 400); }
+    if (emailTaken) { return refuse("FREE_EMAIL_CLAIMED", 409); }
+    if (phoneTaken) { return refuse("FREE_PHONE_CLAIMED", 409); }
+    if (ipCount >= ipLimit()) { return refuse("FREE_IP_VELOCITY", 429); }
+    if (hosting && asnCount >= asnLimit()) { return refuse("FREE_ASN_VELOCITY", 429); }
+    return need(true, "", 200);
+}
+
+export function ownerPlan(plan: string): string {
+    return need(!isFree(plan), "FREE_GRANT_REQUIRED", 400);
+}
+
+export function freeServiceReady(configured: boolean, pepper: boolean, sql: boolean): string {
+    if (!configured) { return refuse("FREE_SERVICE_UNAVAILABLE", 503); }
+    if (!pepper) { return refuse("FREE_PEPPER_UNAVAILABLE", 503); }
+    return need(sql, "FREE_STORAGE_UNAVAILABLE", 503);
+}
+
+export function freeServiceAuth(matches: boolean, browser: boolean): string {
+    return need(matches && !browser, "FREE_SERVICE_UNAUTHORIZED", 401);
+}
+
+/// bind, refresh, transfer, wait, claimed, missing or inactive.
+export function machineAction(
+    found: boolean, active: boolean, bound: string, incoming: string, other: string, lastTransfer: i64, now: i64
+): string {
+    if (!found) { return "missing"; }
+    if (!active) { return "inactive"; }
+    if (incoming === "") { return "invalid"; }
+    if (other !== "" && other !== "self") { return "claimed"; }
+    if (bound === "") { return "bind"; }
+    if (bound === incoming) { return "refresh"; }
+    if (lastTransfer === 0 || now - lastTransfer >= cooldownDays() * 86400000) { return "transfer"; }
+    return "wait";
+}
+
+export function machineVerdict(action: string): string {
+    if (action === "missing") { return refuse("FREE_GRANT_MISSING", 404); }
+    if (action === "inactive") { return refuse("FREE_GRANT_INACTIVE", 409); }
+    if (action === "invalid") { return refuse("Invalid input", 400); }
+    if (action === "claimed") { return refuse("machine_already_claimed", 409); }
+    if (action === "wait") { return refuse("FREE_TRANSFER_WAIT", 409); }
+    return need(action === "bind" || action === "refresh" || action === "transfer", "Invalid input", 400);
+}
+
+export function nextTransfer(lastTransfer: i64, now: i64): i64 {
+    if (lastTransfer === 0) { return 0; }
+    const ready = lastTransfer + cooldownDays() * 86400000;
+    return ready > now ? ready : 0;
+}
+
+export function checkinBind(plan: string, machine: string): boolean {
+    return isFree(plan) && machine !== "";
+}
+
+export function grantStatus(found: boolean, status: string): string {
+    return found ? status : "none";
+}
+
+export function machineStatus(bound: string): string {
+    return bound === "" ? "unbound" : "bound";
+}
+
+export function freeCommand(op: string, a: string[]): Answer {
+    if (op === "free.plan") { return answer(planName()); }
+    if (op === "free.tier") { return answer(isFree(a[0]).toString()); }
+    if (op === "free.gate") { return answer(gateName()); }
+    if (op === "free.caps") { return answer(capsJson()); }
+    if (op === "free.cooldown") { return answer(cooldownDays().toString()); }
+    if (op === "free.ipLimit") { return answer(ipLimit().toString()); }
+    if (op === "free.asnLimit") { return answer(asnLimit().toString()); }
+    if (op === "free.hash") { return answer(hexHash(a[0])); }
+    if (op === "free.machine") { return answer(clientMachine(a[0])); }
+    if (op === "free.ipBucket") { return answer(ipBucket(a[0], a[1])); }
+    if (op === "free.asnBucket") { return answer(asnBucket(a[0], a[1])); }
+    if (op === "free.asnCheck") { return answer(asnChecked(flag(a, 0), a[1]).toString()); }
+    if (op === "free.grant") {
+        return answer(freeGrantVerdict(
+            flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), flag(a, 4), flag(a, 5),
+            int(a, 6), int(a, 7), flag(a, 8)
+        ));
+    }
+    if (op === "free.ownerPlan") { return answer(ownerPlan(a[0])); }
+    if (op === "free.serviceReady") { return answer(freeServiceReady(flag(a, 0), flag(a, 1), flag(a, 2))); }
+    if (op === "free.service") { return answer(freeServiceAuth(flag(a, 0), flag(a, 1))); }
+    if (op === "free.machineAction") {
+        return answer(machineAction(flag(a, 0), flag(a, 1), a[2], a[3], a[4], int(a, 5), int(a, 6)));
+    }
+    if (op === "free.machineVerdict") { return answer(machineVerdict(a[0])); }
+    if (op === "free.nextTransfer") { return answer(nextTransfer(int(a, 0), int(a, 1)).toString()); }
+    if (op === "free.checkin") { return answer(checkinBind(a[0], a[1]).toString()); }
+    if (op === "free.status") { return answer(grantStatus(flag(a, 0), a[1])); }
+    if (op === "free.machineStatus") { return answer(machineStatus(a[0])); }
+    return unhandled();
+}

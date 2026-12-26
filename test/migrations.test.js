@@ -125,11 +125,11 @@ if (DatabaseSync) {
     );
     const engine = new Recovery(storage, [
       ...migrations,
-      { version: 4, name: "next", sql: "CREATE TABLE example(id INTEGER)" },
+      { version: 5, name: "next", sql: "CREATE TABLE example(id INTEGER)" },
     ]);
     await engine.boot();
     assert.equal(engine.health().recovery_status, "snapshot_failed");
-    assert.equal(engine.health().schema_version, 3);
+    assert.equal(engine.health().schema_version, 4);
     assert.equal(storage.kv.get("tenant:new").name, "current");
   });
 
@@ -141,7 +141,7 @@ if (DatabaseSync) {
     steps.push(...migrations);
     const first = engine.route(run, { dry_run: true });
     await assert.rejects(engine.route(run, {}), { status: 423 });
-    assert.deepEqual((await first).pending, [1, 2, 3]);
+    assert.deepEqual((await first).pending, [1, 2, 3, 4]);
     const query = (sql) => storage.sql.exec(sql).toArray();
     assert.equal(
       query("SELECT * FROM sqlite_master WHERE name='snapshot_history'").length,
@@ -154,7 +154,7 @@ if (DatabaseSync) {
     await new Recovery(storage).boot();
     assert.equal(query("SELECT * FROM system_snapshots").length, 1);
     assert.equal(query("SELECT * FROM migration_locks").length, 0);
-    assert.equal((await engine.route(status, {})).migrations.length, 3);
+    assert.equal((await engine.route(status, {})).migrations.length, 4);
     query("UPDATE schema_migrations SET checksum='changed' WHERE version=1");
     await assert.rejects(engine.route(run, { dry_run: true }), /checksum/);
     assert.equal(engine.safe, false);
@@ -167,7 +167,7 @@ if (DatabaseSync) {
     const storage = database(),
       steps = [
         ...migrations,
-        { version: 4, name: "broken", sql: "INVALID SQL" },
+        { version: 5, name: "broken", sql: "INVALID SQL" },
       ];
     storage.kv.put("tenant:a", { name: "A" });
     const engine = new Recovery(storage, steps);
@@ -238,10 +238,10 @@ if (DatabaseSync) {
     kv.put("billing", v1);
     const engine = new Recovery(storage);
     await engine.boot(true);
-    assert.deepEqual((await engine.route(run, { dry_run: true })).pending, [3]);
+    assert.deepEqual((await engine.route(run, { dry_run: true })).pending, [3, 4]);
     assert.deepEqual(kv.get("billing"), v1);
     await engine.boot();
-    assert.equal(engine.health().schema_version, 3);
+    assert.equal(engine.health().schema_version, 4);
     assert.equal(engine.safe, false);
     const v2 = kv.get("billing");
     assert.equal(v2.pricing_version, 2);
@@ -255,7 +255,7 @@ if (DatabaseSync) {
     assert.deepEqual(kv.get("billing"), v2);
     await engine.route(rollback, {});
     assert.deepEqual(kv.get("billing"), v1);
-    assert.equal(engine.health().schema_version, 3);
+    assert.equal(engine.health().schema_version, 4);
   });
   test("pricing v2 leaves installations without stored billing on the defaults", async () => {
     const storage = database();

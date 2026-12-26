@@ -3,8 +3,8 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 21,
-  "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
+  "revision": 22,
+  "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, Blasto Free grants, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
   ],
@@ -17,6 +17,7 @@
     "pulse"
   ],
   "plans": [
+    "free",
     "free_comp",
     "trial",
     "solo",
@@ -46,6 +47,7 @@
       "language": "blasto/language.blasto negotiates Accept-Language, maps errors to catalog keys, and chooses Intl locales, calendar instants and relative time units.",
       "access": "blasto/auth.blasto, blasto/sso.blasto, blasto/turnstile.blasto and blasto/limits.blasto decide owner sign-in, codes and cookies, Core operator access, bot checks and fixed-window rate limits.",
       "licensing": "blasto/licensing.blasto decides plan entitlements, license and manifest status, trial days, payment grace and tenant access. It computes signed check-in metadata, allows five minutes of issue-time skew with strict expiry and grace deadlines, and selects expiry-only renewals that preserve the deployed key. blasto/recovery.blasto decides component health, rollout status and rollback.",
+      "free_premium": "blasto/free_premium.blasto decides Blasto Free grant uniqueness, IP and hosting ASN daily limits, one computer per grant, the 90 day transfer wait, service authentication and the signed free_premium_caps. src/free-premium.ts stores grants, machines and velocity in SQL and hashes client machine values with MACHINE_PEPPER.",
       "signup": "blasto/signup.blasto, blasto/invite.blasto, blasto/pagination.blasto and blasto/mail.blasto decide invite and waitlist states, invite email, list pages and message layout.",
       "installer": "blasto/installer.blasto decides availability, lifetimes, polling, email code attempts, grants, release completeness and package links.",
       "trust": "blasto/trust.blasto holds the option lists and route table, checks query and body fields and gates each operation on Core discovery.",
@@ -226,7 +228,8 @@
         "invite_codes",
         "waitlist",
         "invite_only_signup",
-        "installer.sign_in"
+        "installer.sign_in",
+        "free_premium"
       ],
       "invite_codes": true,
       "waitlist": true,
@@ -411,11 +414,45 @@
           "path": "/api/v1/licenses/checkin",
           "auth": "public",
           "required": ["license_key"],
+          "optional": ["machine_hash"],
           "response": ["signed", "state", "access", "plan", "is_trial", "is_comped", "trial_days_remaining", "entitlements", "issuedAt", "nextCheckInAt", "offlineGraceHours", "renewUrl", "license_id", "tenant_id", "expires_at"],
           "states": ["active", "grace", "suspended_unpaid", "revoked", "expired"],
           "signature": "Ed25519 over base64url JSON, dot, base64url signature",
           "offline_grace_default_hours": 72,
-          "blocked": {"status": 402, "code": "LICENSE_SUSPENDED", "access": "suspended_unpaid"}
+          "blocked": {"status": 402, "code": "LICENSE_SUSPENDED", "access": "suspended_unpaid"},
+          "free_premium_caps": {"daily_jobs": 50, "burst_jobs_10m": 10, "max_concurrent_jobs": 2, "machine_transfer_cooldown_days": 90}
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/free-premium/grant",
+          "auth": "service",
+          "secret": "BLASTO_FREE_SERVICE_SECRET",
+          "headers_any": ["X-Blasto-Service-Secret: <secret>", "Authorization: Bearer <secret>"],
+          "reject_headers": ["Origin", "Sec-Fetch-Mode"],
+          "cors": false,
+          "required": ["email", "email_hash", "phone_hash", "ip_hash"],
+          "optional": ["asn", "hosting", "name", "company"],
+          "response": ["grant", "license", "license_key", "tenant_id"],
+          "limits": {"grants_per_ip_per_day": 3, "grants_per_hosting_asn_per_day": 20},
+          "errors": {"401": "FREE_SERVICE_UNAUTHORIZED", "409": ["FREE_EMAIL_CLAIMED", "FREE_PHONE_CLAIMED"], "429": ["FREE_IP_VELOCITY", "FREE_ASN_VELOCITY"], "503": ["FREE_SERVICE_UNAVAILABLE", "FREE_PEPPER_UNAVAILABLE", "FREE_STORAGE_UNAVAILABLE"]}
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/free-premium/machine",
+          "auth": "service",
+          "secret": "BLASTO_FREE_SERVICE_SECRET",
+          "required": ["machine_hash"],
+          "one_of": ["tenant_id", "license_id"],
+          "response": ["status", "machine_status", "machine_bound", "next_transfer_at", "tenant_id", "license_id", "action"],
+          "errors": {"409": ["machine_already_claimed", "FREE_TRANSFER_WAIT", "FREE_GRANT_INACTIVE"]}
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/free-premium/status",
+          "auth": "service",
+          "secret": "BLASTO_FREE_SERVICE_SECRET",
+          "one_of": ["tenant_id", "license_id"],
+          "response": ["status", "machine_status", "machine_bound", "next_transfer_at", "tenant_id", "license_id", "gate", "caps"]
         },
         {
           "method": "POST",
