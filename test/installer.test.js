@@ -11,7 +11,7 @@ const origin = "https://admin.blasto.dev";
 const customer = "owner@example.com";
 const minute = 60000;
 const real = Date.now;
-const apps = ["admin", "core", "vibe", "bots", "pulse", "command-center"];
+const apps = ["admin", "core", "core-safety", "vibe", "bots", "pulse", "command-center"];
 const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
 const exported = async (format, key) => Buffer.from(await crypto.subtle.exportKey(format, key)).toString("base64");
 const keys = {
@@ -241,8 +241,10 @@ test("installer sign-in needs email, signing keys, storage and a complete releas
   const admin = await service(t);
   await admin.owner("licenses", { email: customer, plan: "pro" });
   const token = await admin.signIn();
-  const { core, ...packages } = description.packages;
-  for (const value of ["{", JSON.stringify({ version: "1.0.0", packages })]) {
+  const without = (id) => JSON.stringify({ version: "1.0.0", ...Object.fromEntries(["packages", "images"].map((kind) =>
+    [kind, { ...description[kind], [id]: undefined }])) });
+  // core-safety is not a licensed product, but the installer cannot set up Core without it.
+  for (const value of ["{", ...apps.map(without)]) {
     admin.files.set("installer/release.json", Buffer.from(value));
     for (const target of ["cloudflare", "on-premise"])
       assert.equal(await admin.grant(token, 503, target), "INSTALLER_RELEASE_UNAVAILABLE");

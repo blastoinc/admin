@@ -292,6 +292,8 @@
         "client": "blastoinc/stack-installer",
         "contract": "docs/INSTALLER.md",
         "flow": "RFC 8628 with an email code",
+        "release_parts": ["admin", "core", "core-safety", "bots", "pulse", "vibe", "command-center"],
+        "release_rule": "installer/release.json is complete for a target only when it has a package or an image for every release part. core-safety is part of every release because the installer puts it in front of Core. It is not a licensed product and never decides plan_incomplete.",
         "page": "/device",
         "requires": ["EMAIL", "EMAIL_FROM", "LICENSE_ED25519_PRIVATE_KEY", "LICENSE_ED25519_PUBLIC_KEY", "OBJECTS"],
         "lifetimes_seconds": {"device_code": 900, "email_code": 600, "access_token": 7200, "package_link": 3600},
