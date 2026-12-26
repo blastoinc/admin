@@ -49,6 +49,15 @@ export const migrations: Migration[] = [
       if (billing && (billing.pricing_version ?? 0) < 2) kv.put("billing", normalizeBilling(billing));
     },
   },
+  {
+    version: 4,
+    name: "Pricing v3 catalog, Free tier and Solo worker entitlement",
+    sql: "CREATE INDEX IF NOT EXISTS billing_pricing_v3 ON schema_migrations(version)",
+    apply(kv) {
+      const billing = kv.get<Partial<Billing>>("billing");
+      if (billing && (billing.pricing_version ?? 0) < 3) kv.put("billing", normalizeBilling(billing));
+    },
+  },
 ];
 const prefixes = ["tenant:", "license:", "invoice:", "code:", "audit:"];
 const safeKey = "recovery:safe";

@@ -1,5 +1,5 @@
 import { bytes } from "./auth.ts";
-import { call, encoded, millis, read } from "./rules.ts";
+import { call, encoded, flag, millis, read } from "./rules.ts";
 import { invoke } from "./blasto-runtime.ts";
 export const day = 86400000;
 export const products = ["core", "vibe", "bots", "pulse", "command-center"] as const;
@@ -16,6 +16,7 @@ export type Tenant = {
   updated_at: string;
 };
 export const plans = [
+  "free",
   "free_comp",
   "trial",
   "solo",
@@ -118,18 +119,22 @@ export function licensePolicy(state: LicenseState) {
     "license.manifest", state.status, state.is_trial, state.is_comped, state.trial_days,
   );
 }
+export function fallbackFree(plan: Plan, status: string) {
+  return flag("license.fallback", plan, status);
+}
 export function describe(p: Payload, state: LicenseState) {
+  const fallback = fallbackFree(p.plan, state.status);
   return {
     ok: true,
     api_version: "1",
     valid: state.valid,
     status: state.status,
-    plan: p.plan,
+    plan: fallback ? "free" : p.plan,
     is_comped: state.is_comped,
     is_trial: state.is_trial,
     trial_days_remaining: state.trial_days < 0 ? null : state.trial_days,
     expires_at: p.expires_at,
-    entitlements: p.entitlements,
+    entitlements: fallback ? defaults("free") : p.entitlements,
     grace_until: null,
     tenant_id: p.tenant_id,
     license_id: p.license_id,

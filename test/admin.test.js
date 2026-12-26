@@ -289,19 +289,23 @@ test("discovery, annual and bundle prices, policy persistence and proration", as
   assert.deepEqual(
     c.bundles.map((b) => [b.monthly_cents, b.annual_cents, b.bundle_discount_pct]),
     [
-      [3900, 37440, 19],
-      [5500, 52800, 19],
-      [6900, 66240, 21],
+      [3500, 33600, 20],
+      [5500, 52800, 14],
+      [6900, 66240, 17],
     ],
   );
-  assert.equal(c.pricing_version, 2);
-  assert.deepEqual(c.tiers.solo, { max_users: 1, included_workers: 2 });
-  assert.equal(c.tiers.team.platform_fee_annual_cents, 47040);
+  assert.equal(c.pricing_version, 3);
+  assert.equal(c.tiers.free.max_users, 1);
+  assert.equal(c.tiers.free.max_projects, 1);
+  assert.equal(c.tiers.free.included_workers, 1);
+  assert.deepEqual(c.tiers.free.products, ["core", "vibe"]);
+  assert.deepEqual(c.tiers.solo, { max_users: 1, included_workers: 3 });
+  assert.equal(c.tiers.team.platform_fee_annual_cents, 27840);
   assert.equal(c.tiers.team.worker_pack_annual_cents, 24000);
   assert.deepEqual(
     c.tiers.team.products.map((p) => [p.id, p.monthly_cents, p.annual_cents]),
     [
-      ["vibe", 2500, 24000],
+      ["vibe", 2000, 19200],
       ["bots", 2900, 27840],
       ["pulse", 1500, 14400],
     ],
@@ -309,8 +313,8 @@ test("discovery, annual and bundle prices, policy persistence and proration", as
   assert.deepEqual(
     c.tiers.team.bundles.map((b) => [b.id, b.monthly_cents, b.annual_cents]),
     [
-      ["builder", 3500, 33600],
-      ["operations", 4500, 43200],
+      ["builder", 3000, 28800],
+      ["operations", 4200, 40320],
       ["complete", 4900, 47040],
     ],
   );
@@ -318,7 +322,7 @@ test("discovery, annual and bundle prices, policy persistence and proration", as
   assert.equal(c.tiers.enterprise.worker_pack_annual_cents, 24000);
   assert.equal(c.policy.allow_promo_stacking_on_bundle_annual, false);
   assert.equal(c.policy.grandfathering_months, 12);
-  assert.equal(c.policy.overage_policy.per_seat_cents, 1500);
+  assert.equal(c.policy.overage_policy.per_seat_cents, 2000);
   assert.equal(c.policy.overage_policy.per_worker_cents, 500);
   assert.equal(c.policy.payment_offline_grace_days, 7);
   assert.equal(c.policy.overage_policy.hard_lock, false);
@@ -327,7 +331,7 @@ test("discovery, annual and bundle prices, policy persistence and proration", as
   await setup();
   const preview = {
     products: ["vibe", "bots"],
-    proration: { current_cents: 2900, remaining_days: 15, period_days: 30 },
+    proration: { current_cents: 2500, remaining_days: 15, period_days: 30 },
   };
   assert.equal(
     (await api("admin/billing/quote", preview)).proration_cents,
@@ -346,7 +350,7 @@ test("discovery, annual and bundle prices, policy persistence and proration", as
     "PUT",
   );
   restart();
-  assert.equal((await catalog()).products[0].annual_cents, 31320);
+  assert.equal((await catalog()).products[0].annual_cents, 27000);
   assert.equal((await catalog()).policy.overage_policy.per_worker_cents, 123);
   assert.equal(
     (await api("admin/billing/quote", preview)).proration_cents,
@@ -374,10 +378,10 @@ test("deals restrict scope, expiry, visibility and usage without consuming previ
   const deals = "admin/billing/deals",
     quote = "admin/billing/quote";
   for (const [type, value, total] of [
-    ["percent_off", 25, 20880],
-    ["fixed_amount_off", 1000, 26840],
-    ["free_months", 2, 23200],
-    ["trial_extension", 7, 27840],
+    ["percent_off", 25, 18000],
+    ["fixed_amount_off", 1000, 23000],
+    ["free_months", 2, 20000],
+    ["trial_extension", 7, 24000],
     ["lifetime_free_comp", 0, 0],
   ]) {
     const { id } = await api(deals, {
@@ -405,7 +409,7 @@ test("deals restrict scope, expiry, visibility and usage without consuming previ
     public: false,
   });
   const body = { bundle_id: "builder", deal_code: "bundle" };
-  assert.equal((await api(quote, body)).total_cents, 1950);
+  assert.equal((await api(quote, body)).total_cents, 1750);
   await api(quote, { ...body, bundle_id: "complete" }, 400);
   assert.equal((await api("billing/catalog")).deals.length, 0);
   for (const patch of [
@@ -467,40 +471,40 @@ test("Team quotes add the platform fee, seats and worker packs", async () => {
   await setup();
   const quote = (body, status) => api("admin/billing/quote", { tier: "team", ...body }, status);
   for (const [bundle_id, seats, total] of [
-    ["complete", 5, 29400],
-    ["complete", 10, 53900],
-    ["complete", 20, 102900],
-    ["builder", 2, 11900],
-    ["operations", 2, 13900],
+    ["complete", 5, 27400],
+    ["complete", 10, 51900],
+    ["complete", 20, 100900],
+    ["builder", 2, 8900],
+    ["operations", 2, 11300],
   ]) {
     const q = await quote({ bundle_id, seats });
     assert.equal(q.total_cents, total);
     assert.equal(q.tier, "team");
     assert.equal(q.seats, seats);
     assert.equal(q.included_workers, seats * 2);
-    assert.equal(q.platform_fee_cents, 4900);
+    assert.equal(q.platform_fee_cents, 2900);
     assert.equal(q.setup_cents, 0);
   }
   const monthly = await quote({ bundle_id: "complete", seats: 5, extra_worker_packs: 1 });
   assert.equal(monthly.worker_packs_cents, 2500);
-  assert.equal(monthly.total_cents, 31900);
+  assert.equal(monthly.total_cents, 29900);
   assert.equal(monthly.included_workers, 15);
   const annual = await quote({
     bundle_id: "complete", seats: 5, extra_worker_packs: 1, interval: "annual",
   });
-  assert.equal(annual.platform_fee_cents, 47040);
+  assert.equal(annual.platform_fee_cents, 27840);
   assert.equal(annual.seat_unit_cents, 47040);
   assert.equal(annual.seats_total_cents, 235200);
   assert.equal(annual.worker_packs_cents, 24000);
-  assert.equal(annual.total_cents, 306240);
-  assert.equal((await quote({ sku: "vibe" })).total_cents, 9900);
-  assert.equal((await quote({ products: ["vibe", "bots"] })).seat_unit_cents, 5400);
+  assert.equal(annual.total_cents, 287040);
+  assert.equal((await quote({ sku: "vibe" })).total_cents, 6900);
+  assert.equal((await quote({ products: ["vibe", "bots"] })).seat_unit_cents, 4900);
   assert.equal(
     (await quote({
       bundle_id: "complete", seats: 5,
       proration: { current_cents: 19400, remaining_days: 15, period_days: 30 },
     })).proration_cents,
-    5000,
+    4000,
   );
   for (const seats of [1, 101, 2.5]) await quote({ sku: "vibe", seats }, 400);
   await quote({ sku: "vibe", extra_worker_packs: -1 }, 400);
@@ -508,7 +512,7 @@ test("Team quotes add the platform fee, seats and worker packs", async () => {
   await quote({ tier: "other", sku: "vibe" }, 400);
   const solo = await api("admin/billing/quote", { sku: "vibe" });
   assert.equal(solo.tier, "solo");
-  assert.equal(solo.total_cents, 2900);
+  assert.equal(solo.total_cents, 2500);
 });
 test("Enterprise quotes enforce annual billing, the floor, volume discounts and setup fees", async () => {
   const { api, setup } = client();
@@ -557,8 +561,8 @@ test("promo codes stack on bundle and annual discounts only with an override", a
   const quote = (body, status) => api("admin/billing/quote", { deal_code: "save", ...body }, status);
   const bundle = { bundle_id: "builder", interval: "annual" };
   const blocked = [
-    [bundle, 33696],
-    [{ ...bundle, tier: "team" }, 102816],
+    [bundle, 30240],
+    [{ ...bundle, tier: "team" }, 76896],
     [{ tier: "enterprise" }, 1593000],
   ];
   for (const [body, total] of blocked) {
@@ -569,8 +573,8 @@ test("promo codes stack on bundle and annual discounts only with an override", a
     await quote({ ...body, override_stacking: "yes" }, 400);
     assert.equal((await quote({ ...body, override_stacking: true })).total_cents, total);
   }
-  assert.equal((await quote({ bundle_id: "builder" })).total_cents, 3510);
-  assert.equal((await quote({ sku: "vibe", interval: "annual" })).total_cents, 25056);
+  assert.equal((await quote({ bundle_id: "builder" })).total_cents, 3150);
+  assert.equal((await quote({ sku: "vibe", interval: "annual" })).total_cents, 21600);
   const allow = (allow_stacking) =>
     api("admin/billing/deals/" + id, { allow_stacking }, 200, "PATCH");
   await allow(true);
@@ -578,7 +582,7 @@ test("promo codes stack on bundle and annual discounts only with an override", a
   await allow(false);
   await quote(bundle, 400);
   await api("admin/billing/policy", { allow_promo_stacking_on_bundle_annual: true }, 200, "PUT");
-  assert.equal((await quote(bundle)).total_cents, 33696);
+  assert.equal((await quote(bundle)).total_cents, 30240);
 });
 const billingV1 = () => ({
   policy: {
@@ -611,21 +615,21 @@ test("stored v1 billing upgrades defaults and preserves customizations", async (
   await setup();
   kv.put("billing", billingV1());
   const c = await api("billing/catalog");
-  assert.equal(c.pricing_version, 2);
+  assert.equal(c.pricing_version, 3);
   assert.deepEqual(
     c.bundles.map((b) => [b.id, b.monthly_cents, b.bundle_discount_pct]),
-    [["builder", 3900, 19], ["operations", 5500, 19], ["complete", 6900, 21], ["pair", 2700, 10]],
+    [["builder", 3500, 20], ["operations", 5500, 14], ["complete", 6900, 17], ["pair", 2700, 10]],
   );
-  assert.deepEqual(c.products.map((p) => p.team_monthly_cents), [2500, 2900, 1500, null]);
+  assert.deepEqual(c.products.map((p) => p.team_monthly_cents), [2000, 2900, 1500, null]);
   assert.deepEqual(c.deals, [{ ...billingV1().deals[0], allow_stacking: false }]);
   assert.equal(c.policy.default_trial_days, 21);
   assert.equal(c.policy.payment_offline_grace_days, 10);
   assert.equal(c.policy.refund_cancellation_policy.new_annual_refund_days, 30);
-  assert.equal(c.policy.overage_policy.per_seat_cents, 1500);
+  assert.equal(c.policy.overage_policy.per_seat_cents, 2000);
   assert.equal(c.policy.overage_policy.per_worker_cents, 500);
   assert.equal(c.policy.grandfathering_months, 12);
   await api("admin/billing/policy", { default_trial_days: 14 }, 200, "PUT");
-  assert.equal(kv.get("billing").pricing_version, 2);
+  assert.equal(kv.get("billing").pricing_version, 3);
 });
 test("v1 normalization leaves customized defaults alone and is idempotent", async () => {
   const { normalizeBilling, initialBilling } = await import("../src/billing.ts");
@@ -634,33 +638,36 @@ test("v1 normalization leaves customized defaults alone and is idempotent", asyn
   v1.policy.overage_policy.per_seat_cents = 700;
   v1.products[1].monthly_cents = 4900; // Affects operations and complete.
   v1.bundles[0].bundle_discount_pct = 12;
-  const v2 = normalizeBilling(v1);
-  assert.equal(v2.policy.overage_policy.per_seat_cents, 700);
-  assert.equal(v2.policy.overage_policy.per_worker_cents, 500);
-  assert.equal(v2.products[1].monthly_cents, 4900);
+  const v3 = normalizeBilling(v1);
+  assert.equal(v3.pricing_version, 3);
+  assert.equal(v3.policy.overage_policy.per_seat_cents, 700);
+  assert.equal(v3.policy.overage_policy.per_worker_cents, 500);
+  assert.equal(v3.products[0].monthly_cents, 2500);
+  assert.equal(v3.products[1].monthly_cents, 4900);
   assert.deepEqual(
-    v2.bundles.map((b) => [b.monthly_cents, b.bundle_discount_pct, b.team_monthly_cents]),
+    v3.bundles.map((b) => [b.monthly_cents, b.bundle_discount_pct, b.team_monthly_cents]),
     [[null, 12, 3500], [null, 15, 4500], [null, 25, 4900], [null, 10, null]],
   );
-  // Values that match an old default stay put once the data is v2.
-  v2.policy.overage_policy.per_seat_cents = 500;
-  assert.deepEqual(normalizeBilling(structuredClone(v2)), v2);
+  // Values that match an old default stay put once the data is v3.
+  v3.policy.overage_policy.per_seat_cents = 500;
+  assert.deepEqual(normalizeBilling(structuredClone(v3)), v3);
 });
 test("Solo licenses issue, redeem and verify alongside existing plans", async () => {
   const secret = "test-only";
   const { api, setup } = client({ LICENSE_SIGNING_SECRET: secret });
   assert.deepEqual((await api("capabilities")).plans, [
-    "free_comp", "trial", "solo", "pro", "team", "enterprise",
+    "free", "free_comp", "trial", "solo", "pro", "team", "enterprise",
   ]);
   await setup();
   const expires_at = new Date(Date.now() + day).toISOString();
-  for (const [plan, users, shared, ai] of [
-    ["free_comp", 1, false, false],
-    ["trial", 5, true, true],
-    ["solo", 1, false, true],
-    ["pro", 5, true, true],
-    ["team", 20, true, true],
-    ["enterprise", 100, true, true],
+  for (const [plan, users, workers, shared, ai] of [
+    ["free", 1, 1, false, true],
+    ["free_comp", 1, 2, false, false],
+    ["trial", 5, 10, true, true],
+    ["solo", 1, 3, false, true],
+    ["pro", 5, 10, true, true],
+    ["team", 20, 40, true, true],
+    ["enterprise", 100, 200, true, true],
   ]) {
     const { license_key } = await api("admin/licenses", { email, plan, expires_at });
     const info = await api("licenses/verify", { license_key });
@@ -670,16 +677,17 @@ test("Solo licenses issue, redeem and verify alongside existing plans", async ()
     const { products, ...limits } = info.entitlements;
     assert.deepEqual(limits, {
       max_users: users,
-      max_workers: 2 * users,
-      max_bots: users,
-      max_projects: 5 * users,
+      max_workers: workers,
+      max_bots: plan === "free" ? 0 : users,
+      max_projects: plan === "free" ? 1 : 5 * users,
       storage_gb: 10 * users,
       shared_spaces: shared,
       ai_features: ai,
     });
+    if (plan === "free") assert.deepEqual(products, ["core", "vibe"]);
     assert.equal(
       info.grace_until && Date.parse(info.grace_until),
-      ["free_comp", "trial"].includes(plan) ? null : Date.parse(expires_at) + 7 * day,
+      ["free", "free_comp", "trial"].includes(plan) ? null : Date.parse(expires_at) + 7 * day,
     );
   }
   const { code } = await api("admin/codes", { plan: "solo" });
@@ -703,11 +711,13 @@ test("discovery, timed grants, offline expiry, and explicit delivery opt-in", as
   });
   assert.equal(l.trial_days_remaining, 30);
   assert.deepEqual(l.entitlements.products, ["core", "vibe", "bots", "pulse", "command-center"]);
-  assert.equal(
-    (await verifyOffline(l.license_key, secret, Date.parse(l.expires_at)))
-      .status,
-    "expired",
-  );
+  const expiredTrial = await verifyOffline(l.license_key, secret, Date.parse(l.expires_at));
+  assert.equal(expiredTrial.status, "expired");
+  assert.equal(expiredTrial.valid, true);
+  assert.equal(expiredTrial.plan, "free");
+  assert.deepEqual(expiredTrial.entitlements.products, ["core", "vibe"]);
+  assert.equal(expiredTrial.entitlements.max_projects, 1);
+  assert.equal(expiredTrial.entitlements.max_workers, 1);
   await api("admin/licenses/" + l.id + "/extend", {
     days: 14,
     send_email: false,

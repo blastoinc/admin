@@ -83,6 +83,19 @@ type Product = {
   description: string;
 };
 type Tiers = {
+  free: {
+    monthly_cents: number;
+    annual_cents: number;
+    max_users: number;
+    max_workspaces: number;
+    max_projects: number;
+    included_workers: number;
+    products: string[];
+    evaluation_days: number;
+    evaluation_products: string[];
+    byok: boolean;
+    self_hosted: boolean;
+  };
   solo: { max_users: number; included_workers: number };
   team: {
     min_seats: number;
@@ -139,7 +152,9 @@ function integers<T extends object>(group: string, old: T, input: Body): T {
   return next as T;
 }
 export function updateTiers(old: Tiers, b: Body): Tiers {
-  check(b.team !== undefined || b.enterprise !== undefined);
+  check(b.free !== undefined || b.solo !== undefined || b.team !== undefined || b.enterprise !== undefined);
+  const free = integers("free", old.free, object(b.free ?? {}));
+  const solo = integers("solo", old.solo, object(b.solo ?? {}));
   const team = integers("team", old.team, object(b.team ?? {}));
   rule("billing.ordered", team.min_seats, team.max_seats);
   const { setup_fees, monthly_equivalent_cents, ...fields } = object(b.enterprise ?? {});
@@ -160,7 +175,7 @@ export function updateTiers(old: Tiers, b: Body): Tiers {
     custom: integers("custom", fees.custom, object(custom ?? {})),
   };
   rule("billing.ordered", enterprise.setup_fees.custom.min_cents, enterprise.setup_fees.custom.max_cents);
-  return { ...old, team, enterprise };
+  return { ...old, free, solo, team, enterprise };
 }
 type Limited = Pick<Deal, "active" | "expires_at" | "max_redemptions" | "redemptions_count">;
 /** Which deals or codes can be used now. */
@@ -173,39 +188,38 @@ export function availability(rows: Limited[]) {
   return open;
 }
 export const available = (row: Limited) => availability([row])[0];
-// Upgrades stored v1 data, including data restored from an older snapshot.
-export function normalizeBilling(raw: unknown): Billing {
-  const base = initialBilling();
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
-  const old = raw as Partial<Billing>;
-  if ((old.pricing_version ?? 0) >= 2) return old as Billing;
+function v2Catalog(base: Billing, old: Partial<Billing>): Billing {
   const overage = { ...base.policy.overage_policy, ...old.policy?.overage_policy };
   for (const name of ["per_seat_cents", "per_worker_cents"] as const)
     overage[name] = Number(call("billing.overage", name, overage[name]));
   const products = (old.products ?? base.products).map((p) => ({
     ...p,
     team_monthly_cents:
-      p.team_monthly_cents ?? base.products.find((x) => x.id === p.id)?.team_monthly_cents ?? null,
+      p.team_monthly_cents ??
+      (p.id === "vibe" ? 2500 : p.id === "bots" ? 2900 : p.id === "pulse" ? 1500 : null),
   }));
   // A rounded price only replaces a default whose contents and product prices were never customized.
+  const v2Monthly = (id: string) =>
+    id === "vibe" ? 2900 : id === "bots" ? 3900 : id === "pulse" ? 1900 : undefined;
   const listPrice = (id: string) =>
-    id === "core" ||
-    products.find((x) => x.id === id)?.monthly_cents === base.products.find((x) => x.id === id)?.monthly_cents;
+    id === "core" || products.find((x) => x.id === id)?.monthly_cents === v2Monthly(id);
+  const v2Bundles: Record<string, { monthly: number; team: number; discount: number }> = {
+    builder: { monthly: 3900, team: 3500, discount: 19 },
+    operations: { monthly: 5500, team: 4500, discount: 19 },
+    complete: { monthly: 6900, team: 4900, discount: 21 },
+  };
   const bundles = (old.bundles ?? base.bundles).map((b) => {
-    const known = base.bundles.find(
-      (x) =>
-        x.id === b.id && x.products.length === b.products.length && x.products.every((id) => b.products.includes(id)),
-    );
+    const known = v2Bundles[b.id];
     const row = {
       ...b,
       monthly_cents: b.monthly_cents ?? null,
-      team_monthly_cents: b.team_monthly_cents ?? known?.team_monthly_cents ?? null,
+      team_monthly_cents: b.team_monthly_cents ?? known?.team ?? null,
     };
     return known &&
       row.monthly_cents === null &&
       flag("billing.legacy", b.id, b.bundle_discount_pct ?? -1) &&
       b.products.every(listPrice)
-      ? { ...row, monthly_cents: known.monthly_cents, bundle_discount_pct: known.bundle_discount_pct }
+      ? { ...row, monthly_cents: known.monthly, bundle_discount_pct: known.discount }
       : row;
   });
   return {
@@ -220,11 +234,101 @@ export function normalizeBilling(raw: unknown): Billing {
         ...old.policy?.refund_cancellation_policy,
       },
     },
-    tiers: old.tiers ?? base.tiers,
+    tiers: {
+      ...base.tiers,
+      ...old.tiers,
+      solo: { max_users: 1, included_workers: 2, ...old.tiers?.solo },
+      team: {
+        min_seats: 2, max_seats: 100, platform_fee_monthly_cents: 4900, platform_included_workers: 2,
+        included_workers_per_seat: 2, worker_pack_size: 5, worker_pack_monthly_cents: 2500,
+        ...old.tiers?.team,
+      },
+      enterprise: { ...base.tiers.enterprise, ...old.tiers?.enterprise },
+    },
     products,
     bundles,
     deals: (old.deals ?? []).map((d) => ({ ...d, allow_stacking: d.allow_stacking ?? false })),
   };
+}
+function v3Catalog(base: Billing, old: Billing): Billing {
+  const overage = { ...old.policy.overage_policy };
+  for (const name of ["per_seat_cents", "per_worker_cents"] as const)
+    overage[name] = Number(call("billing.overageV3", name, overage[name]));
+  const products = old.products.map((p) => {
+    const next = base.products.find((x) => x.id === p.id);
+    if (p.id === "vibe" && p.monthly_cents === 2900)
+      return {
+        ...p,
+        monthly_cents: next?.monthly_cents ?? p.monthly_cents,
+        team_monthly_cents: p.team_monthly_cents === 2500 ? next?.team_monthly_cents ?? 2000 : p.team_monthly_cents,
+      };
+    return p;
+  });
+  const v2Price = (id: string) =>
+    id === "builder" ? 3900 : id === "operations" ? 5500 : id === "complete" ? 6900 : undefined;
+  const v2Team = (id: string) =>
+    id === "builder" ? 3500 : id === "operations" ? 4500 : id === "complete" ? 4900 : undefined;
+  const bundles = old.bundles.map((b) => {
+    const known = base.bundles.find(
+      (x) =>
+        x.id === b.id && x.products.length === b.products.length && x.products.every((id) => b.products.includes(id)),
+    );
+    if (!known || !flag("billing.v2", b.id, b.bundle_discount_pct ?? -1)) return b;
+    return {
+      ...b,
+      monthly_cents: b.monthly_cents === v2Price(b.id) ? known.monthly_cents : b.monthly_cents,
+      team_monthly_cents: b.team_monthly_cents === v2Team(b.id) ? known.team_monthly_cents : b.team_monthly_cents,
+      bundle_discount_pct:
+        b.monthly_cents === v2Price(b.id) ? known.bundle_discount_pct : b.bundle_discount_pct,
+    };
+  });
+  const solo = old.tiers?.solo ?? base.tiers.solo;
+  const team = old.tiers?.team ?? base.tiers.team;
+  return {
+    ...old,
+    pricing_version: 3,
+    policy: { ...old.policy, overage_policy: overage },
+    tiers: {
+      free: { ...base.tiers.free, ...old.tiers?.free },
+      solo: {
+        ...solo,
+        included_workers: solo.included_workers === 2 ? 3 : solo.included_workers,
+      },
+      team: {
+        ...team,
+        platform_fee_monthly_cents: team.platform_fee_monthly_cents === 4900 ? 2900 : team.platform_fee_monthly_cents,
+        platform_included_workers: team.platform_included_workers === 2 ? 0 : team.platform_included_workers,
+      },
+      enterprise: old.tiers?.enterprise ?? base.tiers.enterprise,
+    },
+    products,
+    bundles,
+  };
+}
+// Upgrades stored v1 or v2 data, including data restored from an older snapshot.
+export function normalizeBilling(raw: unknown): Billing {
+  const base = initialBilling();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+  const old = raw as Partial<Billing>;
+  const version = old.pricing_version ?? 0;
+  if (version >= 3) {
+    const current = old as Billing;
+    return current.tiers?.free ? current : { ...current, tiers: { ...base.tiers, ...current.tiers, free: base.tiers.free } };
+  }
+  const v2 = version >= 2 ? (old as Billing) : v2Catalog(base, old);
+  return v3Catalog(base, {
+    ...v2,
+    tiers: { ...base.tiers, ...v2.tiers, free: v2.tiers?.free ?? base.tiers.free },
+    policy: {
+      ...base.policy,
+      ...v2.policy,
+      overage_policy: { ...base.policy.overage_policy, ...v2.policy?.overage_policy },
+      refund_cancellation_policy: {
+        ...base.policy.refund_cancellation_policy,
+        ...v2.policy?.refund_cancellation_policy,
+      },
+    },
+  });
 }
 export function change(
   c: Billing,
@@ -382,6 +486,7 @@ export function catalog(c: Billing, admin = false) {
     currency: "USD",
     pricing_version: c.pricing_version,
     tiers: {
+      free: tiers.free,
       solo: tiers.solo,
       team: {
         ...tiers.team,

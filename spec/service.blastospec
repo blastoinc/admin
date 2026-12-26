@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 21,
+  "revision": 22,
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, tenant licenses, redeem codes, the public product catalog and optional Blasto Core Trust & Guardrails.",
   "runtime": [
     "cloudflare-worker", "node", "docker"
@@ -17,6 +17,7 @@
     "pulse"
   ],
   "plans": [
+    "free",
     "free_comp",
     "trial",
     "solo",
@@ -188,12 +189,12 @@
     },
     {
       "id": "billing-dashboard",
-      "rule": "In src/ui.ts, billingPage shows Solo flat and Team per-seat prices with mobile table labels. tierSummary and billingDialog display and edit Team and Enterprise terms. mountCalculator refreshes the itemized quote for each tier using the owner quote endpoint. Preserve calculator inputs on language changes and display localized errors. test/billing-ui.test.js uses pageScript and blastoUi from test/page.js to exercise these controls.",
+      "rule": "In src/ui.ts, billingPage shows Free, Solo and Team per-seat prices with mobile table labels. tierSummary and billingDialog display and edit Free, Solo, Team and Enterprise terms. The license grant form lists free. mountCalculator refreshes the itemized quote for each paid tier using the owner quote endpoint. Preserve calculator inputs on language changes and display localized errors. test/billing-ui.test.js uses pageScript and blastoUi from test/page.js to exercise these controls.",
       "severity": "must"
     },
     {
-      "id": "pricing-v2",
-      "rule": "Keep the catalog and quote API additive: an omitted tier means solo. Reject a promo code on a bundle or Enterprise quote billed annually unless the quote, the deal or the policy allows stacking. Upgrade stored v1 billing without losing custom products, bundles, deals or policy values.",
+      "id": "pricing-v3",
+      "rule": "Keep the catalog and quote API additive: an omitted tier means solo. pricing_version 3 adds the permanent free tier and keeps existing clients working. Reject a promo code on a bundle or Enterprise quote billed annually unless the quote, the deal or the policy allows stacking. Upgrade stored v1 and v2 billing without losing custom products, bundles, deals or policy values. An expired trial stays valid on Free entitlements so Vibe access is not hard-locked.",
       "severity": "must"
     },
     {
@@ -320,16 +321,22 @@
       "billing": {
         "policy_doc": "docs/BILLING_POLICY.md",
         "currency": "USD, integer cents",
-        "pricing_version": 2,
+        "pricing_version": 3,
         "annual_discount_pct": 20,
+        "public_pricing": "unannounced",
+        "free": {
+          "monthly_cents": 0, "max_users": 1, "max_workspaces": 1, "max_projects": 1, "included_workers": 1,
+          "products": ["core", "vibe"], "evaluation_days": 14, "evaluation_products": ["pulse", "bots", "vibe"],
+          "byok": true, "self_hosted": true
+        },
         "solo": {
-          "max_users": 1, "included_workers": 2,
-          "monthly_cents": {"vibe": 2900, "bots": 3900, "pulse": 1900, "builder": 3900, "operations": 5500, "complete": 6900}
+          "max_users": 1, "included_workers": 3,
+          "monthly_cents": {"vibe": 2500, "bots": 3900, "pulse": 1900, "builder": 3500, "operations": 5500, "complete": 6900}
         },
         "team": {
-          "seats": [2, 100], "platform_fee_monthly_cents": 4900, "platform_included_workers": 2, "included_workers_per_seat": 2,
+          "seats": [2, 100], "platform_fee_monthly_cents": 2900, "platform_included_workers": 0, "included_workers_per_seat": 2,
           "worker_pack": {"size": 5, "monthly_cents": 2500, "annual_cents": 24000},
-          "seat_monthly_cents": {"vibe": 2500, "bots": 2900, "pulse": 1500, "builder": 3500, "operations": 4500, "complete": 4900}
+          "seat_monthly_cents": {"vibe": 2000, "bots": 2900, "pulse": 1500, "builder": 3000, "operations": 4200, "complete": 4900}
         },
         "enterprise": {
           "billing_interval": "annual", "included_bundle": "complete", "annual_seat_cents": 70800, "min_seats": 25, "min_annual_cents": 1770000,
@@ -343,9 +350,16 @@
           "blocked": "deal_code with annual billing on a bundle or the enterprise tier", "status": 400,
           "allowed_by": ["quote override_stacking", "deal allow_stacking", "policy allow_promo_stacking_on_bundle_annual"]
         },
-        "policy_defaults": {"default_trial_days": 14, "payment_offline_grace_days": 7, "grandfathering_months": 12, "allow_promo_stacking_on_bundle_annual": false, "overage_policy": {"soft_warning": true, "hard_lock": false, "per_seat_cents": 1500, "per_worker_cents": 500}},
+        "policy_defaults": {"default_trial_days": 14, "payment_offline_grace_days": 7, "grandfathering_months": 12, "allow_promo_stacking_on_bundle_annual": false, "overage_policy": {"soft_warning": true, "hard_lock": false, "per_seat_cents": 2000, "per_worker_cents": 500}},
         "grandfathering": "Recorded policy only. Admin does not collect payments or move customers between prices.",
-        "migration": "Schema version 3 upgrades stored v1 billing in the migration transaction after a snapshot. Readers also normalize v1 data, so restoring an older snapshot keeps working."
+        "trial_expiry": "An expired trial remains valid with free entitlements: 1 user, 1 worker, 1 project, products core and vibe. Data is preserved. Check-in reports plan free and clears expires_at on the signed manifest.",
+        "license_entitlements": {
+          "free": {"max_users": 1, "max_workers": 1, "max_projects": 1, "products": ["core", "vibe"], "shared_spaces": false, "ai_features": true},
+          "solo": {"max_users": 1, "max_workers": 3},
+          "free_comp": "Unchanged operator complimentary grant.",
+          "pro": "Unchanged 5-user scale for existing licenses."
+        },
+        "migration": "Schema version 3 upgrades stored v1 billing and schema version 4 upgrades stored v2 billing in the migration transaction after a snapshot. Readers also normalize older data, so restoring an older snapshot keeps working."
       },
       "app_switcher": {
         "contract": "blastoinc/branding contracts/app-switcher-v1.json",
@@ -595,7 +609,9 @@
           "method": "PUT",
           "path": "/api/admin/billing/tiers",
           "auth": "owner",
-          "body": "Partial update with team, enterprise or both. Omitted fields keep their stored value. Other fields inside team or enterprise return 400.",
+          "body": "Partial update with free, solo, team, enterprise or any combination. Omitted fields keep their stored value. Other fields inside those groups return 400.",
+          "free": ["max_users", "max_workspaces", "max_projects", "included_workers", "evaluation_days"],
+          "solo": ["max_users", "included_workers"],
           "team": ["min_seats", "max_seats", "platform_fee_monthly_cents", "platform_included_workers", "included_workers_per_seat", "worker_pack_size", "worker_pack_monthly_cents"],
           "enterprise": ["annual_seat_cents", "monthly_equivalent_cents", "min_seats", "min_annual_cents", "included_workers_per_seat", "worker_pack_size", "setup_fees.standard.cents", "setup_fees.custom.min_cents", "setup_fees.custom.max_cents"],
           "read_only": ["enterprise.volume_tiers", "enterprise.setup_fees descriptions", "amounts derived from annual_discount_pct"],

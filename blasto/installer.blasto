@@ -34,6 +34,11 @@ export function grantVerdict(licensed: boolean, pending: boolean, complete: bool
     return need(complete, "plan_incomplete", 403);
 }
 
+/// Free and Free-capacity licenses can install Core and Vibe without every paid app.
+export function installComplete(plan: string, allProducts: boolean, core: boolean, vibe: boolean): boolean {
+    return allProducts || plan === "free" || (core && vibe);
+}
+
 export function packageName(file: string): boolean {
     return file.endsWith(".tgz") && only(file.stripSuffix(".tgz"), wordChars() + ".");
 }
@@ -70,6 +75,7 @@ export function installerCommand(op: string, a: string[]): Answer {
     }
     if (op === "installer.challenge") { return answer(challengeUsable(flag(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
     if (op === "installer.grant") { return answer(grantVerdict(flag(a, 0), flag(a, 1), flag(a, 2))); }
+    if (op === "installer.complete") { return answer(installComplete(a[0], flag(a, 1), flag(a, 2), flag(a, 3)).toString()); }
     if (op === "installer.release") {
         return answer(need(releaseComplete(a[0], a[1], a.slice(2, a.length)), "INSTALLER_RELEASE_UNAVAILABLE", 503));
     }

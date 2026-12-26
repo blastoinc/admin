@@ -1,5 +1,5 @@
 import { invoiceCommand } from "./invoices.blasto";
-import { AccessFacts, RenewalFacts, accessState, renewal, LicenseRow, licenseStates, licenseCommand } from "./licensing.blasto";
+import { AccessFacts, RenewalFacts, accessState, renewal, LicenseRow, licenseStates, licenseCommand, entitlements, trialFallback, licensePolicy } from "./licensing.blasto";
 import { Rate, Setup, Quote, Line, quote, period, volume } from "./billing.blasto";
 import { route, health, Discovery, capabilities, routeCommand } from "./routes.blasto";
 import { locale, slug, invite, email, fieldCommand } from "./validation.blasto";
@@ -14,11 +14,11 @@ import { ssoCommand, silentError, autoSso, autoLogin, authorizePrompt, autoMark,
 import { turnstileCommand } from "./turnstile.blasto";
 import { requestCommand } from "./request.blasto";
 import { signupCommand } from "./signup.blasto";
-import { installerCommand } from "./installer.blasto";
+import { installerCommand, installComplete } from "./installer.blasto";
 import { recoveryCommand } from "./recovery.blasto";
 import { mailCommand } from "./mail.blasto";
 import { trustCommand } from "./trust.blasto";
-import { billingCommand } from "./catalog.blasto";
+import { billingCommand, defaultCatalog, upgradedOverageV3, v2Bundle, billingField } from "./catalog.blasto";
 
 function accessExample(issued: i64, expiry: i64, due: i64): string {
     const facts: AccessFacts = {
@@ -48,21 +48,21 @@ function example(tier: string, seats: i64, annual: boolean, packs: i64, setup: s
     const q: Quote = {
         tier: tier, annual: annual, discount: 20, rates: [rate],
         bundleDiscount: 0, enterpriseUnit: 70800, seats: seats, minimum: 25,
-        floor: tier === "enterprise" ? 1770000 : 0, platform: team ? 4900 : 0,
-        baseWorkers: team ? 2 : 0, perSeat: 2, packs: packs,
+        floor: tier === "enterprise" ? 1770000 : 0, platform: team ? 2900 : 0,
+        baseWorkers: team ? 0 : 0, perSeat: 2, packs: packs,
         packSize: 5, packPrice: 2500, setup: fees
     };
     return quote(q);
 }
 
-test(example("team", 5, false, 0, "none").first_year_total_cents === 352800);
-test(period(4900, true, 20) === 47040);
+test(example("team", 5, false, 0, "none").first_year_total_cents === 328800);
+test(period(2900, true, 20) === 27840);
 test(period(1, true, 20) === 10);
 test(example("solo", 1, false, 0, "none").subtotal_cents === 6900);
 test(example("solo", 1, true, 0, "none").subtotal_cents === 66240);
-test(example("team", 3, false, 1, "none").subtotal_cents === 22100);
-test(example("team", 3, true, 1, "none").subtotal_cents === 212160);
-test(example("team", 3, true, 1, "none").total_included_workers === 13);
+test(example("team", 3, false, 1, "none").subtotal_cents === 20100);
+test(example("team", 3, true, 1, "none").subtotal_cents === 192960);
+test(example("team", 3, true, 1, "none").total_included_workers === 11);
 test(example("enterprise", 1, true, 0, "standard").first_year_total_cents === 2520000);
 test(example("enterprise", 25, true, 2, "custom").first_year_total_cents === 3318000);
 test(example("enterprise", 100000, true, 0, "none").subtotal_cents === 5664000000);
@@ -413,12 +413,24 @@ function stateExample(plan: string, status: string, tenant: string, expires: i64
     return licenseStates([row]);
 }
 test(stateExample("trial", "active", "trial", 101) === "[{\"status\":\"active\",\"valid\":true,\"is_trial\":true,\"is_comped\":false,\"trial_days\":1,\"grace\":false}]");
-test(stateExample("trial", "active", "trial", 100) === "[{\"status\":\"expired\",\"valid\":false,\"is_trial\":true,\"is_comped\":false,\"trial_days\":0,\"grace\":false}]");
+test(stateExample("trial", "active", "trial", 100) === "[{\"status\":\"expired\",\"valid\":true,\"is_trial\":true,\"is_comped\":false,\"trial_days\":0,\"grace\":false}]");
 test(stateExample("team", "active", "active", 50) === "[{\"status\":\"expired\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":true}]");
 test(stateExample("team", "active", "suspended_unpaid", 500) === "[{\"status\":\"suspended_unpaid\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
 test(stateExample("solo", "suspended", "revoked", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
 test(stateExample("solo", "active", "", 0) === "[{\"status\":\"revoked\",\"valid\":false,\"is_trial\":false,\"is_comped\":false,\"trial_days\":-1,\"grace\":false}]");
-test(command("license.entitlements", ["solo", "core"]) === "{\"products\":[\"core\"],\"max_users\":1,\"max_workers\":2,\"max_bots\":1,\"max_projects\":5,\"storage_gb\":10,\"shared_spaces\":false,\"ai_features\":true}");
+test(command("license.entitlements", ["solo", "core"]) === "{\"products\":[\"core\"],\"max_users\":1,\"max_workers\":3,\"max_bots\":1,\"max_projects\":5,\"storage_gb\":10,\"shared_spaces\":false,\"ai_features\":true}");
+function freeEntitlements(): string {
+    let products: string[] = [];
+    products.push("core");
+    products.push("vibe");
+    products.push("bots");
+    products.push("pulse");
+    return entitlements("free", products);
+}
+test(freeEntitlements() === "{\"products\":[\"core\",\"vibe\"],\"max_users\":1,\"max_workers\":1,\"max_bots\":0,\"max_projects\":1,\"storage_gb\":10,\"shared_spaces\":false,\"ai_features\":true}");
+test(trialFallback("trial", "expired") === true);
+test(trialFallback("trial", "active") === false);
+test(trialFallback("solo", "expired") === false);
 test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "9", "true"]) === "active");
 test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "10", "true"]) === "grace");
 test(command("license.access", ["active", "active", "0", "false", "0", "10", "1", "3600010", "true"]) === "suspended_unpaid");
@@ -456,6 +468,9 @@ test(command("installer.poll", ["true", "9000", "0", "1", "false", "false"]) ===
 test(command("installer.challenge", ["true", "10", "5", "1"]) === "false");
 test(command("installer.grant", ["false", "true", "false"]) === no("access_pending", 403));
 test(command("installer.grant", ["true", "false", "false"]) === no("plan_incomplete", 403));
+test(installComplete("free", false, true, true) === true);
+test(installComplete("pro", false, false, false) === false);
+test(installComplete("trial", true, true, true) === true);
 test(command("installer.release", ["on-premise", "1", "ghcr.io/a@sha256:b"]) === yes());
 test(command("installer.release", ["cloudflare", "1", "a.tgz", "abc"]) === no("INSTALLER_RELEASE_UNAVAILABLE", 503));
 test(command("installer.file", ["GET packages/core-1.0.tgz"]) === "core-1.0.tgz");
@@ -534,6 +549,11 @@ test(command("billing.contents", ["0"]) === no("Choose two commercial products",
 test(command("billing.contents", ["2"]) === yes());
 test(command("billing.dealLimit", ["percent_off"]) === "100");
 test(command("billing.defaults", [""]).includes("pricing_version") === true);
+test(defaultCatalog().includes("\"pricing_version\":3") === true);
+test(upgradedOverageV3("per_seat_cents", 1500) === 2000);
+test(v2Bundle("builder", 19) === true);
+test(billingField("free", "max_projects", true, 1) === yes());
+test(billingField("solo", "included_workers", true, 3) === yes());
 test(command("billing.interval", ["enterprise", "true", "monthly"]) === no("Enterprise tier is billed annually only", 400));
 test(command("billing.interval", ["enterprise", "true", "annual"]) === yes());
 test(command("billing.monthlySeat", ["5900"]) === "492");
@@ -554,6 +574,7 @@ test(command("language.intl", ["es"]) === "es-ES");
 test(command("language.timeWord", ["en"]) === "at");
 test(command("language.timeWord", ["es"]) === "a las");
 test(command("license.manifest", ["active", "true", "false", "1"]) === "{\"access\":\"active\",\"state\":\"active\",\"is_trial\":true,\"is_comped\":false,\"trial_days_remaining\":1}");
+test(licensePolicy("expired", true, false, 0) === "{\"access\":\"active\",\"state\":\"active\",\"is_trial\":true,\"is_comped\":false,\"trial_days_remaining\":0}");
 test(command("license.manifest", ["suspended", "false", "true", "-1"]) === "{\"access\":\"suspended_unpaid\",\"state\":\"suspended_unpaid\",\"is_trial\":false,\"is_comped\":true,\"trial_days_remaining\":null}");
 test(command("license.renewal", ["active", "true", "true", "101", "100"]) === "update_expiry_only");
 test(command("license.tenantActive", ["active"]) === "true");

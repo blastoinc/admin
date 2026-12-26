@@ -70,7 +70,7 @@ Open `/healthz` and `/api/capabilities` on the local URL, then sign in to try th
 
 ## Operator workflow
 
-Grant a free license, start a trial, or select solo, pro, team or enterprise in the grant form. Use the customer email to create or match a tenant. A free grant has no expiry by default. A trial defaults to 14 days and accepts a custom duration such as 30 days. Extend trials by 14 or 30 days, then distribute the updated key. Expiring Soon counts valid licenses expiring within seven days.
+Grant Blasto Free, a complimentary license, start a trial, or select solo, pro, team or enterprise in the grant form. Use the customer email to create or match a tenant. A Free or complimentary grant has no expiry by default. A trial defaults to 14 days and accepts a custom duration such as 30 days. Extend trials by 14 or 30 days, then distribute the updated key. When a trial expires, the customer keeps their data and returns to Free entitlements. Expiring Soon counts valid licenses expiring within seven days.
 
 For invites, set the redemption limit and optional code expiry separately from the duration of the issued license. A valid redemption creates a signed key and records usage and an audit entry in one transaction. Use Settings for 2FA and email outbox inspection.
 
@@ -96,7 +96,7 @@ Limits also include max_users, max_bots, max_projects, storage_gb and ai_feature
 
 ## Billing & Bundles
 
-Edit Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotions and billing rules from the dashboard. The page includes a live pricing calculator. Check `GET /api/billing/catalog` for the public USD catalog. The [billing policy](docs/BILLING_POLICY.md) describes prices, overages, refunds, grace periods and the operator quote API. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
+Edit Free and Solo limits, Solo and Team per-seat prices, bundles, Team and Enterprise terms, promotions and billing rules from the dashboard. The page includes a live pricing calculator. Check `GET /api/billing/catalog` for the USD catalog (`pricing_version: 3`). The [billing policy](docs/BILLING_POLICY.md) describes the v3 Commercial-Freemium Hybrid catalog, overages, refunds, grace periods and the operator quote API. Public pricing remains unannounced until Chris says otherwise. Blasto Pulse is the real-world problem research tool. All three commercial products run on Blasto Core.
 
 ## Trust & Guardrails
 

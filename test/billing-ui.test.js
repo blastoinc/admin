@@ -186,14 +186,14 @@ test("tier terms update partially, validate, persist and are audited", async () 
   assert.equal(denied.message, es["The minimum cannot exceed the maximum"]);
 });
 
-test("unchanged v2 records keep the default tiers", async () => {
+test("unchanged v3 records keep the default tiers", async () => {
   const { api, kv } = server();
   kv.put("billing", initialBilling());
   assert.deepEqual(normalizeBilling(kv.get("billing")), initialBilling());
   const { tiers, bundles } = await api("billing/catalog");
-  assert.equal(tiers.team.platform_fee_annual_cents, 47040);
+  assert.equal(tiers.team.platform_fee_annual_cents, 27840);
   assert.equal(tiers.enterprise.min_annual_cents, 1770000);
-  assert.deepEqual(bundles.map((b) => b.fixed_monthly_cents), [3900, 5500, 6900]);
+  assert.deepEqual(bundles.map((b) => b.fixed_monthly_cents), [3500, 5500, 6900]);
 });
 
 test("the billing page shows Solo and Team per-seat prices and tier terms", async () => {
@@ -202,16 +202,17 @@ test("the billing page shows Solo and Team per-seat prices and tier terms", asyn
   const html = (await dashboard(backend)).page();
   for (const key of [
     "price.soloMonthly", "price.soloAnnual", "price.teamMonthly", "price.teamAnnual", "tiers.title", "tiers.edit",
+    "free", "tiers.freeProjects", "tiers.soloWorkers",
     "calc.title", "calc.promo", "calc.override",
   ])
     assert.ok(html.includes(en[key]), key);
   const row = (id) => html.split("<tr").find((r) => r.includes(":" + id + '"'));
   for (const [id, solo, monthly, annual] of [
     ["pulse", "$19.00", "$15.00", "$144.00"],
-    ["vibe", "$29.00", "$25.00", "$240.00"],
+    ["vibe", "$25.00", "$20.00", "$192.00"],
     ["bots", "$39.00", "$29.00", "$278.40"],
-    ["builder", "$39.00", "$35.00", "$336.00"],
-    ["operations", "$55.00", "$45.00", "$432.00"],
+    ["builder", "$35.00", "$30.00", "$288.00"],
+    ["operations", "$55.00", "$42.00", "$403.20"],
     ["complete", "$69.00", "$49.00", "$470.40"],
   ]) {
     assert.ok(row(id).includes('data-label="' + en["price.soloMonthly"] + '"><div class="cell">' + solo + '</div>'), id);
@@ -219,7 +220,7 @@ test("the billing page shows Solo and Team per-seat prices and tier terms", asyn
     assert.ok(row(id).includes('<span class="seat-price">' + annual + " /seat/yr</span>"), id);
   }
   for (const text of [
-    "$49.00/mo ($470.40/yr)", "$25.00/mo ($240.00/yr)", "2 to 100", "$59.00 /seat/mo ($708.00 /seat/yr)",
+    "$29.00/mo ($278.40/yr)", "$25.00/mo ($240.00/yr)", "2 to 100", "$59.00 /seat/mo ($708.00 /seat/yr)",
     "25 seats or $17,700.00/yr", "101 to 250 seats: 10%", "501 or more seats: 20%", "$7,500.00",
     "$15,000.00 to $25,000.00",
   ])
@@ -254,15 +255,15 @@ test("saving the bundle dialog keeps fixed prices and clearing one returns to co
     assert.equal(ui.modal.open, false, ui.modal.output.textContent);
   };
   await open();
-  assert.equal(ui.field("monthly_cents").value, "3900");
-  assert.equal(ui.field("team_monthly_cents").value, "3500");
+  assert.equal(ui.field("monthly_cents").value, "3500");
+  assert.equal(ui.field("team_monthly_cents").value, "3000");
   await ui.save();
   assert.deepEqual(stored(), original);
   // The percentage alone does not reset prices that the form still shows.
   await edit({ bundle_discount_pct: "10" });
   assert.deepEqual(stored(), { ...original, bundle_discount_pct: 10 });
   await edit({ monthly_cents: "" });
-  assert.deepEqual([stored().monthly_cents, stored().team_monthly_cents], [null, 3500]);
+  assert.deepEqual([stored().monthly_cents, stored().team_monthly_cents], [null, 3000]);
   // A computed price stays computed: the field is blank, not filled with the resolved amount.
   await open();
   assert.equal(ui.field("monthly_cents").value, "");
@@ -270,14 +271,14 @@ test("saving the bundle dialog keeps fixed prices and clearing one returns to co
   assert.equal(stored().monthly_cents, null);
   await edit({ team_monthly_cents: "" });
   const c = await backend.api("billing/catalog");
-  assert.equal(c.bundles[0].monthly_cents, 4320);
-  assert.equal(c.tiers.team.bundles[0].monthly_cents, 3600);
+  assert.equal(c.bundles[0].monthly_cents, 3960);
+  assert.equal(c.tiers.team.bundles[0].monthly_cents, 3150);
 
   await ui.click("edit:products:vibe");
-  assert.equal(ui.field("team_monthly_cents").value, "2500");
+  assert.equal(ui.field("team_monthly_cents").value, "2000");
   ui.field("team_monthly_cents").value = "";
   await ui.save();
-  assert.equal((await backend.api("billing/catalog")).tiers.team.products[0].monthly_cents, 2900);
+  assert.equal((await backend.api("billing/catalog")).tiers.team.products[0].monthly_cents, 2500);
 
   await ui.click("tiers");
   ui.field("team.platform_fee_monthly_cents").value = "5900";
@@ -305,30 +306,30 @@ test("the calculator itemizes quotes for every tier and shows localized errors",
   };
   let { html, error } = await ui.calculate({});
   assert.equal(error, "");
-  assert.equal(line(html, "tiers.platformFee"), "$49.00/mo");
+  assert.equal(line(html, "tiers.platformFee"), "$29.00/mo");
   assert.equal(line(html, "calc.seatsTotal", { n: 5 }), "$245.00/mo");
   assert.equal(line(html, "calc.workers"), "10");
-  assert.ok(html.includes(en["calc.workersHelp"].replace("{{n}}", "2").replace("{{total}}", "12")));
-  assert.equal(line(html, "calc.effective"), "$58.80 /seat/mo");
-  assert.equal(line(html, "calc.recurring"), "$294.00/mo");
-  assert.equal(line(html, "calc.yearMonthly"), "$3,528.00");
+  assert.ok(html.includes(en["calc.workersHelp"].replace("{{total}}", "10")));
+  assert.equal(line(html, "calc.effective"), "$54.80 /seat/mo");
+  assert.equal(line(html, "calc.recurring"), "$274.00/mo");
+  assert.equal(line(html, "calc.yearMonthly"), "$3,288.00");
 
   ({ html } = await ui.calculate({ interval: "annual", packs: "1" }));
-  assert.equal(line(html, "calc.recurring"), "$3,062.40/yr");
-  assert.equal(line(html, "calc.equivalent"), "$255.20/mo");
-  assert.equal(line(html, "calc.annualSavings"), "$765.60/yr");
-  assert.equal(line(html, "calc.yearAnnual"), "$3,062.40");
+  assert.equal(line(html, "calc.recurring"), "$2,870.40/yr");
+  assert.equal(line(html, "calc.equivalent"), "$239.20/mo");
+  assert.equal(line(html, "calc.annualSavings"), "$717.60/yr");
+  assert.equal(line(html, "calc.yearAnnual"), "$2,870.40");
 
   ({ html, error } = await ui.calculate({ deal_code: "save" }));
   assert.equal(html, "");
   assert.equal(error, en["Promo codes cannot stack on bundle and annual discounts without an override"]);
   ({ html, error } = await ui.calculate({ override: true }));
   assert.equal(error, "");
-  assert.equal(line(html, "calc.promoSavings"), "$306.24");
+  assert.equal(line(html, "calc.promoSavings"), "$287.04");
   // Free months apply once instead of making every payment free.
   ({ html } = await ui.calculate({ interval: "monthly", packs: "0", deal_code: "free" }));
-  assert.equal(line(html, "calc.recurring"), "$294.00/mo");
-  assert.equal(line(html, "calc.yearMonthly"), "$2,940.00");
+  assert.equal(line(html, "calc.recurring"), "$274.00/mo");
+  assert.equal(line(html, "calc.yearMonthly"), "$2,740.00");
 
   ({ html } = await ui.calculate({ deal_code: "", seats: "500" }));
   assert.equal(line(html, "calc.billedSeats"), "100");
@@ -337,7 +338,7 @@ test("the calculator itemizes quotes for every tier and shows localized errors",
   ({ error } = await ui.calculate({ bundle_id: "" }));
   assert.equal(error, en["Choose products"]);
   ({ html } = await ui.calculate({ products: ["vibe", "bots"] }));
-  assert.equal(line(html, "tiers.seatPrice"), "$54.00 /seat/mo");
+  assert.equal(line(html, "tiers.seatPrice"), "$49.00 /seat/mo");
 
   ({ html } = await ui.calculate({ tier: "enterprise", seats: "10", setup_tier: "standard" }));
   assert.match(ui.elements["#calc-fields"].innerHTML, /<option value="monthly" disabled>/);
@@ -356,22 +357,22 @@ test("the calculator itemizes quotes for every tier and shows localized errors",
   ({ html, error } = await ui.calculate({ tier: "solo", bundle_id: "complete" }));
   assert.equal(error, "");
   assert.equal(line(html, "calc.flat"), "$69.00/mo");
-  assert.equal(line(html, "calc.workers"), "2");
+  assert.equal(line(html, "calc.workers"), "3");
 
   await ui.click("quote");
   ui.field("bundle_id").value = "builder";
   await ui.save();
-  assert.ok(ui.elements["#estimate"].textContent.includes("$39.00"));
+  assert.ok(ui.elements["#estimate"].textContent.includes("$35.00"));
 });
 
 test("Team bundles report Team bundle discounts and Complete Bundle is capitalized", async () => {
   const { api, kv } = server();
   const c = await api("billing/catalog");
-  assert.deepEqual(c.bundles.map((b) => b.bundle_discount_pct), [19, 19, 21]);
+  assert.deepEqual(c.bundles.map((b) => b.bundle_discount_pct), [20, 14, 17]);
   assert.deepEqual(c.tiers.team.bundles.map((b) => [b.id, b.bundle_discount_pct]), [
-    ["builder", 13],
-    ["operations", 17],
-    ["complete", 29],
+    ["builder", 14],
+    ["operations", 14],
+    ["complete", 23],
   ]);
   assert.equal(c.bundles.find((b) => b.id === "complete").name, "Complete Bundle");
   assert.equal(c.tiers.team.bundles.find((b) => b.id === "complete").name, "Complete Bundle");

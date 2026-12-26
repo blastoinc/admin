@@ -13,18 +13,35 @@ export interface Entitlements {
 
 /// The included limits of a plan before the owner changes them.
 export function entitlements(plan: string, products: string[]): string {
+    if (plan === "free") {
+        let included: string[] = [];
+        for (const product of products) {
+            if (product === "core" || product === "vibe") { included.push(product); }
+        }
+        const limits: Entitlements = {
+            products: included, max_users: 1, max_workers: 1, max_bots: 0,
+            max_projects: 1, storage_gb: 10, shared_spaces: false, ai_features: true
+        };
+        return JSON.stringify(limits);
+    }
     let scale: i64 = 1;
     if (plan === "trial" || plan === "pro") { scale = 5; }
     if (plan === "team") { scale = 20; }
     if (plan === "enterprise") { scale = 100; }
     let included: string[] = [];
     for (const product of products) { included.push(product); }
+    const workers: i64 = plan === "solo" ? 3 : 2 * scale;
     const limits: Entitlements = {
-        products: included, max_users: scale, max_workers: 2 * scale, max_bots: scale,
+        products: included, max_users: scale, max_workers: workers, max_bots: scale,
         max_projects: 5 * scale, storage_gb: 10 * scale,
         shared_spaces: scale > 1, ai_features: scale > 1 || plan === "solo"
     };
     return JSON.stringify(limits);
+}
+
+/// An expired evaluation returns to Free capacity instead of locking Vibe.
+export function trialFallback(plan: string, status: string): boolean {
+    return plan === "trial" && status === "expired";
 }
 
 /// A license with the status of its tenant. A missing tenant has an empty status.
@@ -63,9 +80,10 @@ export function licenseState(row: LicenseRow): LicenseState {
     const status = effectiveStatus(row);
     const days: i64 = remaining > 0 ? (remaining + 86399999) / 86400000 : 0;
     const paid = ["solo", "team", "enterprise", "pro"].includes(row.plan);
+    const fallback = trialFallback(row.plan, status);
     return {
         status: status,
-        valid: status === "active",
+        valid: status === "active" || fallback,
         is_trial: row.plan === "trial",
         is_comped: row.plan === "free_comp",
         trial_days: row.plan === "trial" && row.expiring ? days : -1,
@@ -85,8 +103,9 @@ export function manifestState(status: string): string {
 }
 
 export function licensePolicy(status: string, trial: boolean, comped: boolean, days: i64): string {
-    const access = status === "active" ? "active" : "suspended_unpaid";
-    const state = manifestState(status);
+    const fallback = trial && status === "expired";
+    const access = status === "active" || fallback ? "active" : "suspended_unpaid";
+    const state = fallback ? "active" : manifestState(status);
     const count = days < 0 ? "null" : `${days}`;
     const metadata = `"is_trial":${trial},"is_comped":${comped},"trial_days_remaining":${count}`;
     return `{"access":"${access}","state":${JSON.stringify(state)},${metadata}}`;
@@ -172,6 +191,7 @@ export function switcherGrant(valid: boolean, status: string): string {
 
 export function licenseCommand(op: string, a: string[]): Answer {
     if (op === "license.entitlements") { return answer(entitlements(a[0], a.slice(1, a.length))); }
+    if (op === "license.fallback") { return answer(trialFallback(a[0], a[1]).toString()); }
     if (op === "license.manifest") { return answer(licensePolicy(a[0], flag(a, 1), flag(a, 2), int(a, 3))); }
     if (op === "license.offline") { return answer(offlineHours(flag(a, 0), int(a, 1))); }
     if (op === "license.access") {

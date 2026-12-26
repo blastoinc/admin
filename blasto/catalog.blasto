@@ -83,6 +83,9 @@ export function billingField(group: string, name: string, whole: boolean, value:
     if (field === "overage.per_seat_cents" || field === "overage.per_worker_cents") { max = 10000000; }
     if (field === "refund.new_annual_refund_days") { max = 365; }
     if (field === "team.min_seats" || field === "team.max_seats" || field === "enterprise.min_seats") { min = 1; max = 100000; }
+    if (field === "free.max_users" || field === "free.max_workspaces" || field === "free.max_projects" || field === "solo.max_users") { min = 1; max = 100000; }
+    if (field === "free.included_workers" || field === "solo.included_workers") { min = 1; max = 1000; }
+    if (field === "free.evaluation_days") { min = 1; max = 3650; }
     if (field === "team.platform_fee_monthly_cents" || field === "team.worker_pack_monthly_cents") { max = 10000000; }
     if (field === "team.platform_included_workers") { max = 1000; }
     if (field === "team.included_workers_per_seat" || field === "enterprise.included_workers_per_seat") { max = 1000; }
@@ -157,10 +160,22 @@ export function upgradedOverage(name: string, value: i64): i64 {
     return name === "per_worker_cents" && value === 200 ? 500 : value;
 }
 
+/// Replace the overage prices of pricing version 2 that were never changed.
+export function upgradedOverageV3(name: string, value: i64): i64 {
+    if (name === "per_seat_cents" && (value === 1500 || value === 500)) { return 2000; }
+    return value;
+}
+
 /// A bundle takes the new list price only when its old default discount was never changed.
 export function legacyBundle(id: string, discount: i64): boolean {
     return (id === "builder" && discount === 10) || (id === "operations" && discount === 15) ||
         (id === "complete" && discount === 25);
+}
+
+/// A v2 bundle takes the v3 list price only when its v2 default discount was never changed.
+export function v2Bundle(id: string, discount: i64): boolean {
+    return (id === "builder" && discount === 19) || (id === "operations" && discount === 19) ||
+        (id === "complete" && discount === 21);
 }
 
 /// Records saved before the rename keep the old default name.
@@ -168,13 +183,16 @@ export function bundleName(name: string): string { return name === "Complete bun
 
 /// The catalog of a new installation, in cents.
 export function defaultCatalog(): string {
-    return `{"pricing_version":2,
+    return `{"pricing_version":3,
 "policy":{"default_trial_days":14,"annual_discount_pct":20,"auto_proration":true,"payment_offline_grace_days":7,
 "allow_promo_stacking_on_bundle_annual":false,"grandfathering_months":12,
-"overage_policy":{"soft_warning":true,"per_seat_cents":1500,"per_worker_cents":500,"hard_lock":false},
+"overage_policy":{"soft_warning":true,"per_seat_cents":2000,"per_worker_cents":500,"hard_lock":false},
 "refund_cancellation_policy":{"cancel_at_period_end":true,"new_annual_refund_days":14}},
-"tiers":{"solo":{"max_users":1,"included_workers":2},
-"team":{"min_seats":2,"max_seats":100,"platform_fee_monthly_cents":4900,"platform_included_workers":2,
+"tiers":{"free":{"monthly_cents":0,"annual_cents":0,"max_users":1,"max_workspaces":1,"max_projects":1,
+"included_workers":1,"products":["core","vibe"],"evaluation_days":14,"evaluation_products":["pulse","bots","vibe"],
+"byok":true,"self_hosted":true},
+"solo":{"max_users":1,"included_workers":3},
+"team":{"min_seats":2,"max_seats":100,"platform_fee_monthly_cents":2900,"platform_included_workers":0,
 "included_workers_per_seat":2,"worker_pack_size":5,"worker_pack_monthly_cents":2500},
 "enterprise":{"billing_interval":"annual","included_bundle":"complete","monthly_equivalent_cents":5900,
 "annual_seat_cents":70800,"min_seats":25,"min_annual_cents":1770000,"included_workers_per_seat":2,"worker_pack_size":5,
@@ -183,13 +201,13 @@ export function defaultCatalog(): string {
 "setup_fees":{"standard":{"cents":750000,"description":"Cloudflare stack install, AI & VCS setup, Core SSO, user import, 2 trainings, 30 days launch support"},
 "custom":{"min_cents":1500000,"max_cents":2500000,"description":"Custom domain/network, Docker/Node hardened deploy, migration, custom guardrails, security review support"}}}},
 "products":[
-{"id":"vibe","name":"Blasto Vibe","monthly_cents":2900,"team_monthly_cents":2500,"annual_discount_pct":null,"description":""},
+{"id":"vibe","name":"Blasto Vibe","monthly_cents":2500,"team_monthly_cents":2000,"annual_discount_pct":null,"description":""},
 {"id":"bots","name":"Blasto Bots","monthly_cents":3900,"team_monthly_cents":2900,"annual_discount_pct":null,"description":""},
 {"id":"pulse","name":"Blasto Pulse","monthly_cents":1900,"team_monthly_cents":1500,"annual_discount_pct":null,"description":"Real-world problem research tool"}],
 "bundles":[
-{"id":"builder","name":"Builder Bundle","products":["pulse","vibe"],"monthly_cents":3900,"team_monthly_cents":3500,"bundle_discount_pct":19},
-{"id":"operations","name":"Operations Bundle","products":["vibe","bots"],"monthly_cents":5500,"team_monthly_cents":4500,"bundle_discount_pct":19},
-{"id":"complete","name":"Complete Bundle","products":["pulse","vibe","bots","core"],"monthly_cents":6900,"team_monthly_cents":4900,"bundle_discount_pct":21}],
+{"id":"builder","name":"Builder Bundle","products":["pulse","vibe"],"monthly_cents":3500,"team_monthly_cents":3000,"bundle_discount_pct":20},
+{"id":"operations","name":"Operations Bundle","products":["vibe","bots"],"monthly_cents":5500,"team_monthly_cents":4200,"bundle_discount_pct":14},
+{"id":"complete","name":"Complete Bundle","products":["pulse","vibe","bots","core"],"monthly_cents":6900,"team_monthly_cents":4900,"bundle_discount_pct":17}],
 "deals":[]}`;
 }
 
@@ -220,7 +238,9 @@ export function billingCommand(op: string, a: string[]): Answer {
     if (op === "billing.trial") { return answer(trialDays(a[0], int(a, 1), int(a, 2)).toString()); }
     if (op === "billing.proration") { return answer(proration(int(a, 0), int(a, 1), int(a, 2), int(a, 3)).toString()); }
     if (op === "billing.overage") { return answer(upgradedOverage(a[0], int(a, 1)).toString()); }
+    if (op === "billing.overageV3") { return answer(upgradedOverageV3(a[0], int(a, 1)).toString()); }
     if (op === "billing.legacy") { return answer(legacyBundle(a[0], int(a, 1)).toString()); }
+    if (op === "billing.v2") { return answer(v2Bundle(a[0], int(a, 1)).toString()); }
     if (op === "billing.name") { return answer(bundleName(a[0])); }
     return unhandled();
 }

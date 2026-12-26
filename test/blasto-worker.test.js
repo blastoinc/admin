@@ -150,12 +150,12 @@ test("Worker serves health, dispatches discovery and requires an owner for quote
   assert.equal((await api(path, team, 401)).locale, "es");
   await api("auth/setup", { username: "owner", password: "test password" });
   const quote = await api(path, team);
-  assert.equal(quote.total_cents, 22100);
+  assert.equal(quote.total_cents, 20100);
   assert.equal(quote.included_workers, 11);
-  assert.equal(quote.total_included_workers, 13);
+  assert.equal(quote.total_included_workers, 11);
   assert.equal(
     (await api(path, { ...team, interval: "annual" })).total_cents,
-    212160,
+    192960,
   );
   const enterprise = await api(path, {
     tier: "enterprise",
@@ -204,7 +204,7 @@ test("license batches keep their order beyond one Blasto call", () => {
   ]);
   const states = licenseStates(rows, now);
   assert.equal(states.length, rows.length);
-  assert.ok(states.every((state, i) => state.valid === (i % 7 > 0 && i % 3 === 2)));
+  assert.ok(states.every((state, i) => state.valid === (i % 7 > 0)));
   const open = availability(rows.map((_, i) => ({
     active: i % 2 === 0, expires_at: null, max_redemptions: i % 5 ? null : 1, redemptions_count: 1,
   })));

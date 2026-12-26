@@ -34,7 +34,9 @@ import {
 import {
   products,
   day,
+  defaults,
   describe,
+  fallbackFree,
   licensePolicy,
   issue,
   licenseStates,
@@ -381,13 +383,14 @@ async function route(
       const [info] = licenseStates([[l, s.get<Tenant>("tenant:" + l.tenant_id)?.status ?? ""]]);
       const hours = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72);
       rule("license.offline", Number.isSafeInteger(hours), hours);
+      const fallback = fallbackFree(l.plan, info.status);
       const manifest: Manifest = {
         license_id: l.id,
         tenant_id: l.tenant_id,
-        plan: l.plan,
-        entitlements: l.entitlements,
+        plan: fallback ? "free" : l.plan,
+        entitlements: fallback ? defaults("free") : l.entitlements,
         ...licensePolicy(info),
-        issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
+        issuedAt: now(), nextCheckInAt: after(1), expires_at: fallback ? null : l.expires_at,
         offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
       };
       const signed = await signManifest(manifest, priv);
@@ -510,7 +513,7 @@ async function route(
   if (operation === "tenants.list") return { data: { tenants: tenants() } };
   if (operation === "licenses.list") {
     const rows = licenses(), states = summaries(rows);
-    return { data: { licenses: rows.map((l, i) => ({ ...l, ...states[i], license_status: l.status })) } };
+    return { data: { licenses: rows.map((l, i) => ({ ...l, ...states[i], plan: l.plan, license_status: l.status })) } };
   }
   if (operation === "codes.list") {
     const rows = all<Invite>("code"), open = availability(rows);

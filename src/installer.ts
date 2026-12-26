@@ -194,8 +194,10 @@ export async function installer(c: Context): Promise<Reply> {
     const target = choice(url.searchParams.get("target"), ["cloudflare", "on-premise"] as const);
     const licenses = c.account(access.email)?.licenses ?? [];
     // Every app checks its own product, so a smaller plan would fail halfway through the install.
-    const license = licenses.find(({ entitlements }) =>
-      products.every((product) => entitlements.products.includes(product)));
+    const license = licenses.find(({ plan, entitlements }) =>
+      flag("installer.complete", plan,
+        products.every((product) => entitlements.products.includes(product)),
+        entitlements.products.includes("core"), entitlements.products.includes("vibe")));
     const waiting = !licenses.length && waitlisted(s, access.email).some(({ status }) => status === "pending");
     rule("installer.grant", licenses.length > 0, waiting, !!license);
     check(license, "plan_incomplete", 403);

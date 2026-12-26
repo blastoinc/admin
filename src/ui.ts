@@ -70,6 +70,7 @@ const bootApps = ${JSON.stringify(apps).replaceAll("<", "\\u003c")};
 ${appSwitcherScript}
 function updateLabels() {
   names = {
+    free: t("free"),
     free_comp: t("free_comp"),
     trial: t("trial"),
     solo: t("solo"),
@@ -802,11 +803,26 @@ const lines = (items) =>
 const perMonth = (cents) => t("price.monthly", { price: money(cents) });
 const perYear = (cents) => t("price.annual", { price: money(cents) });
 function tierSummary() {
-  const { team, enterprise } = billing.tiers,
+  const { free, solo, team, enterprise } = billing.tiers,
     { standard, custom } = enterprise.setup_fees;
   return (
     '<div class="pad row spread"><h2>' + t("tiers.title") + "</h2>" + btn(t("tiers.edit"), "tiers") +
-    '</div><div class="pad split"><div class="box"><h2>' + t("team") + "</h2>" +
+    '</div><div class="pad split"><div class="box"><h2>' + t("free") + "</h2>" +
+    lines([
+      [t("tiers.freePrice"), money(free.monthly_cents)],
+      [t("tiers.freeUsers"), free.max_users],
+      [t("tiers.freeWorkspaces"), free.max_workspaces],
+      [t("tiers.freeProjects"), free.max_projects],
+      [t("tiers.freeWorkers"), free.included_workers],
+      [t("tiers.freeProducts"), free.products.join(", ")],
+      [t("tiers.freeEval"), t("tiers.freeEvalValue", { days: free.evaluation_days })],
+    ]) +
+    '</div><div class="box"><h2>' + t("solo") + "</h2>" +
+    lines([
+      [t("tiers.soloUsers"), solo.max_users],
+      [t("tiers.soloWorkers"), solo.included_workers],
+    ]) +
+    '</div></div><div class="pad split"><div class="box"><h2>' + t("team") + "</h2>" +
     lines([
       [t("tiers.platformFee"), perMonth(team.platform_fee_monthly_cents) + " (" + perYear(team.platform_fee_annual_cents) + ")"],
       [t("tiers.platformWorkers"), team.platform_included_workers],
@@ -1019,7 +1035,7 @@ function calcResults(body, q, monthly) {
   items.push(
     [
       t("calc.workers"), workers,
-      team && t("calc.workersHelp", { n: billing.tiers.team.platform_included_workers, total: q.total_included_workers }),
+      team && t("calc.workersHelp", { total: q.total_included_workers }),
     ],
     [t("calc.effective"), t("price.seatMonthly", { price: money(equivalent / seats) })],
     [t("calc.recurring"), per(recurring), "", true],
@@ -1178,12 +1194,21 @@ function billingDialog(act, kind, id) {
   let fields = "",
     title = "";
   if (act === "tiers") {
-    const { team, enterprise } = billing.tiers,
+    const { free, solo, team, enterprise } = billing.tiers,
       { standard, custom } = enterprise.setup_fees;
     title = t("tiers.edit");
     // Field names are paths in the request body.
     fields =
-      "<p>" + t("tiers.editHelp") + "</p><h3>" + t("team") + "</h3>" +
+      "<p>" + t("tiers.editHelp") + "</p><h3>" + t("free") + "</h3>" +
+      number(t("tiers.freeUsers"), "free.max_users", free.max_users) +
+      number(t("tiers.freeWorkspaces"), "free.max_workspaces", free.max_workspaces) +
+      number(t("tiers.freeProjects"), "free.max_projects", free.max_projects) +
+      number(t("tiers.freeWorkers"), "free.included_workers", free.included_workers) +
+      number(t("tiers.freeEvalDays"), "free.evaluation_days", free.evaluation_days) +
+      "<h3>" + t("solo") + "</h3>" +
+      number(t("tiers.soloUsers"), "solo.max_users", solo.max_users) +
+      number(t("tiers.soloWorkers"), "solo.included_workers", solo.included_workers) +
+      "<h3>" + t("team") + "</h3>" +
       number(t("tiers.platformFeeCents"), "team.platform_fee_monthly_cents", team.platform_fee_monthly_cents) +
       number(t("tiers.platformWorkers"), "team.platform_included_workers", team.platform_included_workers) +
       number(t("tiers.seatWorkers"), "team.included_workers_per_seat", team.included_workers_per_seat) +
