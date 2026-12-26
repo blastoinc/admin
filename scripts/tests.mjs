@@ -10,6 +10,7 @@ import "../test/i18n.test.js";
 import "../test/installer.test.js";
 import "../test/login-ui.test.js";
 import "../test/native.test.js";
+import "../test/release.test.js";
 import "../test/sso.test.js";
 import "../test/turnstile.test.js";
 import "../test/ui.test.js";

@@ -16,6 +16,8 @@ Running this skill authorizes deploying what is on `main`. It does not authorize
 
 Do not run `wrangler deploy` or `npm run deploy` for these Workers. The committed Wrangler files are templates. They lack the live databases, sign-in settings and service links, and Core's file has another Worker name. `scripts/release.mjs` changes only the code and keeps every live setting.
 
+The **Deploy to dev** and **Deploy to production** workflows in GitHub Actions run the same script. See [docs/DEPLOY.md](../../../docs/DEPLOY.md).
+
 ## Before you start
 
 1. Attach `core`, `vibe`, `pulse`, `command-center` and `website` from `blastoinc` with `add_repo` if this session lacks them. They need no clone. `core-safety` is public.

@@ -1,0 +1,130 @@
+name: Deploy backends
+# The jobs behind Deploy to dev and Deploy to production. "plan" checks everything that was asked for before anything is live.
+# "needs" sets the order. A backend waits for the checked ones that it needs and is held back when one of them fails.
+# Never run "wrangler deploy" here. It would drop the live databases, sign-in settings and service links.
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      request:
+        description: The checkboxes and fields of the workflow that was started, as JSON
+        type: string
+        required: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      commands: ${{ steps.plan.outputs.commands }}
+      local_build: ${{ steps.plan.outputs.local_build }}
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - id: plan
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DEPLOY_GITHUB_TOKEN: ${{ secrets.DEPLOY_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REQUEST: ${{ inputs.request }}
+          TARGET: ${{ inputs.target }}
+        run: node .claude/skills/release-web/scripts/release.mjs plan "$TARGET"
+  # The ID of each job below is the name of its backend.
+  core-safety:
+    needs: [plan]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['core-safety'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: &environment
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+    steps: &steps
+      - *checkout
+      - *node
+      # core-safety is public and has no CI bundle, so it is built here without access to the tokens.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.job == 'core-safety' && needs.plan.outputs.local_build
+        with:
+          repository: blastoinc/core-safety
+          ref: ${{ needs.plan.outputs.local_build }}
+          path: core-safety
+          persist-credentials: false
+      - if: github.job == 'core-safety' && needs.plan.outputs.local_build
+        working-directory: core-safety
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npx --yes wrangler@4.176.0 deploy --dry-run --outdir ../bundle
+          rm -f ../bundle/*.map
+      - name: Deploy and check health
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DEPLOY_GITHUB_TOKEN: ${{ secrets.DEPLOY_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          COMMANDS: ${{ needs.plan.outputs.commands }}
+        run: |
+          read -ra command < <(jq -r --arg name "$GITHUB_JOB" '.[$name]' <<< "$COMMANDS")
+          node .claude/skills/release-web/scripts/release.mjs "${command[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+  admin:
+    needs: [plan]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['admin'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
+  core:
+    needs: [plan, core-safety, admin]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['core'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
+  vibe:
+    needs: [plan, core-safety, admin, core]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['vibe'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
+  pulse:
+    needs: [plan, core-safety, admin, core, vibe]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['pulse'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
+  command-center:
+    needs: [plan, core-safety, admin, core]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['command-center'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
+  website:
+    needs: [plan, admin]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['website'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
+  report:
+    needs: [plan, core-safety, admin, core, vibe, pulse, command-center, website]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          COMMANDS: ${{ needs.plan.outputs.commands || '{}' }}
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r --argjson commands "$COMMANDS" 'to_entries[] | select($commands[.key]) | "- **\(.key):** " + {
+            success: "done", failure: "failed", cancelled: "cancelled",
+            skipped: "held back, because a backend that it needs was not deployed" }[.value.result]' <<< "$JOBS" | tee -a "$GITHUB_STEP_SUMMARY"
