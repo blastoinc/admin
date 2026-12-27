@@ -3,11 +3,11 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 26,
+  "revision": 27,
   "deployment": {
     "entrypoints": ["deploy-all-dev-blasto-dev.yml", "deploy-all-prod-blasto-dev.yml"],
     "rules": [
-      "Only manual runs from admin main may deploy. Serialize dev and production and default to a read-only dry run.",
+      "Only manual runs from admin main may deploy. Serialize dev and production. Default every repository checkbox to selected and dry run to enabled. Reject an empty selection.",
       "Pin selected commits and complete all isolated builds and checks before changing traffic. Production promotes dev commits on main. Website publishes main only in production.",
       "Inherit live bindings and compatibility settings. Reject split traffic and unreviewed configuration changes. Never apply migrations during release.",
       "Verify expected health and tail consumers. Restore a failed Worker version only while it remains active. Report each selected service."

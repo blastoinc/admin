@@ -267,13 +267,9 @@ function resolveSha(name, ref) {
 
 function selected(request) {
   const boxes = Object.keys(NEEDS).filter(name => request[name] === true)
-  if (!('services' in request)) return boxes.length ? boxes : fail('Nothing is checked.')
-  if (boxes.length) fail('Use services or checkboxes, never both.')
-  const list = request.services.trim()
-  if (list === 'all') return Object.keys(NEEDS)
-  const names = [...new Set(list.split(',').map(n => n.trim()))]
-  for (const name of names) if (!Object.hasOwn(NEEDS, name)) fail(`Unknown or empty service: ${name}`)
-  return names
+  if ('services' in request) fail('Choose repositories using the checkboxes.')
+  if (!boxes.length) fail('Nothing is checked. Select at least one repository.')
+  return boxes
 }
 
 function checkPromotion(name, sha, dev) {

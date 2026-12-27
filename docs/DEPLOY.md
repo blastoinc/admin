@@ -7,7 +7,7 @@ In Admin → Actions, choose **Run workflow** on Admin’s `main` branch. Both w
 | [Deploy ALL or selected repos → DEV (dev.blasto.dev)](../.github/workflows/deploy-all-dev-blasto-dev.yml) | `main` of each selected repository |
 | [Deploy ALL or selected repos → PRODUCTION (blasto.dev)](../.github/workflows/deploy-all-prod-blasto-dev.yml) | `dev-current` promotes the commit running in dev after verifying it belongs to main |
 
-Use `all` or a comma-separated list in **services**. Valid names are `core-safety`, `admin`, `core`, `vibe`, `bots`, `pulse`, `command-center`, `integrations` and `website`. A single service can use a branch, tag or commit. Production still requires the dev commit on main. The website has no dev site. Dev skips it and production always uses website main, including under the default `dev-current` selection.
+**Every repository starts checked.** Clear the boxes for repositories you want to leave out. Select at least one. For API dispatches, explicitly set every unwanted repository to `false` because omitted inputs default to `true`. A single service can use a branch, tag or commit. Production still requires the dev commit on main. The website has no dev site. Dev skips it and production always uses website main, including under the default `dev-current` selection.
 
 Read the plan and final table. A dry run builds the pinned commits, checks live settings and validates bundles and asset manifests. It makes no Cloudflare writes and never starts website publishing. Uncheck **dry_run** to release. Each run resolves refs again. Both callers share the `deploy` lock. A newer pending run can replace an older pending run.
 

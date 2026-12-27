@@ -89,8 +89,9 @@ globalThis.fetch = async (url, init = {}) => {
   }
 }
 // The page sends every checkbox and field.
+const repos = ["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center", "integrations", "website"];
 const check = (...names) => ({
-  ...Object.fromEntries(["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center", "website"].map((n) => [n, names.includes(n)])),
+  ...Object.fromEntries(repos.map((n) => [n, names.includes(n)])),
   skip_order: false, reviewed: "", version_id: "",
 });
 
@@ -207,7 +208,7 @@ test("icons are uploaded as text, and a file of an unknown type stops the releas
 });
 
 test("all builds eight pinned dev services without prior CI and skips website", () => {
-  const plan = release(["plan", "dev"], { request: { services: " all " }, runs: [] });
+  const plan = release(["plan", "dev"], { request: check(...repos), runs: [] });
   assert.equal(plan.code, 0, plan.error);
   assert.equal(Object.keys(plan.commands).length, 8);
   assert.equal(plan.commands.integrations.sha, next);
@@ -224,9 +225,9 @@ test("all builds eight pinned dev services without prior CI and skips website", 
 test("bad inputs and promotion mismatches stop before writes", () => {
   for (const request of [
     { services: "" }, { services: "other" }, { services: "admin,", ref: "main" },
-    { services: "all", admin: true }, { services: "admin,core", ref: "branch" },
-    { services: "admin", ref: "bad ref" }, { services: "admin", ref: "main" },
-    { services: "website", ref: "tag" },
+    { services: "all", admin: true }, { ...check("admin", "core"), ref: "branch" },
+    { ...check("admin"), ref: "bad ref" }, { ...check("admin"), ref: "main" },
+    { ...check("website"), ref: "tag" },
   ]) {
     const stopped = release(["plan", "prod"], { request });
     assert.equal(stopped.code, 1);
@@ -254,7 +255,7 @@ test("report distinguishes failed jobs, held dependencies, and the dev website",
   const jobs = { plan: { result: "success", outputs: {} }, build: { result: "success" },
     admin: { result: "failure" }, core: { result: "skipped" }, website: { result: "skipped" } };
   const { code, error, summary } = release(["report", "dev"], {
-    request: { services: "admin, core, website" }, env: { RESULTS: JSON.stringify(jobs) },
+    request: check("admin", "core", "website"), env: { RESULTS: JSON.stringify(jobs) },
   });
   assert.equal(code, 0, error);
   assert.match(summary, /admin .*blastoinc-dev-admin .*failed/);
@@ -277,5 +278,15 @@ test("compiled bundles reject maps, source and multiple entry points", () => {
     const stopped = release(["apply", "dev"], { request: { dry_run: false }, bundled: { [filename]: "x" } });
     assert.equal(stopped.code, 1);
     assert.equal(stopped.calls, "");
+  }
+});
+
+test("both deploy forms default every repository and dry run to checked", () => {
+  for (const env of ["dev", "prod"]) {
+    const form = readFileSync(new URL(`../.github/workflows/deploy-all-${env}-blasto-dev.yml`, import.meta.url), "utf8");
+    assert.doesNotMatch(form, /^      services:|inputs\.services/m);
+    const checked = [...form.matchAll(/^      ([\w-]+):\n        description: .*\n        type: boolean\n        default: true$/gm)];
+    assert.deepEqual(checked.map(match => match[1]), ["dry_run", ...repos]);
+    for (const name of repos) assert.ok(form.includes(`inputs['${name}']`));
   }
 });

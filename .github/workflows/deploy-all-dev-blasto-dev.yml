@@ -1,22 +1,63 @@
 name: Deploy ALL or selected repos → DEV (dev.blasto.dev)
-run-name: "DEV dev.blasto.dev: ${{ inputs.services }} @ ${{ inputs.ref }} · ${{ inputs.dry_run && 'dry run' || 'live' }}"
+run-name: >-
+  DEV dev.blasto.dev: ${{ inputs.dry_run && 'dry run' || 'live' }} @ ${{ inputs.ref }} ·
+  ${{ inputs['core-safety'] && 'core-safety' || '' }}
+  ${{ inputs['admin'] && 'admin' || '' }}
+  ${{ inputs['core'] && 'core' || '' }}
+  ${{ inputs['vibe'] && 'vibe' || '' }}
+  ${{ inputs['bots'] && 'bots' || '' }}
+  ${{ inputs['pulse'] && 'pulse' || '' }}
+  ${{ inputs['command-center'] && 'command-center' || '' }}
+  ${{ inputs['integrations'] && 'integrations' || '' }}
+  ${{ inputs['website'] && 'website' || '' }}
 on:
   workflow_dispatch:
     inputs:
-      services:
-        description: all or comma-separated repositories
-        type: string
-        required: true
-        default: all
+      dry_run:
+        description: Build and verify without publishing
+        type: boolean
+        default: true
+      core-safety:
+        description: Core Safety
+        type: boolean
+        default: true
+      admin:
+        description: Admin
+        type: boolean
+        default: true
+      core:
+        description: Core
+        type: boolean
+        default: true
+      vibe:
+        description: Vibe
+        type: boolean
+        default: true
+      bots:
+        description: Bots
+        type: boolean
+        default: true
+      pulse:
+        description: Pulse
+        type: boolean
+        default: true
+      command-center:
+        description: Command Center
+        type: boolean
+        default: true
+      integrations:
+        description: Integrations
+        type: boolean
+        default: true
+      website:
+        description: Website (production only)
+        type: boolean
+        default: true
       ref:
         description: Repository ref (custom refs require one repository)
         type: string
         required: true
         default: main
-      dry_run:
-        description: Build and verify without publishing
-        type: boolean
-        default: true
       skip_order:
         description: Allow unselected dependencies to be behind
         type: boolean
