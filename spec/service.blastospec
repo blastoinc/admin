@@ -159,7 +159,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.2.0 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.4.1 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
       "severity": "must"
     },
     {
@@ -179,7 +179,7 @@
     },
     {
       "id": "action-feedback",
-      "rule": "Buttons that call the API use perform or BlastoUI.runAction to show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Pages do not scroll sideways from 320px wide.",
+      "rule": "Buttons that call the API use perform or BlastoUI.runAction to show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Questions open in BlastoUI.confirmDialog, never in the browser's plain pop-ups. Escape and Cancel change nothing, and deleting, revoking, restoring a snapshot and discarding use its danger style. Pages do not scroll sideways from 320px wide.",
       "severity": "must"
     },
     {

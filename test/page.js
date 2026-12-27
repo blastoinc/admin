@@ -69,6 +69,7 @@ export function blastoUi(calls = []) {
     },
     toast: (message, options) => calls.push(["toast", message, options]),
     setFormDirty: noop, hasUnsavedChanges: () => false,
+    confirmDialog: async () => true,
     initNavSheet: (sheet) => sheets.push(sheet), closeNavSheet: noop,
     statusStrip: { create: () => ({}), update: noop },
     initTheme: noop, syncThemeControls: noop, setStrings: noop, getPreference: () => "system",

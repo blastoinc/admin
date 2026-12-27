@@ -354,7 +354,6 @@ if (DatabaseSync) {
       document,
       navigator: {},
       fetch,
-      confirm: () => true,
       setTimeout: () => 0,
       clearTimeout: () => {},
     }));
