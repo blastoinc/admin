@@ -169,7 +169,7 @@
   "otp": "Authenticator code",
   "close": "Close",
   "setup": "Owner Setup",
-  "login": "Login",
+  "login": "Sign in",
   "setupHelp": "Choose a username and a password of at least 12 characters.",
   "loginHelp": "Sign in to manage your licenses.",
   "loginFailed": "Sign-in failed",
