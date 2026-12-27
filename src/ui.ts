@@ -307,10 +307,11 @@ function closeModal() {
   modal.close();
   modal.replaceChildren();
 }
-function leaveModal() {
+const holdsEdits = (f) => f?.dataset?.formState && !["clean", "saving"].includes(f.dataset.formState);
+async function leaveModal() {
   const f = modal.querySelector("form");
-  if (f?.dataset?.formState && !["clean", "saving"].includes(f.dataset.formState)) {
-    if (!confirm(t("discardChanges"))) return;
+  if (holdsEdits(f)) {
+    if (!await BlastoUI.confirmDialog(t("discardChanges"), { danger: true, confirmLabel: t("discard") })) return;
     BlastoUI.setFormDirty(f, "clean");
   }
   closeModal();
@@ -318,6 +319,19 @@ function leaveModal() {
 modal.oncancel = (event) => {
   event.preventDefault();
   leaveModal();
+};
+// Browsers may close a dialog on a repeated Escape or back gesture without asking the page.
+// The first handler asks anyway. The second one brings back a form that still holds edits.
+modal.onkeydown = (event) => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  leaveModal();
+};
+modal.onclose = () => {
+  if (modal.open || !holdsEdits(modal.querySelector("form"))) return;
+  modal.showModal();
+  // A question left open would now sit behind the form. Closing it answers no.
+  for (const question of document.querySelectorAll?.("dialog.blasto-dialog") ?? []) question.close();
 };
 // The lists that came with the confirmed session. The first dashboard uses them once, later ones ask again.
 let opening;
@@ -1422,7 +1436,8 @@ function billingDialog(act, kind, id) {
     : { message: "updated", done: refresh });
 }
 
-const confirmed = (key) => confirm(t(key));
+const confirmed = (key, label = "delete") =>
+  BlastoUI.confirmDialog(t(key), { danger: true, confirmLabel: t(label) });
 // A failed email still leaves a saved invite. Retrying the write could create another one.
 function inviteSaved({ data }) {
   if (data.email_sent) toast(t("signupMailSent"));
@@ -1432,10 +1447,10 @@ function inviteSaved({ data }) {
   return refresh();
 }
 /** Approves the ticked requests one by one, so that one failure does not stop the others. */
-function approveSelected() {
+async function approveSelected() {
   const ids = Array.from(root.querySelectorAll("[data-request]:checked"), (box) => box.dataset.request);
   if (!ids.length) return void toast(t("approveSelectedNone"), "info");
-  if (!confirm(t("approveSelectedConfirm", { total: ids.length }))) return;
+  if (!await BlastoUI.confirmDialog(t("approveSelectedConfirm", { total: ids.length }), { confirmLabel: t("approveSelected") })) return;
   return [async () => {
     let sent = 0, unsent = 0, failed = 0;
     for (const id of ids)
@@ -1453,32 +1468,32 @@ function approveSelected() {
     return refresh();
   } }];
 }
-/** Buttons that change something and then draw the page again. */
+/** Buttons that change something and then draw the page again. Some ask first, and an unconfirmed one does nothing. */
 const changes = {
   revokeSignup: (id) => [() => admin("invites/" + id + "/revoke", {}), { message: "inviteRevoked" }],
   approveSignup: (id) => [() => admin("waitlist/" + id + "/approve", {}), { done: inviteSaved }],
   approveSelected,
   declineSignup: (id) => [() => admin("waitlist/" + id, { status: "declined" }, "PATCH"), { message: "requestDeclined" }],
-  deleteSignup: (id) => confirmed("confirmRequest") &&
+  deleteSignup: async (id) => await confirmed("confirmRequest") &&
     [() => admin("waitlist/" + id, undefined, "DELETE"), { pending: "deleting", message: "requestDeleted" }],
   snapshot: () => [() => api("recovery/snapshots", {}), { message: "snapshotCreated" }],
   resume: () => [() => api("migrations/run", {}), { message: "writesResumed" }],
-  rollback: (id) => confirmed("confirmRollback") &&
+  rollback: async (id) => await confirmed("confirmRollback", "rollback") &&
     [() => api("recovery/rollback", { snapshot_id: id }), { message: "snapshotRestored" }],
-  drop: (id) => confirmed("confirmTenant") && [async () => {
+  drop: async (id) => await confirmed("confirmTenant") && [async () => {
     await admin("tenants/" + id, undefined, "DELETE");
     BlastoUI.setFormDirty(modal.querySelector("form"), "clean");
     closeModal();
   }, { pending: "deleting", message: "tenantDeleted" }],
-  remove: (kind, id) => confirmed("confirmItem") &&
+  remove: async (kind, id) => await confirmed("confirmItem") &&
     [() => admin("billing/" + kind + "/" + id, undefined, "DELETE"), { pending: "deleting", message: "deleted" }],
-  delete: (id) => confirmed("confirmCode") &&
+  delete: async (id) => await confirmed("confirmCode") &&
     [() => admin("codes/" + id, undefined, "DELETE"), { pending: "deleting", message: "deleted" }],
   14: (id) => extend(id, 14),
   30: (id) => extend(id, 30),
   active: (id) => setStatus(id, "active"),
   suspended: (id) => setStatus(id, "suspended"),
-  revoked: (id) => confirmed("confirmLicense") && setStatus(id, "revoked"),
+  revoked: async (id) => await confirmed("confirmLicense", "revoke") && setStatus(id, "revoked"),
 };
 function extend(id, days) {
   const send_email = $("#send-extension").checked;
@@ -1498,7 +1513,7 @@ document.onclick = async (e) => {
   const [act, id, item] = a.split(":");
   try {
     if (Object.hasOwn(changes, act)) {
-      const change = changes[act](id, item);
+      const change = await changes[act](id, item);
       if (change) await perform(button, change[0], { done: refresh, ...change[1] });
       return;
     }
@@ -1530,7 +1545,7 @@ document.onclick = async (e) => {
     }
     if (act === "copySignup")
       return await copyText(button, button.closest("tr").querySelector("code").textContent);
-    if (act === "close") return leaveModal();
+    if (act === "close") return await leaveModal();
     if (act === "tenant") {
       const tenant = tenants.find((x) => x.id === id) || {};
       const urls = ["core", "vibe", "bots", "pulse"];

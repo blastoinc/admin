@@ -101,8 +101,8 @@ test("both catalogs translate every string of the shared components", () => {
 });
 
 /** Runs the signed-in dashboard on stub elements. */
-async function dashboard(session = {}, profile, routes = {}, globals = {}) {
-  const elements = {}, ui = blastoUi(), requests = [];
+async function dashboard(session = {}, profile, routes = {}, kit = {}) {
+  const elements = {}, ui = Object.assign(blastoUi(), kit), requests = [];
   let theme = "system";
   ui.initTheme = (options) => {
     ui.onChange = options.onChange ?? ui.onChange;
@@ -112,7 +112,7 @@ async function dashboard(session = {}, profile, routes = {}, globals = {}) {
   const document = { documentElement: {}, querySelector: (key) => elements[key] ??= {} };
   const apps = switcherApps({}, new URL("https://admin.blasto.dev/"));
   await runInNewContext(pageScript(renderHtml("en", true, "", apps)), {
-    document, navigator: {}, BlastoUI: ui, ...globals,
+    document, navigator: {}, BlastoUI: ui,
     FormData: class {
       constructor(form) { return Object.entries(form.fields); }
     },
@@ -209,7 +209,7 @@ test("the owner approves the ticked waitlist requests in one step", async () => 
   };
   const prompts = [];
   let agree = false, ticked = [];
-  const page = await dashboard({}, undefined, routes, { confirm: (text) => { prompts.push(text); return agree; } });
+  const page = await dashboard({}, undefined, routes, { confirmDialog: async (text, options) => { prompts.push([text, { ...options }]); return agree; } });
   const posts = () => page.requests.filter(([method]) => method === "POST").map(([, url]) => url);
   await page.click("tab:6");
   const root = page.elements["#root"];
@@ -223,7 +223,7 @@ test("the owner approves the ticked waitlist requests in one step", async () => 
 
   ticked = ["a", "b", "c"];
   await page.click("approveSelected");
-  assert.deepEqual(prompts, [catalogs.en.approveSelectedConfirm.replace("{{total}}", "3")]);
+  assert.deepEqual(prompts, [[catalogs.en.approveSelectedConfirm.replace("{{total}}", "3"), { confirmLabel: "Approve selected" }]]);
   assert.deepEqual(posts(), []);
 
   // One request failed and one email was not sent. The others still go through.
@@ -239,6 +239,48 @@ test("the owner approves the ticked waitlist requests in one step", async () => 
   routes[list] = { data: { requests: [entry("d", "declined")] } };
   await page.click("tab:6");
   assert.ok(!root.innerHTML.includes("approveSelected") && !root.innerHTML.includes("data-request"));
+});
+
+test("a dialog with unsaved changes closes only after the person agrees", async () => {
+  const prompts = [];
+  let agree = false;
+  const page = await dashboard({}, undefined, {}, { confirmDialog: async (text, options) => { prompts.push([text, { ...options }]); return agree; } });
+  const modal = page.elements["#modal"], form = { dataset: { formState: "dirty" } };
+  let closed = 0;
+  Object.assign(modal, { querySelector: () => form, close: () => closed++, replaceChildren() {} });
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const event = (key) => ({ key, prevented: false, preventDefault() { this.prevented = true; } });
+
+  await page.click("close");
+  for (const [name, key] of [["oncancel"], ["onkeydown", "Escape"]]) {
+    const leaving = event(key);
+    modal[name](leaving);
+    assert.ok(leaving.prevented, name);
+    await settle();
+  }
+  assert.equal(closed, 0);
+  assert.deepEqual(prompts, Array(3).fill([catalogs.en.discardChanges, { danger: true, confirmLabel: "Discard" }]));
+  const typing = event("a");
+  modal.onkeydown(typing);
+  assert.equal(typing.prevented, false);
+
+  // The browser closed the dialog by itself, so the form comes back with its edits.
+  let shown = 0;
+  modal.showModal = () => shown++;
+  modal.onclose();
+  assert.equal(shown, 1);
+
+  agree = true;
+  await page.click("close");
+  assert.equal(closed, 1);
+  form.dataset.formState = "clean";
+  await page.click("close");
+  modal.onclose();
+  assert.deepEqual([closed, prompts.length, shown], [2, 4, 1]);
+});
+
+test("no page uses the browser's plain pop-ups", () => {
+  for (const html of pages) assert.doesNotMatch(pageScript(html), /(?<![.\w])(?:window\.)?(?:confirm|prompt|alert)\(/);
 });
 
 test("every waitlist row can be deleted after confirmation", async () => {
@@ -257,7 +299,7 @@ test("every waitlist row can be deleted after confirmation", async () => {
   };
   const prompts = [];
   let agree = false;
-  const page = await dashboard({}, undefined, routes, { confirm: (text) => { prompts.push(text); return agree; } });
+  const page = await dashboard({}, undefined, routes, { confirmDialog: async (text, options) => { prompts.push([text, { ...options }]); return agree; } });
   const deletes = () => page.requests.filter(([method]) => method === "DELETE");
   await page.click("tab:6");
   const rows = page.elements["#root"].innerHTML.split("<tr").filter((row) => row.includes("@example.org"));
@@ -271,7 +313,7 @@ test("every waitlist row can be deleted after confirmation", async () => {
   }
 
   await page.click("deleteSignup:a");
-  assert.deepEqual(prompts, [catalogs.en.confirmRequest]);
+  assert.deepEqual(prompts, [[catalogs.en.confirmRequest, { danger: true, confirmLabel: "Delete" }]]);
   assert.equal(deletes().length, 0);
 
   agree = true;

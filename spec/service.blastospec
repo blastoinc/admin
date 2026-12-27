@@ -179,7 +179,7 @@
     },
     {
       "id": "action-feedback",
-      "rule": "Buttons that call the API use perform or BlastoUI.runAction to show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Pages do not scroll sideways from 320px wide.",
+      "rule": "Buttons that call the API use perform or BlastoUI.runAction to show idle, busy, success and error states with an inline localized error and Retry. Dialog forms show unsaved changes and confirm before discarding them. Questions open in BlastoUI.confirmDialog, never in the browser's plain pop-ups. Escape and Cancel change nothing, and deleting, revoking, restoring a snapshot and discarding use its danger style. Pages do not scroll sideways from 320px wide.",
       "severity": "must"
     },
     {

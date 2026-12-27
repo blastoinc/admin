@@ -530,6 +530,7 @@
   "themeSaved": "Theme saved",
   "themeLocal": "Theme saved in this browser. Blasto Core could not save it to your profile.",
   "discardChanges": "Discard your unsaved changes?",
+  "discard": "Discard",
   "signingIn": "Signing in…",
   "signingOut": "Signing out…",
   "ssoOpening": "Opening Blasto Core…",
