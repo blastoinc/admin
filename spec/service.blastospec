@@ -159,7 +159,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.2.0 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.3.0 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
       "severity": "must"
     },
     {
@@ -194,7 +194,7 @@
     },
     {
       "id": "login-error-banner",
-      "rule": "Failed owner login, setup, TOTP, Turnstile, Core SSO and installer device sign-in show a high-contrast red alert banner on the login card with role alert and assertive live updates. Keep the message localized and free of internal details.",
+      "rule": "Failed owner login, setup, TOTP, Turnstile, Core SSO and installer device sign-in show a high-contrast red alert banner on the login card with role alert and assertive live updates. Keep the message localized and free of internal details. Sign-in, setup and the sign-in error page use the shared .blasto-signin-card: heading, one sentence, error, form, full-width button. The top bar names the app and holds the language choice before sign-in, and the card repeats neither.",
       "severity": "must"
     },
     {

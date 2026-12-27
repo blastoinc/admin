@@ -61,6 +61,7 @@ export const authErrorStyles = `
   line-height: 1.35;
   box-shadow: 0 0 0 3px #fecaca;
 }
+.blasto-signin-card > .auth-error { margin: 0; }
 .auth-error svg { width: 28px; height: 28px; flex: 0 0 28px; }
 .auth-error > div { min-width: 0; }
 .auth-error strong, .auth-error .auth-error-text { display: block; color: #fff; }
@@ -68,7 +69,7 @@ export const authErrorStyles = `
 .auth-error .auth-error-text { margin: 6px 0 0; font-size: 16px; }
 `;
 
-/** The card of the sign-in, installer and sign-in error pages. */
+/** The card of the installer page. */
 export const authCardStyles = `
 .auth {
   width: min(440px, calc(100% - 32px));

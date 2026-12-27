@@ -11,7 +11,7 @@ import { checksum } from "./migrations.ts";
 import { call as command, flag, rule } from "./rules.ts";
 import { switcherApps } from "./app-switcher.ts";
 import { blastoUiScript } from "./blasto-ui.ts";
-import { authCardStyles, authErrorStyles, pageStart, scriptSource, themeScriptSource, uiStrings } from "./page-shell.ts";
+import { authErrorStyles, pageStart, scriptSource, themeScriptSource, uiStrings } from "./page-shell.ts";
 import { renderTopbar, topbarScript } from "./topbar.ts";
 
 export interface SsoConfig {
@@ -306,9 +306,9 @@ async function problem(request: Request, env: SsoConfig, origin: string, error: 
   const barScript = "\nBlastoUI.setStrings(" + strings + ");" + topbarScript(apps);
   const body = `${pageStart(lang, "Blasto Admin", '<meta name="robots" content="noindex">', true)}
 <style>
-${authCardStyles}${authErrorStyles}</style></head><body>
+${authErrorStyles}</style></head><body>
 ${renderTopbar(lang, apps)}
-<main class="auth"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p class="auth-error-text">${errorMessage(lang, message)}</p></div></div><p><a href="${href}">${label}</a></p></main>
+<main class="blasto-signin"><section class="blasto-signin-card"><h1>${translate(lang, "login")}</h1><div class="auth-error" role="alert" aria-live="assertive" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 14h-2v2h2v-2zm0-8h-2v6h2V8z"/></svg><div><strong>${translate(lang, "loginFailed")}</strong><p class="auth-error-text">${errorMessage(lang, message)}</p></div></div><a class="btn btn-primary" href="${href}">${label}</a></section></main>
 <script data-blasto-ui>${uiScript}</script>
 <script>${barScript}</script></body></html>`;
   return new Response(body, {

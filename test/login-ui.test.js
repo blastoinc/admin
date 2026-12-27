@@ -89,6 +89,25 @@ test("login, setup and SSO cards include a hidden assertive error banner", async
   }
 });
 
+test("the sign-in card follows the shared layout, and the top bar holds the name and the language", async () => {
+  for (const [lang, catalog] of [["en", en], ["es", es]])
+    for (const [session, title, button] of [
+      [{ authenticated: false, sso_enabled: true, sso_login_url: "/api/auth/sso/login" }, catalog.login, catalog.ssoLogin],
+      [{ authenticated: false, setup_required: false }, catalog.login, catalog.login],
+      [{ authenticated: false, setup_required: true }, catalog.setup, catalog.createOwner],
+    ]) {
+      const { elements } = await open({ lang, session });
+      const [bar, page] = elements["#root"].innerHTML.split("</header>");
+      assert.match(bar, /class="blasto-topbar-name">Blasto Admin</);
+      assert.match(bar, /class="blasto-topbar-actions"><select id="language"/);
+      const card = page.split('<main class="blasto-signin"><section class="blasto-signin-card">')[1].split("</section></main>")[0];
+      assert.ok(card.startsWith("<h1>" + title + "</h1><p>"), title);
+      assert.doesNotMatch(card, /id="language"|<img|class="brand"/);
+      const order = ["<h1>", "<p>", 'id="login-error"', ">" + button + "</button>"].map((part) => card.indexOf(part));
+      assert.ok(order[0] === 0 && order.every((place, i) => !i || place > order[i - 1]), order.join());
+    }
+});
+
 test("an authenticated session loads the app and never draws the Core sign-in card", async () => {
   const html = renderHtml("en", true);
   const elements = {};

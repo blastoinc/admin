@@ -92,8 +92,6 @@ document.onchange = async (event) => {
   if (security?.authenticated) return refresh();
   return display().catch((error) => showAuthError(errorText(error)));
 };
-const adminIcon = '<svg aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="currentColor"/><path fill="#fffefa" d="M11 7h10a6 6 0 0 1 3 11 6 6 0 0 1-3 11H11l5-9h5a2 2 0 0 0 0-4h-5zm-2 9h5l-5 9z"/></svg>';
-const brand = '<div class="brand">' + adminIcon + 'Blasto Admin</div>';
 const esc = (x) =>
   String(x ?? "")
     .replaceAll("&", "&amp;")
@@ -345,19 +343,17 @@ async function display() {
   if (security.authenticated) return await refresh();
   if (!security.authenticated && security.sso_enabled) {
     root.innerHTML = guestBar() +
-      '<section class="panel auth">' +
-      brand + switcher() +
+      '<main class="blasto-signin"><section class="blasto-signin-card">' +
       "<h1>" + t("login") + "</h1><p>" + t("ssoHelp") + "</p>" +
       authErrorBanner() +
       btn(t("ssoLogin"), "sso", true) +
-      "</section>";
+      "</section></main>";
     mountBar();
     drawApps();
   } else if (!security.authenticated) {
     const setup = security.setup_required;
     root.innerHTML = guestBar() +
-      '<section class="panel auth">' +
-      brand + switcher() +
+      '<main class="blasto-signin"><section class="blasto-signin-card">' +
       "<h1>" +
       (setup ? t("setup") : t("login")) +
       "</h1><p>" +
@@ -379,7 +375,7 @@ async function display() {
           (security.totp_enabled ? otp() : ""),
         setup ? t("createOwner") : t("login"),
       ) +
-      "</section>";
+      "</section></main>";
     mountTurnstile($("form"), setup ? "setup" : "login");
     mountBar();
     drawApps();
@@ -711,17 +707,19 @@ const barButton = (id, target, label, path, className = "") =>
   '"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="' +
   path + '"/></svg></button>';
 /** The shared top bar in its fixed order. The menu button replaces the switcher on phones. */
-function topbar(title, account) {
+function topbar(title, account, actions = "") {
   return '<header class="blasto-topbar">' +
     barButton("menu", "nav-sheet", t("menu"), "${menuIconPath}", " blasto-topbar-menu") +
     '<div class="blasto-app-switcher"><button type="button" class="blasto-app-switcher-btn" data-blasto-app-switcher></button></div>' +
     '<a class="blasto-topbar-brand" href="/"><img src="/app-icons/admin.svg" alt=""><span class="blasto-topbar-name">Blasto Admin</span></a>' +
     (title && '<span class="blasto-topbar-title">' + title + "</span>") +
     '<span class="blasto-topbar-spacer"></span>' +
+    (actions && '<div class="blasto-topbar-actions">' + actions + "</div>") +
     (account && '<div class="blasto-topbar-account">' + account + "</div>") + "</header>";
 }
 const appList = '<div data-blasto-app-list></div>';
-const guestBar = () => topbar("", "") + sheet("nav-sheet", t("menu"), appList);
+/** Before sign-in the bar names the app and holds the language, so the card repeats neither. */
+const guestBar = () => topbar("", "", switcher()) + sheet("nav-sheet", t("menu"), appList);
 /** Connects a new top bar and its sheets. */
 function mountBar() {
   for (const id of ["#nav-sheet", "#account-sheet"]) BlastoUI.initNavSheet($(id));
