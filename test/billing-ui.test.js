@@ -94,7 +94,6 @@ async function dashboard(backend, lang = "en") {
   await runInNewContext(pageScript(renderHtml(lang, true)), {
     document, navigator: {}, BlastoUI: blastoUi(), FormData: FakeFormData, clearTimeout,
     setTimeout: (fn) => setTimeout(fn, 0),
-    confirm: () => true,
     fetch: (url, options) => backend.request(url.slice(5), options),
   });
   const click = async (act) => {
