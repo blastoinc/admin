@@ -20,10 +20,20 @@ Do not run `wrangler deploy` or `npm run deploy` for these Workers. The committe
 
 Use **Deploy ALL or selected repos → DEV (dev.blasto.dev)** and then **Deploy ALL or selected repos → PRODUCTION (blasto.dev)**. See [docs/DEPLOY.md](../../../docs/DEPLOY.md). For status alone run `node .claude/skills/release-web/scripts/release.mjs status`. Website publishes separately and has no dev site.
 
-Run from Admin main. Choose `all` or a comma-separated service list. Start with a dry run. The central workflow builds the selected commits and preserves the live Worker settings. It handles Command Center asset uploads on the runner. Do not start a separate bundle job.
+Run from Admin main. All repositories are checked by default. Uncheck everything outside the requested scope. When using the API, set every repository explicitly as in this Command Center example. Start with a dry run. The central workflow builds the selected commits and preserves the live Worker settings. It handles Command Center asset uploads on the runner. Do not start a separate bundle job.
 
 ```sh
-gh api -X POST repos/blastoinc/admin/actions/workflows/deploy-all-dev-blasto-dev.yml/dispatches -f ref=main -f 'inputs[services]=command-center' -F 'inputs[dry_run]=true' -F return_run_details=true
+gh api -X POST repos/blastoinc/admin/actions/workflows/deploy-all-dev-blasto-dev.yml/dispatches -f ref=main \
+  -F 'inputs[core-safety]=false' \
+  -F 'inputs[admin]=false' \
+  -F 'inputs[core]=false' \
+  -F 'inputs[vibe]=false' \
+  -F 'inputs[bots]=false' \
+  -F 'inputs[pulse]=false' \
+  -F 'inputs[command-center]=true' \
+  -F 'inputs[integrations]=false' \
+  -F 'inputs[website]=false' \
+  -F 'inputs[dry_run]=true' -F return_run_details=true
 gh run watch RUN_ID --repo blastoinc/admin --exit-status
 ```
 
