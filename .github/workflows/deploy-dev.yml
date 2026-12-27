@@ -19,6 +19,10 @@ on:
         description: Vibe
         type: boolean
         default: false
+      bots:
+        description: Bots
+        type: boolean
+        default: false
       pulse:
         description: Pulse
         type: boolean
