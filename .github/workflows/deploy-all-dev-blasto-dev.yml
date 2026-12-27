@@ -1,0 +1,45 @@
+name: Deploy ALL or selected repos → DEV (dev.blasto.dev)
+run-name: "DEV dev.blasto.dev: ${{ inputs.services }} @ ${{ inputs.ref }} · ${{ inputs.dry_run && 'dry run' || 'live' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      services:
+        description: all or comma-separated repositories
+        type: string
+        required: true
+        default: all
+      ref:
+        description: Repository ref (custom refs require one repository)
+        type: string
+        required: true
+        default: main
+      dry_run:
+        description: Build and verify without publishing
+        type: boolean
+        default: true
+      skip_order:
+        description: Allow unselected dependencies to be behind
+        type: boolean
+        default: false
+      reviewed:
+        description: Repositories with reviewed configuration or migrations
+        type: string
+      version_id:
+        description: Restore this version of a single Worker
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    name: Run DEV deployment for selected repos
+    uses: ./.github/workflows/reusable-deploy-all-repos-cloudflare.yml
+    with:
+      target: dev
+      request: ${{ toJSON(inputs) }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      DEPLOY_GITHUB_TOKEN: ${{ secrets.DEPLOY_GITHUB_TOKEN }}

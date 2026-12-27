@@ -1,4 +1,4 @@
-name: BlastoSpec coverage
+name: Check ADMIN only → BlastoSpec coverage
 
 on:
   pull_request:
@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   blastospec-coverage:
+    name: Check Admin BlastoSpec coverage
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     timeout-minutes: 5
     runs-on: ubuntu-latest

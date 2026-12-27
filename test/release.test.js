@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +13,10 @@ const run = (path, conclusion = "success", id = 1) => ({
   id, name: path, path: `.github/workflows/${path}.yml`, head_branch: "main",
   status: conclusion ? "completed" : "in_progress", conclusion,
 });
-const ci = [run("ci"), run("dev-bundle")];
+const ci = [run("ci"), run("dev-bundle"), run("build-admin-only-bundle")];
 
 // "live" maps a Worker to the commit that it runs. Every other Worker runs the old one. main is at the next one.
-function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", bundled = {}, request, env: extra } = {}) {
+function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", drop, unhealthy, bundled = {}, request, env: extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "release-test-"));
   try {
     const log = join(dir, "calls"), output = join(dir, "output");
@@ -42,9 +42,14 @@ console.log(JSON.stringify(answer))
 import { appendFileSync } from "node:fs";
 const live = ${JSON.stringify(live)};
 const current = {};
+const drop = ${JSON.stringify(drop)};
+const unhealthy = ${JSON.stringify(unhealthy)};
+
 globalThis.fetch = async (url, init = {}) => {
   const { pathname, hostname } = new URL(url);
-  if (hostname !== "api.cloudflare.com") return Response.json({ ok: true });
+  if (hostname !== "api.cloudflare.com") return Response.json({ ok: true }, {
+    status: unhealthy && Object.values(current).includes("uploaded") ? 503 : 200
+  });
   const [, api, worker, kind, id] = pathname.match(/workers\\/(\\w+)\\/([^/]+)\\/(\\w+)\\/?(.*)/);
   const inherited = api === "workers" ? " from " + JSON.parse(init.body).bindings[0].version_id : "";
   const files = init.body instanceof FormData ? [...init.body.values()].filter((f) => f.name && f.name !== "blob" && f.name !== "worker.js") : [];
@@ -56,7 +61,9 @@ globalThis.fetch = async (url, init = {}) => {
   else if (init.method === "POST") result = { id: "uploaded" };
   else if (!id) result = { items: [{ id: ${JSON.stringify(newest)} }] };
   else result = { annotations: { "workers/commit_sha": live[worker] || ${JSON.stringify(old)} },
-    resources: { script_runtime: { compatibility_date: "2025-09-01" }, bindings: [{ name: "AI", type: "ai" }] } };
+    resources: { script_runtime: { compatibility_date: "2025-09-01" }, bindings: [
+      { name: "AI", type: "ai" }, { name: "SECRET", type: "secret_text" }
+    ].filter(b => id !== "uploaded" || b.type !== drop) } };
   return Response.json({ success: true, result });
 };
 `);
@@ -64,14 +71,18 @@ globalThis.fetch = async (url, init = {}) => {
     mkdirSync(bundle);
     writeFileSync(join(bundle, "worker.js"), "export default {}");
     for (const [name, text] of Object.entries(bundled)) writeFileSync(join(bundle, name), text);
+    if (args[0] === "apply") extra = { GITHUB_JOB: "core-safety", COMMANDS: JSON.stringify({ "core-safety": { sha: next, previous: "before" } }), ...extra };
     if (args[0] === "deploy") args = [...args, "--bundle", bundle];
     const env = { ...process.env, PATH: dir + ":" + process.env.PATH, GITHUB_ACTIONS: "true", GITHUB_REF: "refs/heads/main",
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, "summary"), GH_TOKEN: "admin", DEPLOY_GITHUB_TOKEN: "private",
       CLOUDFLARE_API_TOKEN: "test", REQUEST: JSON.stringify(request), ...extra };
     delete env.HTTPS_PROXY;
-    const child = spawnSync(process.execPath, ["--import", join(dir, "fetch.mjs"), script, ...args], { env, encoding: "utf8" });
+    const child = spawnSync(process.execPath, ["--import", join(dir, "fetch.mjs"), script, ...args], { cwd: dir, env, encoding: "utf8" });
     const [, commands] = /^commands=(.*)$/m.exec(readFileSync(output, "utf8")) || [];
-    return { code: child.status, out: child.stdout.trim(), error: child.stderr.trim(), calls: readFileSync(log, "utf8"),
+    const summary = join(dir, "summary");
+    const result = join(dir, "result.json");
+    return { summary: existsSync(summary) && readFileSync(summary, "utf8"),
+      result: existsSync(result) && JSON.parse(readFileSync(result, "utf8")), code: child.status, out: child.stdout.trim(), error: child.stderr.trim(), calls: readFileSync(log, "utf8"),
       commands: commands && JSON.parse(commands) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -89,8 +100,8 @@ test("dev gets the top of main of every checked backend and says that the websit
   assert.equal(code, 0, error);
   assert.match(out, /::notice title=Website::The website has no dev site/);
   assert.deepEqual(Object.keys(commands), ["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center"]);
-  assert.equal(commands["core-safety"], `deploy core-safety dev --sha ${next} --bundle bundle`);
-  assert.equal(commands.core, `deploy core dev --sha ${next}`);
+  assert.equal(commands["core-safety"].sha, next);
+  assert.equal(commands.core.sha, next);
   assert.equal(calls, "");
   assert.deepEqual(release(["plan", "dev"], { request: check("website") }).commands, {});
 });
@@ -100,7 +111,8 @@ test("production gets the commit that dev runs, and the website goes through its
   const { code, error, commands } = release(["plan", "prod"],
     { live: { "blastoinc-dev-admin": dev }, request: check("admin", "website") });
   assert.equal(code, 0, error);
-  assert.deepEqual(commands, { admin: `deploy admin prod --sha ${dev}`, website: "publish" });
+  assert.equal(commands.admin.sha, dev);
+  assert.equal(commands.website.sha, next);
   assert.match(release(["plan", "prod"], { live: { "blastoinc-dev-admin": dev }, compare: "diverged", request: check("admin") }).error,
     /is not on main/);
 });
@@ -115,7 +127,7 @@ test("a needed backend that is behind and not checked stops the plan", () => {
   assert.equal(anyway.code, 0, anyway.error);
   assert.match(anyway.out, /Warning: core-safety is not checked/);
   const upToDate = release(["plan", "dev"], { live: { "blastoinc-dev-core": next }, request: check("core") });
-  assert.deepEqual(upToDate.commands, {});
+  assert.equal(upToDate.commands.core.unchanged, true);
 });
 
 test("the plan lists every problem before anything is live", () => {
@@ -124,7 +136,7 @@ test("the plan lists every problem before anything is live", () => {
   assert.match(error, /core-safety changed Worker configuration.*admin changed Worker configuration/);
   assert.equal(calls, "");
   const reviewed = { ...check("core-safety", "admin"), reviewed: "admin, core-safety" };
-  assert.match(release(["plan", "dev"], { files: ["wrangler.jsonc"], request: reviewed }).commands.admin, / --config-reviewed$/);
+  assert.equal(release(["plan", "dev"], { files: ["wrangler.jsonc"], request: reviewed }).commands.admin.reviewed, true);
   for (const [request, reason, env] of [
     [check(), /Nothing is checked/],
     [{ ...check("admin"), reviewed: "core" }, /not checked: core/],
@@ -138,14 +150,13 @@ test("the plan lists every problem before anything is live", () => {
 
 test("a version ID restores one backend", () => {
   const version_id = "0123abcd-0000-4000-8000-000000000000";
-  assert.deepEqual(release(["plan", "prod"], { request: { ...check("core"), version_id } }).commands,
-    { core: `rollback core prod ${version_id}` });
+  assert.equal(release(["plan", "prod"], { request: { ...check("core"), version_id } }).commands.core.previous, "before");
 });
 
 test("the jobs of the workflow wait for the same backends as the script expects", () => {
   const needs = /const NEEDS = (\{[\s\S]*?\n\})/.exec(readFileSync(script, "utf8"))[1];
-  const workflow = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
-  const jobs = [...workflow.matchAll(/^ {2}([\w-]+):\n {4}needs: \[plan(?:, )?(.*)\]\n.*\['([\w-]+)'\]/gm)];
+  const workflow = readFileSync(new URL("../.github/workflows/reusable-deploy-all-repos-cloudflare.yml", import.meta.url), "utf8");
+  const jobs = [...workflow.matchAll(/^ {2}([\w-]+):\n {4}name: .*\n {4}needs: \[plan, build(?:, )?(.*)\]\n.*\['([\w-]+)'\]/gm)];
   assert.deepEqual(Object.fromEntries(jobs.map(([, name, list]) => [name, list ? list.split(", ") : []])),
     new Function(`return ${needs}`)());
   for (const [, name, , condition] of jobs) assert.equal(condition, name);
@@ -153,7 +164,7 @@ test("the jobs of the workflow wait for the same backends as the script expects"
 
 test("a deploy ignores the runs of the deploy page itself", () => {
   const { code, error, calls } = release(["deploy", "core-safety", "dev", "--sha", next],
-    { runs: [...ci, run("deploy-dev", null), run("deploy-production", "failure")] });
+    { runs: [...ci, run("deploy-dev", null), run("deploy-production", "failure"), run("deploy-all-dev-blasto-dev", null), run("deploy-all-prod-blasto-dev", "failure")] });
   assert.equal(code, 0, error);
   assert.equal(calls, "versions blastoinc-dev-core-safety\ndeployments blastoinc-dev-core-safety\n");
 });
@@ -174,7 +185,6 @@ test("nothing is uploaded when a check, the configuration or dev is not ready", 
   const args = ["deploy", "core-safety", "dev", "--sha", next];
   for (const [state, reason, target = args] of [
     [{ runs: [run("ci", "failure")] }, /is not green: ci failure/],
-    [{ runs: [run("deploy-dev")] }, /has no CI checks/],
     [{ files: ["wrangler.toml"] }, /changed Worker configuration/],
     [{}, /to dev before prod/, ["deploy", "core-safety", "prod", "--sha", next]],
   ]) {
@@ -194,4 +204,78 @@ test("icons are uploaded as text, and a file of an unknown type stops the releas
   assert.equal(unknown.code, 1);
   assert.match(unknown.error, /would not be uploaded: logo\.png/);
   assert.equal(unknown.calls, "");
+});
+
+test("all builds eight pinned dev services without prior CI and skips website", () => {
+  const plan = release(["plan", "dev"], { request: { services: " all " }, runs: [] });
+  assert.equal(plan.code, 0, plan.error);
+  assert.equal(Object.keys(plan.commands).length, 8);
+  assert.equal(plan.commands.integrations.sha, next);
+  assert.equal(plan.commands.website, undefined);
+  assert.equal(plan.calls, "");
+  for (const request of [{}, { dry_run: true }]) {
+    const dry = release(["apply", "dev"], { request });
+    assert.equal(dry.code, 0, dry.error);
+    assert.equal(dry.calls, "");
+    assert.equal(dry.result.result, "dry run");
+  }
+});
+
+test("bad inputs and promotion mismatches stop before writes", () => {
+  for (const request of [
+    { services: "" }, { services: "other" }, { services: "admin,", ref: "main" },
+    { services: "all", admin: true }, { services: "admin,core", ref: "branch" },
+    { services: "admin", ref: "bad ref" }, { services: "admin", ref: "main" },
+    { services: "website", ref: "tag" },
+  ]) {
+    const stopped = release(["plan", "prod"], { request });
+    assert.equal(stopped.code, 1);
+    assert.equal(stopped.calls, "");
+  }
+});
+
+test("a missing binding or secret blocks cutover", () => {
+  for (const drop of ["ai", "secret_text"]) {
+    const stopped = release(["deploy", "core-safety", "dev", "--sha", next], { drop });
+    assert.equal(stopped.code, 1);
+    assert.match(stopped.error, /live bindings/);
+    assert.equal(stopped.calls, "versions blastoinc-dev-core-safety\n");
+  }
+});
+
+test("failed post-cutover probes restore the previous live version", () => {
+  const stopped = release(["deploy", "core-safety", "dev", "--sha", next], { unhealthy: true });
+  assert.equal(stopped.code, 1);
+  assert.match(stopped.error, /Rolled back to before/);
+  assert.equal(stopped.calls.split("deployments ").length, 3);
+});
+
+test("report distinguishes failed jobs, held dependencies, and the dev website", () => {
+  const jobs = { plan: { result: "success", outputs: {} }, build: { result: "success" },
+    admin: { result: "failure" }, core: { result: "skipped" }, website: { result: "skipped" } };
+  const { code, error, summary } = release(["report", "dev"], {
+    request: { services: "admin, core, website" }, env: { RESULTS: JSON.stringify(jobs) },
+  });
+  assert.equal(code, 0, error);
+  assert.match(summary, /admin .*blastoinc-dev-admin .*failed/);
+  assert.match(summary, /core .*blastoinc-dev-core .*held back/);
+  assert.match(summary, /website .*skipped/);
+});
+
+test("an unchanged Worker still reports HTTP checks", () => {
+  const unchanged = release(["apply", "dev"], {
+    request: { dry_run: false }, live: { "blastoinc-dev-core-safety": next },
+  });
+  assert.equal(unchanged.code, 0, unchanged.error);
+  assert.equal(unchanged.result.result, "unchanged");
+  assert.match(unchanged.result.http, /openid-configuration 200/);
+  assert.equal(unchanged.calls, "");
+});
+
+test("compiled bundles reject maps, source and multiple entry points", () => {
+  for (const filename of ["worker.js.map", "index.ts", "rule.blasto", "second.js"]) {
+    const stopped = release(["apply", "dev"], { request: { dry_run: false }, bundled: { [filename]: "x" } });
+    assert.equal(stopped.code, 1);
+    assert.equal(stopped.calls, "");
+  }
 });

@@ -3,7 +3,16 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 25,
+  "revision": 26,
+  "deployment": {
+    "entrypoints": ["deploy-all-dev-blasto-dev.yml", "deploy-all-prod-blasto-dev.yml"],
+    "rules": [
+      "Only manual runs from admin main may deploy. Serialize dev and production and default to a read-only dry run.",
+      "Pin selected commits and complete all isolated builds and checks before changing traffic. Production promotes dev commits on main. Website publishes main only in production.",
+      "Inherit live bindings and compatibility settings. Reject split traffic and unreviewed configuration changes. Never apply migrations during release.",
+      "Verify expected health and tail consumers. Restore a failed Worker version only while it remains active. Report each selected service."
+    ]
+  },
   "purpose": "Blasto Admin signs in the stack installer and manages signup invites, waitlist requests, workspace licenses, Blasto Free grants, redeem codes, the public product catalog and a link to Trust in Blasto Core.",
   "runtime": [
     "cloudflare-worker", "node", "docker"

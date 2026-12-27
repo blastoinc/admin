@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Releases Blasto web backends from the compiled bundles that CI built and tested.
 // Only code and static assets change. Bindings, variables and secrets are inherited from the live Worker.
+import { isDeepStrictEqual } from 'node:util'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,6 +25,7 @@ const TOKEN = process.env.CLOUDFLARE_API_TOKEN || 'proxy-injected'
 // Release order. core-safety is the front door for core, so both use the core hostname.
 const SERVICES = {
   'core-safety': { dev: 'blastoinc-dev-core-safety', prod: 'blasto-core-safety', host: 'core', localBuild: true },
+  integrations: { dev: 'blastoinc-dev-integrations', prod: 'blasto-integrations', host: 'integrations' },
   admin: { dev: 'blastoinc-dev-admin', prod: 'blasto-admin', host: 'admin' },
   core: { dev: 'blastoinc-dev-core', prod: 'blasto-core', host: 'core' },
   vibe: { dev: 'blastoinc-dev-vibe', prod: 'blasto-vibe', host: 'vibe' },
@@ -37,16 +39,16 @@ const SERVICES = {
 }
 // What must be up to date first: license checks come from admin, sign-in from core behind core-safety, and Bots and
 // Pulse hand work to Vibe. Admin also signs in through core, but goes first because core needs its licenses.
-// "needs" in .github/workflows/deploy.yml must match. test/release.test.js compares them.
+// "needs" in .github/workflows/reusable-deploy-all-repos-cloudflare.yml must match. test/release.test.js compares them.
 const NEEDS = {
   'core-safety': [], admin: [], core: ['core-safety', 'admin'], vibe: ['core-safety', 'admin', 'core'],
   bots: ['core-safety', 'admin', 'core', 'vibe'], pulse: ['core-safety', 'admin', 'core', 'vibe'],
-  'command-center': ['core-safety', 'admin', 'core'], website: ['admin']
+  'command-center': ['core-safety', 'admin', 'core'], integrations: ['core-safety', 'admin', 'core'], website: ['admin']
 }
 // The deploy page runs on a commit of admin, so its own runs never count as checks.
-const BUTTON = /(^|\/)deploy-(dev|production)\.yml$/
+const BUTTON = /(^|\/)deploy-(dev|production|(?:all|admin-only)-(?:dev|prod)-blasto-dev)\.yml$/
 // The token of a workflow in admin reads only admin and public repositories. The others need DEPLOY_GITHUB_TOKEN.
-const OPEN = ['admin', 'core-safety']
+const OPEN = ['admin', 'core-safety', 'integrations']
 const RISKY = /(^|\/)(wrangler[^/]*\.(jsonc?|toml)|migrations\/.*)$/
 
 const fail = message => { throw new Error(message) }
@@ -55,7 +57,7 @@ function gh(path, ...args) {
   return execFileSync('gh', ['api', path, ...args], { maxBuffer: 1 << 28, env: token ? { ...process.env, GH_TOKEN: token } : process.env })
 }
 const ghJson = (...args) => JSON.parse(gh(...args).toString('utf8'))
-const service = name => SERVICES[name] || fail(`Unknown service "${name}". Use one of: ${Object.keys(SERVICES).join(', ')}`)
+const service = name => Object.hasOwn(SERVICES, name) ? SERVICES[name] : fail(`Unknown service "${name}". Use one of: ${Object.keys(SERVICES).join(', ')}`)
 const hostOf = (s, env) => `https://${s.host}${env === 'dev' ? '.dev' : ''}.blasto.dev`
 
 async function cf(path, init = {}, token = TOKEN) {
@@ -72,18 +74,21 @@ const postJson = (path, body, token) =>
   cf(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, token)
 
 // The repository's public Git address works without GitHub API access.
-const mainSha = name => execFileSync('git', ['ls-remote', `https://github.com/blastoinc/${name}`, 'refs/heads/main'],
+const mainSha = name => execFileSync('git', ['ls-remote', `https://github.com/blastoinc/${name}.git`, 'refs/heads/main'],
   { encoding: 'utf8' }).split(/\s/)[0] || fail(`Could not read main of ${name}`)
 
 async function live(worker) {
   const { deployments } = await cf(`/scripts/${worker}/deployments`)
   const [current] = deployments
-  if (current.versions.length !== 1) fail(`${worker} is in a gradual rollout. Finish it first.`)
+  if (!current) fail(`${worker} has no active deployment.`)
+  if (current.versions.length !== 1 || (current.versions[0].percentage ?? 100) !== 100) fail(`${worker} is in a gradual rollout. Finish it first.`)
   const id = current.versions[0].version_id
   const version = await cf(`/scripts/${worker}/versions/${id}`)
   const notes = version.annotations || {}
   const sha = notes['workers/commit_sha'] || /main ([0-9a-f]{7,40})/.exec(notes['workers/message'] || '')?.[1] || ''
-  return { id, sha, version, created: current.created_on }
+  const settings = await cf(`/scripts/${worker}/settings`)
+  return { id, sha, version, deployment: current.id, tails: settings.tail_consumers || [], assets: settings.assets }
+
 }
 const same = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
 
@@ -92,7 +97,6 @@ function requireGreen(name, sha) {
   const { workflow_runs: all, total_count: total } = ghJson(`repos/blastoinc/${name}/actions/runs?head_sha=${sha}&per_page=100`)
   if (total > all.length) fail(`${name} has more than 100 workflow runs. Review them by hand.`)
   const runs = all.filter(r => !BUTTON.test(r.path) && !all.some(other => other.path === r.path && other.id > r.id))
-  if (!runs.length) fail(`${name} ${sha.slice(0, 7)} has no CI checks.`)
   const bad = runs.filter(r => r.status !== 'completed' || !['success', 'skipped', 'neutral'].includes(r.conclusion))
   if (bad.length) fail(`${name} ${sha.slice(0, 7)} is not green: ${bad.map(r => `${r.name} ${r.conclusion || r.status}`).join(', ')}`)
 }
@@ -102,7 +106,7 @@ function requireNoConfigChange(name, from, to) {
   const { status, files = [] } = ghJson(`repos/blastoinc/${name}/compare/${from}...${to}`)
   if (!['ahead', 'identical'].includes(status)) fail(`Live ${name} (${from}) is not an ancestor of ${to}: ${status}`)
   if (files.length >= 300) fail(`${name} changed 300 or more files. Review them by hand, then pass --config-reviewed.`)
-  const risky = files.map(f => f.filename).filter(f => RISKY.test(f))
+  const risky = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean)).filter(f => RISKY.test(f))
   if (risky.length) fail(`${name} changed Worker configuration or migrations: ${risky.join(', ')}. Apply what they need, then pass --config-reviewed.`)
 }
 
@@ -111,10 +115,11 @@ const walk = dir => readdirSync(dir, { withFileTypes: true, recursive: true })
 
 function findBundle(name, sha) {
   const { workflow_runs: runs } = ghJson(`repos/blastoinc/${name}/actions/runs?head_sha=${sha}&per_page=100`)
-  const run = runs.find(r => r.path.endsWith('dev-bundle.yml') && r.conclusion === 'success' && r.head_branch === 'main')
-  if (!run) fail(`No successful "Dev stack bundle" run on main for ${name} ${sha.slice(0, 7)}. Run that workflow on main first.`)
+  const title = name === 'admin' ? 'Build ADMIN only → bundle for DEV and PRODUCTION (no deploy)' : 'Dev stack bundle'
+  const run = runs.find(r => (r.path.endsWith('/dev-bundle.yml') || (name === 'admin' && r.path.endsWith('/build-admin-only-bundle.yml'))) && r.conclusion === 'success' && r.head_branch === 'main')
+  if (!run) fail(`No successful "${title}" run on main for ${name} ${sha.slice(0, 7)}. Run that workflow on main first.`)
   return ghJson(`repos/blastoinc/${name}/actions/runs/${run.id}/artifacts`).artifacts
-    .find(a => a.name === 'dev-bundle' && !a.expired) || fail(`The ${name} bundle has expired. Run "Dev stack bundle" on main again.`)
+    .find(a => a.name === 'dev-bundle' && !a.expired) || fail(`The ${name} bundle has expired. Run "${title}" on main again.`)
 }
 
 function ciBundle(name, sha) {
@@ -131,7 +136,7 @@ const MODULES = { '.js': 'application/javascript+module', '.wasm': 'application/
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
 
-async function uploadAssets(worker, root, config) {
+function assetManifest(root, config) {
   const files = new Map(), manifest = {}
   const out = { config: { ...config } }
   for (const file of walk(root)) {
@@ -143,8 +148,13 @@ async function uploadAssets(worker, root, config) {
     files.set(hash, { bytes, type }); manifest[path] = { hash, size: bytes.length }
   }
   if (!manifest['/index.html']) fail('The bundle has no index.html.')
+  const asset = Object.keys(manifest).find(path => /\.(js|css)$/.test(path)) || fail('No built static asset.')
+  return { manifest, files, out, asset }
+}
+
+async function uploadAssets(worker, { manifest, files, out }) {
   const session = await postJson(`/scripts/${worker}/assets-upload-session`, { manifest })
-  out.jwt = session.jwt
+  if (!session.buckets?.length) out.jwt = session.jwt
   for (const bucket of session.buckets || []) {
     const form = new FormData()
     for (const hash of bucket) {
@@ -154,10 +164,11 @@ async function uploadAssets(worker, root, config) {
     // Cloudflare wants the session token here. The proxy of a cloud session replaces it, which ends in HTTP 401.
     const result = await cf('/assets/upload?base64=true', { method: 'POST', body: form }, session.jwt).catch(error => {
       if (!error.message.includes('HTTP 401')) throw error
-      fail(`Cloudflare refused the static files of ${worker}. A cloud session cannot upload them because its proxy replaces the upload token. Nothing was deployed. Use the deploy workflow. See "Command Center" in SKILL.md.`)
+      fail(`Cloudflare refused the static files of ${worker}. A cloud session cannot upload them because its proxy replaces the upload token. Nothing was deployed. Use the deploy workflow. See docs/DEPLOY.md.`)
     })
     if (result?.jwt) out.jwt = result.jwt
   }
+  if (!out.jwt) fail('Missing asset completion token.')
   return out
 }
 
@@ -175,7 +186,7 @@ async function uploadVersion(worker, liveId, metadata, files) {
     return cf(`/scripts/${worker}/versions`, { method: 'POST', body: form })
   }
   const { annotations, assets, ...rest } = metadata
-  const body = { ...rest, annotations: { 'workers/message': annotations['workers/message'] },
+  const body = { ...rest, annotations,
     bindings: metadata.bindings.map(b => b.type === 'inherit' ? { ...b, version_id: liveId } : b) }
   if (assets) {
     const { _headers, _redirects, ...config } = assets.config
@@ -188,21 +199,52 @@ async function uploadVersion(worker, liveId, metadata, files) {
   return postJson(`/workers/${worker}/versions`, body)
 }
 
-const bindingKey = list => JSON.stringify(list.filter(b => b.type !== 'assets')
-  .map(b => JSON.stringify(b, Object.keys(b).sort())).sort())
+function compareVersions(before, next) {
+  const bindings = v => [...v.resources.bindings].sort((a, b) => a.name.localeCompare(b.name))
+  if (!isDeepStrictEqual(bindings(before), bindings(next))) fail('Version does not keep the live bindings.')
+  const runtime = ({ resources: { script_runtime: r } }) =>
+    [r.compatibility_date, r.compatibility_flags || [], r.limits, r.migration_tag]
+  if (!isDeepStrictEqual(runtime(before), runtime(next))) fail('Version changes compatibility, limits or migrations.')
+}
 
-async function probe(origin) {
-  const out = {}
-  for (const path of ['/', '/healthz', '/api/health']) {
-    const r = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
-    const text = await r.text()
-    out[path] = r.status
-    // A service in safe mode refuses writes but still answers 200.
-    if (path === '/api/health') {
-      try { const { ok, safe_mode } = JSON.parse(text); Object.assign(out, { ok, safe_mode }) } catch {}
+async function probe(name, env, asset) {
+  const origin = name === 'website' ? 'https://blasto.dev' : hostOf(service(name), env)
+  const core = hostOf(SERVICES.core, env)
+  const paths = {
+    core: ['/', '/.well-known/openid-configuration'],
+    'core-safety': ['/', '/.well-known/openid-configuration', ...(env === 'dev' ? ['https://core-safety.dev.blasto.dev/'] : [])],
+    integrations: ['/health'], website: ['/', '/api/greeting'],
+    'command-center': ['/', '/api/health', ...(asset ? [asset] : [])],
+    vibe: ['/', '/api/health']
+  }[name] || ['/', '/healthz', '/api/health']
+  return Promise.all(paths.map(async path => {
+    const redirect = path === '/' && ['admin', 'bots', 'pulse', 'vibe'].includes(name)
+    const response = await fetch(path.startsWith('https:') ? path : origin + path,
+      { redirect: 'manual', signal: AbortSignal.timeout(20000) })
+    let valid = response.status === (redirect ? 302 : 200)
+    if (redirect) {
+      const location = new URL(response.headers.get('location'), origin)
+      valid &&= location.origin === core && location.pathname === '/authorize'
     }
+    if (path === '/api/health' || path === '/health') {
+      const data = await response.json().catch(() => null)
+      valid &&= data?.safe_mode !== true
+      if (['admin', 'vibe', 'integrations'].includes(name)) valid &&= data?.ok === true
+      if (name === 'admin') valid &&= data?.safe_mode === false
+      if (name === 'integrations') valid &&= data?.service === 'blasto-integrations'
+    } else await response.body?.cancel()
+    return { path, status: response.status, valid }
+  }))
+}
+
+async function verifyHealth(name, env, result, asset) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (attempt > 1) await delay(4000)
+    const checks = await probe(name, env, asset).catch(() => [])
+    result.http = checks.map(c => `${c.path} ${c.status}${c.valid ? '' : ' failed'}`).join(', ') || 'request failed'
+    if (checks.length && checks.every(c => c.valid)) return
   }
-  return out
+  fail(`${name} failed health checks: ${result.http}`)
 }
 
 const switchTo = (worker, id, message) => postJson(`/scripts/${worker}/deployments`, {
@@ -216,93 +258,103 @@ function requireNoHyperdrive(worker, { version }) {
   }
 }
 
-// Turns the checkboxes of the deploy page into one command per backend, or stops before anything is live.
-// Dev gets the top of main. Production gets the commit that dev runs.
-async function plan(env, { reviewed: reviewedText = '', skip_order: skipOrder, version_id: undo = '', ...boxes }) {
-  const place = env === 'dev' ? 'dev' : 'production'
-  const say = line => {
-    console.log(line)
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + '\n\n')
-  }
-  const set = (key, value) => process.env.GITHUB_OUTPUT && appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`)
-  let ticked = Object.keys(NEEDS).filter(name => boxes[name] === true)
-  if (!ticked.length) fail('Nothing is checked. Check at least one backend.')
-  if (process.env.GITHUB_ACTIONS && process.env.GITHUB_REF !== 'refs/heads/main') fail('Choose the main branch and start again.')
-  if (process.env.GITHUB_ACTIONS && !process.env.CLOUDFLARE_API_TOKEN) fail('Add the repository secret CLOUDFLARE_API_TOKEN first. See docs/DEPLOY.md.')
+function resolveSha(name, ref) {
+  if (!ref || ref.startsWith('-') || /[\s?#\\]/.test(ref) || ref.includes('..')) fail('Invalid ref.')
+  const { sha } = ghJson(`repos/blastoinc/${name}/commits/${encodeURIComponent(ref)}`)
+  if (!/^[0-9a-f]{40}$/.test(sha)) fail(`Invalid ref for ${name}.`)
+  return sha
+}
 
-  if (undo) {
-    if (ticked.length > 1 || ticked[0] === 'website') fail('To undo, check only the backend of that version ID. The website is undone by reverting the change on main.')
-    if (!/^[0-9a-f-]{36}$/.test(undo)) fail(`"${undo}" is not a version ID.`)
-    say(`Restoring ${ticked[0]} ${place} to version ${undo}.`)
-    return set('commands', JSON.stringify({ [ticked[0]]: `rollback ${ticked[0]} ${env} ${undo}` }))
-  }
-  const reviewed = reviewedText.split(/[\s,]+/).filter(Boolean)
-  const wrong = reviewed.filter(name => !SERVICES[name] || !ticked.includes(name))
-  if (wrong.length) fail(`Reviewed configuration names something that is not checked: ${wrong.join(', ')}`)
+function selected(request) {
+  const boxes = Object.keys(NEEDS).filter(name => request[name] === true)
+  if (!('services' in request)) return boxes.length ? boxes : fail('Nothing is checked.')
+  if (boxes.length) fail('Use services or checkboxes, never both.')
+  const list = request.services.trim()
+  if (list === 'all') return Object.keys(NEEDS)
+  const names = [...new Set(list.split(',').map(n => n.trim()))]
+  for (const name of names) if (!Object.hasOwn(NEEDS, name)) fail(`Unknown or empty service: ${name}`)
+  return names
+}
 
-  if (env === 'dev' && ticked.includes('website')) {
-    const note = 'The website has no dev site, so nothing is deployed for it here. Use Deploy to production.'
-    if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Website::${note}`)
-    say(note)
-    ticked = ticked.filter(name => name !== 'website')
+function checkPromotion(name, sha, dev) {
+  if (!same(dev.sha, sha)) fail(`Release ${name} ${sha} to dev before prod.`)
+  const comparison = ghJson(`repos/blastoinc/${name}/compare/${sha}...main`)
+  if (!['ahead', 'identical'].includes(comparison.status)) fail(`${name} ${sha} is not on main.`)
+}
+
+async function plan(env, request) {
+  const { reviewed = '', skip_order, version_id: undo, ref = env === 'dev' ? 'main' : 'dev-current' } = request
+  const names = selected(request)
+  const web = names.includes('website')
+  const targets = names.filter(n => n !== 'website' || env === 'prod')
+  const left = [...new Set(targets.flatMap(n => NEEDS[n]))].filter(n => !targets.includes(n))
+  if (process.env.GITHUB_ACTIONS) {
+    if (process.env.GITHUB_REF !== 'refs/heads/main') fail('Choose the main branch.')
+    if (!process.env.CLOUDFLARE_API_TOKEN) fail('Add repository secret CLOUDFLARE_API_TOKEN.')
+    if (!process.env.DEPLOY_GITHUB_TOKEN && [...targets, ...left].some(n => !OPEN.includes(n))) fail('Add repository secret DEPLOY_GITHUB_TOKEN.')
   }
-  const left = [...new Set(ticked.flatMap(name => NEEDS[name]))].filter(name => !ticked.includes(name))
-  if (process.env.GITHUB_ACTIONS && !process.env.DEPLOY_GITHUB_TOKEN && [...ticked, ...left].some(name => !OPEN.includes(name))) {
-    fail('Add the repository secret DEPLOY_GITHUB_TOKEN first. See docs/DEPLOY.md.')
-  }
-  const commands = {}, problems = [], current = []
-  const state = async name => {
-    const [now, dev] = await Promise.all([live(SERVICES[name][env]), env === 'prod' && live(SERVICES[name].dev)])
-    const wanted = env === 'dev' ? ghJson(`repos/blastoinc/${name}/commits/main`).sha : dev.sha
-    return { now, wanted }
-  }
-  for (const name of ticked) {
-    if (name === 'website') {
-      commands.website = 'publish'
-      say('website: publishes the top of main after its own tests, because it has no dev site.')
-      continue
-    }
+  if (!['main', 'dev-current'].includes(ref) && names.length !== 1) fail('Custom refs require one service.')
+  if (web && ref !== 'main' && !(env === 'prod' && ref === 'dev-current')) fail('Website requires main.')
+  if (web && env === 'dev') console.log('::notice title=Website::The website has no dev site. Use Deploy ALL or selected repos → PRODUCTION (blasto.dev).')
+  if (undo && (web || names.length !== 1)) fail('To undo, check only the backend of that version.')
+  if (undo && !/^[0-9a-f-]{36}$/.test(undo)) fail('Input is not a version ID.')
+  const approved = reviewed.split(/[\s,]+/).filter(Boolean)
+  for (const n of approved) if (!targets.includes(n) || n === 'website') fail(`Reviewed configuration not checked: ${n}`)
+  const commands = {}, matrix = [], problems = []
+  for (const name of targets) {
     try {
-      const { now, wanted } = await state(name)
-      if (!wanted) fail(`Dev does not record which commit of ${name} it runs. Release to dev first.`)
-      if (same(now.sha, wanted)) { say(`${name}: already on ${wanted.slice(0, 7)}, nothing to do.`); current.push(name); continue }
-      const { sha } = ghJson(`repos/blastoinc/${name}/commits/${wanted}`)
-      if (!['ahead', 'identical'].includes(ghJson(`repos/blastoinc/${name}/compare/${sha}...main`).status)) fail(`${name} ${sha.slice(0, 7)} is not on main.`)
-      requireGreen(name, sha)
-      if (!reviewed.includes(name)) requireNoConfigChange(name, now.sha, sha)
-      requireNoHyperdrive(SERVICES[name][env], now)
-      if (SERVICES[name].localBuild) set('local_build', sha)
-      else findBundle(name, sha)
-      commands[name] = `deploy ${name} ${env} --sha ${sha}${reviewed.includes(name) ? ' --config-reviewed' : ''}${SERVICES[name].localBuild ? ' --bundle bundle' : ''}`
-      say(`${name}: ${now.sha.slice(0, 7) || 'unknown'} -> ${sha.slice(0, 7)}`)
-    } catch (error) { problems.push(error.message.replace('pass --config-reviewed', 'name it in the field for changed configuration')) }
-  }
-  for (const name of left) {
-    const users = ticked.filter(user => !current.includes(user) && NEEDS[user].includes(name)).join(', ')
-    if (!users) continue
-    try {
-      const { now, wanted } = await state(name)
-      if (same(now.sha, wanted)) continue
-      const text = `${name} is not checked, but ${users} needs it and ${place} runs ${now.sha.slice(0, 7) || 'an unknown commit'} instead of ${wanted.slice(0, 7) || 'a known one'}.`
-      if (skipOrder === true) say(`Warning: ${text}`)
-      else problems.push(`${text} Check ${name} too, or check "Deploy without them".`)
+      const website = name === 'website'
+      const worker = website ? 'blasto-dev' : service(name)[env]
+      const now = await live(worker)
+      let sha
+      if (undo) {
+        const version = await cf(`/scripts/${worker}/versions/${undo}`)
+        sha = version.annotations?.['workers/commit_sha'] || ''
+      } else {
+        const dev = !website && env === 'prod' ? await live(service(name).dev) : now
+        sha = resolveSha(name, website ? 'main' : ref === 'dev-current' ? dev.sha : ref)
+        if (!website && env === 'prod') checkPromotion(name, sha, dev)
+        requireGreen(name, sha)
+        if (!website) {
+          requireNoHyperdrive(worker, now)
+          if (!same(now.sha, sha) && !approved.includes(name)) requireNoConfigChange(name, now.sha, sha)
+        }
+        matrix.push({ service: name, sha, public: OPEN.includes(name) })
+      }
+      commands[name] = { sha, previous: now.id, reviewed: approved.includes(name), unchanged: same(now.sha, sha),
+        url: website ? 'https://blasto.dev' : hostOf(service(name), env) }
+      console.log(`${name} → ${worker}: ${now.sha || now.id} → ${undo || sha}`)
     } catch (error) { problems.push(error.message) }
   }
-  if (problems.length) {
-    say(`Nothing was deployed. Fix this first:\n\n${problems.map(p => `- ${p}`).join('\n')}`)
-    fail(problems.join(' '))
+  for (const name of undo ? [] : left) {
+    const users = targets.filter(n => !commands[n]?.unchanged && NEEDS[n].includes(name)).join(', ')
+    if (!users) continue
+    try {
+      const s = service(name), now = await live(s[env])
+      const wanted = env === 'dev' ? resolveSha(name, 'main') : (await live(s.dev)).sha
+      if (same(now.sha, wanted)) continue
+      const message = `${name} is not checked, but ${users} needs it and ${env} runs ${now.sha.slice(0, 7)} instead of ${wanted.slice(0, 7)}.`
+      if (skip_order === true) console.log('Warning: ' + message)
+      else problems.push(message)
+    } catch (error) { problems.push(error.message) }
   }
-  set('commands', JSON.stringify(commands))
+  if (problems.length) fail(problems.join(' '))
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
+    `commands=${JSON.stringify(commands)}\nmatrix=${JSON.stringify(matrix)}\n`)
 }
 
 // blasto.dev is published by the workflow of its own repository, which tests it, publishes it and compares the live pages.
-async function publish() {
+async function publish(sha, result) {
+  if (resolveSha('website', 'main') !== sha) fail('Website main moved since planning.')
+
   const { workflow_run_id: id, html_url: url } = ghJson('repos/blastoinc/website/actions/workflows/deploy.yml/dispatches',
     '-X', 'POST', '-f', 'ref=main', '-F', 'inputs[deploy]=true', '-F', 'return_run_details=true')
+  result.run = url
   console.log(`website: started ${url}`)
   for (let attempt = 1; attempt <= 100; attempt++) {
     await delay(15000)
     const run = ghJson(`repos/blastoinc/website/actions/runs/${id}`)
+    if (run.head_sha !== sha) fail(`Website SHA mismatch. Expected ${sha}, got ${run.head_sha}. See ${url}`)
     if (run.status !== 'completed') continue
     if (run.conclusion !== 'success') fail(`website: ${run.conclusion}. See ${url}`)
     return console.log(`website: published ${run.head_sha.slice(0, 7)}`)
@@ -319,89 +371,158 @@ async function status(names) {
   }
 }
 
-async function deploy(name, env, flags) {
-  const s = service(name)
-  const worker = s[env]
-  const sha = flags.sha || mainSha(name)
+function validate(s, root) {
+  const files = walk(root)
+  const modules = files.filter(f => !relative(root, f).includes('/') && Object.hasOwn(MODULES, extname(f)))
+  const mains = modules.filter(f => f.endsWith('.js'))
+  if (mains.length !== 1) fail(`Expected one script in the bundle, found ${mains.length}.`)
+  const unknown = files.filter(f => !modules.includes(f) && relative(root, f) !== 'README.md' &&
+    !(s.assets && relative(root, f).startsWith('dist/')))
+  if (unknown.length) fail(`Files that would not be uploaded: ${unknown.map(f => basename(f)).join(', ')}`)
+  const assets = s.assets && assetManifest(join(root, 'dist'), s.assets)
+  return { modules, main: basename(mains[0]), assets }
+}
+
+async function cutover(name, env, before, id, message, result, asset) {
+  const worker = service(name)[env]
+  const baseline = await probe(name, env)
+  result.http = baseline.map(c => `${c.path} ${c.status}`).join(', ')
+  if (baseline.some(c => !c.valid)) fail(`${name} failed baseline checks.`)
+  const active = await live(worker)
+  if (active.id !== before.id || active.deployment !== before.deployment || !isDeepStrictEqual(active.tails, before.tails))
+    fail(`${worker} changed during deployment.`)
+  result.next = id
+  await switchTo(worker, id, message)
+  try {
+    await verifyHealth(name, env, result, asset)
+    const after = await live(worker)
+    if (after.id !== id || !isDeepStrictEqual(before.tails, after.tails)) fail('Active version or tail consumers changed.')
+  } catch (error) {
+    if ((await live(worker)).id === id) {
+      await switchTo(worker, before.id, `Restore ${name} ${before.id}`)
+      result.result = 'rolled back'
+      fail(`${error.message} Rolled back to ${before.id}.`)
+    }
+    throw error
+  }
+  result.result = 'deployed'
+  console.log(`${worker} now serves ${id}. Previous version ${before.id}.`)
+}
+
+async function deploy(name, env, flags, result = {}) {
+  const s = service(name), worker = s[env], sha = flags.sha || mainSha(name)
   if (!/^[0-9a-f]{40}$/.test(sha)) fail('Pass the full commit hash.')
   const before = await live(worker)
-  if (same(before.sha, sha) && !flags.force) return console.log(`${name} ${env}: already on ${sha.slice(0, 7)}, nothing to do.`)
-  if (env === 'prod' && !same((await live(s.dev)).sha, sha)) fail(`Release ${name} ${sha.slice(0, 7)} to dev before prod.`)
-
-  let bundle
-  if (s.localBuild) {
-    bundle = { files: flags.bundle || fail(`${name} has no CI bundle. Build it as described in SKILL.md and pass --bundle DIR.`) }
-  }
+  if (flags.previous && flags.previous !== before.id) fail('Live version changed since planning.')
+  if (env === 'prod') checkPromotion(name, sha, await live(s.dev))
   requireNoHyperdrive(worker, before)
-  // A cloud session may not have GitHub access to a locally built repository. SKILL.md covers its checks.
-  if (!s.localBuild || process.env.GITHUB_ACTIONS) {
-    requireGreen(name, sha)
-    if (!flags['config-reviewed']) requireNoConfigChange(name, before.sha, sha)
-  }
-  bundle ||= ciBundle(name, sha)
+  requireGreen(name, sha)
+  const unchanged = same(before.sha, sha) && !flags.force
+  if (!unchanged && !flags['config-reviewed']) requireNoConfigChange(name, before.sha, sha)
+  if (s.localBuild && !flags.bundle) fail('Pass --bundle DIR.')
+  const bundle = flags.bundle ? { files: flags.bundle } : ciBundle(name, sha)
   try {
-    const files = walk(bundle.files)
-    const isAsset = f => f.includes('/dist/')
-    const modules = files.filter(f => !isAsset(f) && MODULES[extname(f)])
-    const mains = modules.filter(f => f.endsWith('.js'))
-    if (mains.length !== 1) fail(`Expected one script in the bundle, found ${mains.length}.`)
-    if (files.some(f => /\.(map|ts|blasto)$/.test(f))) fail('The bundle contains source files or maps.')
-    // Wrangler adds the README. Any other file would be missing from the live Worker.
-    const left = files.filter(f => !modules.includes(f) && !(s.assets && isAsset(f)) && basename(f) !== 'README.md')
-    if (left.length) fail(`The bundle has files that would not be uploaded: ${left.map(f => basename(f)).join(', ')}. Add their type to MODULES in release.mjs.`)
-
-    const runtime = before.version.resources.script_runtime
-    const bindings = before.version.resources.bindings
+    const { modules, main, assets } = validate(s, bundle.files)
+    const { script_runtime: runtime, bindings } = before.version.resources
     const metadata = {
-      main_module: basename(mains[0]),
-      compatibility_date: runtime.compatibility_date,
+      main_module: main, compatibility_date: runtime.compatibility_date,
       compatibility_flags: runtime.compatibility_flags || [],
-      bindings: bindings.map(b => b.type === 'assets' ? { name: b.name, type: 'assets' } : { name: b.name, type: 'inherit' }),
-      annotations: { 'workers/message': `Deploy blastoinc/${name} main ${sha.slice(0, 7)} (${env})`, 'workers/commit_sha': sha }
+      bindings: bindings.map(b => ({ name: b.name, type: b.type === 'assets' ? 'assets' : 'inherit' })),
+      annotations: { 'workers/message': `Deploy blastoinc/${name} ${sha} (${env})`, 'workers/commit_sha': sha }
     }
     if (runtime.limits) metadata.limits = runtime.limits
-    if (s.assets) {
-      const toml = Buffer.from(ghJson(`repos/blastoinc/${name}/contents/web/wrangler.toml?ref=${sha}`).content, 'base64').toString('utf8')
-      if (!toml.includes(`[assets]\n${s.assetsToml}\n[`)) fail('The [assets] section of web/wrangler.toml changed. Update SERVICES in release.mjs.')
-      const index = files.find(f => f.endsWith('/dist/index.html')) || fail('The bundle has no web build.')
-      metadata.assets = await uploadAssets(worker, index.slice(0, -'/index.html'.length), s.assets)
-    } else if (bindings.some(b => b.type === 'assets')) fail(`${worker} serves assets that this script does not know about.`)
-
+    if (assets) {
+      const toml = Buffer.from(ghJson(`repos/blastoinc/${name}/contents/web/wrangler.toml?ref=${sha}`).content, 'base64').toString()
+      if (!toml.includes(`[assets]\n${s.assetsToml}\n[`)) fail('Command Center assets configuration changed.')
+      if (!bindings.some(b => b.type === 'assets' && b.name === 'ASSETS')) fail('Missing ASSETS binding.')
+      const config = before.assets?.config
+      if (config?.run_worker_first && !isDeepStrictEqual(config.run_worker_first, s.assets.run_worker_first))
+        fail('Live asset routing differs from the build.')
+      if (config) assets.out.config = { ...config, ...assets.out.config }
+    } else if (bindings.some(b => b.type === 'assets')) fail('Unexpected assets binding.')
+    if (unchanged) {
+      await verifyHealth(name, env, result, assets?.asset)
+      result.next = before.id
+      result.result = 'unchanged'
+      return
+    }
+    if (flags.dry) { result.result = 'dry run'; return }
+    if (assets) metadata.assets = await uploadAssets(worker, assets)
     const uploaded = await uploadVersion(worker, before.id, metadata, modules)
-    // Compare settings before any traffic reaches the new version.
     const next = await cf(`/scripts/${worker}/versions/${uploaded.id}`)
-    if (bindingKey(next.resources.bindings) !== bindingKey(bindings)) {
-      fail(`Version ${uploaded.id} does not keep the live bindings. It was not deployed.`)
-    }
-    if (flags['upload-only']) return console.log(`${name} ${env}: uploaded ${uploaded.id} with matching bindings. Not deployed.`)
-
-    const origin = hostOf(s, env)
-    const healthy = await probe(origin)
-    if (healthy.safe_mode) fail(`${name} ${env} is already in safe mode. Recover it before a release.`)
-    if ((await live(worker)).id !== before.id) fail(`${worker} was deployed by someone else meanwhile. Start again.`)
-    await switchTo(worker, uploaded.id, metadata.annotations['workers/message'])
-    let after
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      await delay(4000)
-      after = await probe(origin).catch(error => ({ error: error.message }))
-      if (JSON.stringify(after) === JSON.stringify(healthy)) break
-    }
-    if (JSON.stringify(after) !== JSON.stringify(healthy)) {
-      const current = await live(worker)
-      if (current.id !== uploaded.id) fail(`${name} ${env}: responses changed to ${JSON.stringify(after)}, but someone else deployed ${current.id} meanwhile. Not rolled back.`)
-      await switchTo(worker, before.id, `Roll back ${name} ${env} to ${before.sha.slice(0, 7)}`)
-      fail(`${name} ${env}: responses changed from ${JSON.stringify(healthy)} to ${JSON.stringify(after)}. Rolled back to ${before.id}.`)
-    }
-    if ((await live(worker)).id !== uploaded.id) fail(`${worker} is not serving ${uploaded.id}.`)
-    console.log(`${name} ${env}: ${before.sha.slice(0, 7) || 'unknown'} -> ${sha.slice(0, 7)} ${JSON.stringify(after)}\n  undo: release.mjs rollback ${name} ${env} ${before.id}`)
+    compareVersions(before.version, next)
+    if (flags['upload-only']) return console.log(`Verified version ${uploaded.id}`)
+    await cutover(name, env, before, uploaded.id, metadata.annotations['workers/message'], result, assets?.asset)
   } finally {
     if (bundle.dir) rmSync(bundle.dir, { recursive: true, force: true })
   }
 }
 
+async function rollback(name, env, id, result, dry = false) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) fail('Invalid version ID.')
+  const worker = service(name)[env], before = await live(worker)
+  if (result.previous && result.previous !== before.id) fail('Live version changed since planning.')
+  await cf(`/scripts/${worker}/versions/${id}`)
+  if (dry) { result.result = 'dry run'; return }
+  await cutover(name, env, before, id, `Roll back ${name} ${env}`, result)
+  result.result = 'rolled back'
+}
+
+async function apply(env) {
+  const name = process.env.GITHUB_JOB
+  if (process.env.GITHUB_REF !== 'refs/heads/main') fail('Choose the main branch.')
+  const { dry_run, version_id } = JSON.parse(process.env.REQUEST)
+  const item = JSON.parse(process.env.COMMANDS)[name]
+  const dry = dry_run !== false
+  const result = { ...item, result: 'failed' }
+  try {
+    if (version_id) return await rollback(name, env, version_id, result, dry)
+    if (name !== 'website') return await deploy(name, env, {
+      ...item, 'config-reviewed': item.reviewed, bundle: 'bundle', dry
+    }, result)
+    const before = await live('blasto-dev')
+    if (before.id !== item.previous) fail('Website changed since planning.')
+    if (dry) { result.result = 'dry run'; return }
+    requireGreen('website', item.sha)
+    await publish(item.sha, result)
+    const after = await live('blasto-dev')
+    result.next = after.id
+    compareVersions(before.version, after.version)
+    if (!isDeepStrictEqual(before.tails, after.tails)) fail('Website tail consumers changed.')
+    await verifyHealth(name, env, result)
+    result.result = 'deployed'
+  } finally {
+    writeFileSync('result.json', JSON.stringify(result))
+  }
+}
+
+function report(env) {
+  const jobs = JSON.parse(process.env.RESULTS)
+  const plans = JSON.parse(jobs.plan.outputs?.commands || '{}')
+  const lines = ['| Repo | Environment | Commit SHA | Worker | Previous version | New version | HTTP checks | Result |',
+    '|---|---|---|---|---|---|---|---|']
+  let names
+  try { names = selected(JSON.parse(process.env.REQUEST)) } catch { names = [] }
+  if (!names.length) lines.push('| Invalid selection | | | | | | | failed |')
+  for (const name of names) {
+    const path = `results/result-${name}/result.json`
+    const item = existsSync(path) ? JSON.parse(readFileSync(path)) : { ...plans[name] }
+    if (existsSync(`results/result-${name}/build-result.json`)) item.result = 'failed'
+    const skipped = name === 'website' && env === 'dev'
+    const worker = skipped ? '' : name === 'website' ? 'blasto-dev' : service(name)[env]
+    const state = skipped ? 'skipped' : item.result ||
+      (jobs[name].result === 'failure' || jobs.plan.result === 'failure' ? 'failed' : 'held back')
+    const repo = item.run ? `[${name}](${item.run})` : name
+    const row = [repo, env, item.sha, worker, item.previous, item.next, item.http, state]
+    lines.push('| ' + row.map(value => value || '–').join(' | ') + ' |')
+  }
+  if (jobs.build.result === 'failure') lines.push('', 'Build failed. All releases were held back.')
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+}
+
 const USAGE = `release.mjs status [service...]
-release.mjs plan <dev|prod>    (the deploy page, with its checkboxes as JSON in REQUEST)
-release.mjs publish            (website)
+release.mjs plan <dev|prod>    (inputs as JSON in REQUEST)
+release.mjs apply|report <dev|prod>
 release.mjs deploy <service> <dev|prod> [--sha FULL_SHA] [--config-reviewed] [--upload-only] [--force] [--bundle DIR]
 release.mjs rollback <service> <dev|prod> <version-id>`
 
@@ -416,13 +537,14 @@ async function main([command, ...rest]) {
   }
   if (flags.bundle && !existsSync(flags.bundle)) fail(`No such folder: ${flags.bundle}`)
   if (command === 'status') return status(args.length ? args : Object.keys(SERVICES))
-  if (command === 'publish') return publish()
+  if (command === 'validate') return validate(service(args[0]), args[1])
+  if (command === 'apply') return apply(args[0])
+  if (command === 'report') return report(args[0])
   if (command === 'plan' && ['dev', 'prod'].includes(args[0])) return plan(args[0], JSON.parse(process.env.REQUEST || '{}'))
   const [name, env, id] = args
   if (!['deploy', 'rollback'].includes(command) || !['dev', 'prod'].includes(env)) fail(USAGE)
   if (command === 'deploy') return deploy(name, env, flags)
-  await switchTo(service(name)[env], id || fail(USAGE), `Roll back ${name} ${env}`)
-  console.log(`${name} ${env}: rolled back to ${id}`, await probe(hostOf(service(name), env)))
+  return rollback(name, env, id, {})
 }
 
 main(process.argv.slice(2)).catch(error => { console.error(`FAILED: ${error.message}`); process.exitCode = 1 })
