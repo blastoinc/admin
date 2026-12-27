@@ -279,7 +279,7 @@ function checkPromotion(name, sha, dev) {
 }
 
 async function plan(env, request) {
-  const { reviewed = '', skip_order, version_id: undo, ref = env === 'dev' ? 'main' : 'dev-current' } = request
+  const { reviewed = '', skip_order, version_id: undo, ref = 'main' } = request
   const names = selected(request)
   const web = names.includes('website')
   const targets = names.filter(n => n !== 'website' || env === 'prod')

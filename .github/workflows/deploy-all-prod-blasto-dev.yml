@@ -54,10 +54,10 @@ on:
         type: boolean
         default: true
       ref:
-        description: Repository ref (custom refs require one repository)
+        description: Use main for the latest commit or dev-current for the commit running in dev
         type: string
         required: true
-        default: dev-current
+        default: main
       skip_order:
         description: Allow unselected dependencies to be behind
         type: boolean

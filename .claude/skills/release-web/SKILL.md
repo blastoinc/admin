@@ -37,7 +37,7 @@ gh api -X POST repos/blastoinc/admin/actions/workflows/deploy-all-dev-blasto-dev
 gh run watch RUN_ID --repo blastoinc/admin --exit-status
 ```
 
-Review the plan, then repeat with `inputs[dry_run]=false` for an authorized deployment. Check the summary and live service. For production repeat both steps with `deploy-all-prod-blasto-dev.yml`. Its default ref promotes the commit running in dev. Website uses main and Admin waits for its tests and live page comparison.
+Review the plan, then repeat with `inputs[dry_run]=false` for an authorized deployment. Check the summary and live service. For production repeat both steps with `deploy-all-prod-blasto-dev.yml`. Both workflows default to `main`. Production requires each backend commit to be live in dev. Set `inputs[ref]=dev-current` to promote an older dev commit that is still on main. Website uses main and Admin waits for its tests and live page comparison.
 
 If a check fails, inspect `gh run view RUN_ID --repo blastoinc/admin --log-failed`. Hold back dependent services. Use `reviewed` only after reviewing configuration changes and applying required migrations separately. Never use a plain Wrangler deploy.
 
