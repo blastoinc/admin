@@ -76,17 +76,17 @@ jobs:
         with:
           name: result-${{ matrix.service }}
           path: ${{ runner.temp }}/build-result.json
-  core-safety:
-    name: Deploy Core Safety → ${{ inputs.target == 'dev' && 'blastoinc-dev-core-safety' || 'blasto-core-safety' }}
+  admin:
+    name: Deploy Admin → ${{ inputs.target == 'dev' && 'blastoinc-dev-admin' || 'blasto-admin' }}
     needs: [plan, build]
-    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['core-safety'] }}
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['admin'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env: &plan-data
       COMMANDS: ${{ needs.plan.outputs.commands }}
     environment:
       name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
-      url: ${{ fromJSON(needs.plan.outputs.commands)['core-safety'].url }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['admin'].url }}
     steps: &steps
       - *checkout
       - *node
@@ -105,20 +105,9 @@ jobs:
           name: result-${{ github.job }}
           path: result.json
           if-no-files-found: warn
-  admin:
-    name: Deploy Admin → ${{ inputs.target == 'dev' && 'blastoinc-dev-admin' || 'blasto-admin' }}
-    needs: [plan, build]
-    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['admin'] }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env: *plan-data
-    environment:
-      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
-      url: ${{ fromJSON(needs.plan.outputs.commands)['admin'].url }}
-    steps: *steps
   core:
     name: Deploy Core → ${{ inputs.target == 'dev' && 'blastoinc-dev-core' || 'blasto-core' }}
-    needs: [plan, build, core-safety, admin]
+    needs: [plan, build, admin]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['core'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -129,7 +118,7 @@ jobs:
     steps: *steps
   vibe:
     name: Deploy Vibe → ${{ inputs.target == 'dev' && 'blastoinc-dev-vibe' || 'blasto-vibe' }}
-    needs: [plan, build, core-safety, admin, core]
+    needs: [plan, build, admin, core]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['vibe'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -140,7 +129,7 @@ jobs:
     steps: *steps
   bots:
     name: Deploy Bots → ${{ inputs.target == 'dev' && 'blastoinc-dev-bots' || 'blasto-bots' }}
-    needs: [plan, build, core-safety, admin, core, vibe]
+    needs: [plan, build, admin, core, vibe]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['bots'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -151,7 +140,7 @@ jobs:
     steps: *steps
   pulse:
     name: Deploy Pulse → ${{ inputs.target == 'dev' && 'blastoinc-dev-pulse' || 'blasto-pulse' }}
-    needs: [plan, build, core-safety, admin, core, vibe]
+    needs: [plan, build, admin, core, vibe]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['pulse'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -162,7 +151,7 @@ jobs:
     steps: *steps
   command-center:
     name: Deploy Command Center → ${{ inputs.target == 'dev' && 'blastoinc-dev-command' || 'command-center' }}
-    needs: [plan, build, core-safety, admin, core]
+    needs: [plan, build, admin, core]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['command-center'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -173,7 +162,7 @@ jobs:
     steps: *steps
   integrations:
     name: Deploy Integrations → ${{ inputs.target == 'dev' && 'blastoinc-dev-integrations' || 'blasto-integrations' }}
-    needs: [plan, build, core-safety, admin, core]
+    needs: [plan, build, admin, core]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['integrations'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -195,7 +184,7 @@ jobs:
     steps: *steps
   report:
     name: Report deployment results for ${{ inputs.target == 'dev' && 'DEV' || 'PRODUCTION' }}
-    needs: [plan, build, core-safety, admin, core, vibe, bots, pulse, command-center, integrations, website]
+    needs: [plan, build, admin, core, vibe, bots, pulse, command-center, integrations, website]
     if: always()
     runs-on: ubuntu-latest
     steps:

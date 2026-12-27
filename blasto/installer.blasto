@@ -38,8 +38,8 @@ export function packageName(file: string): boolean {
     return file.endsWith(".tgz") && only(file.stripSuffix(".tgz"), wordChars() + ".");
 }
 
-/// Every part that a release needs. Admin and core-safety, which guards Core, are not licensed products.
-export function releaseParts(): string { return "admin,core-safety,core,vibe,bots,pulse,command-center"; }
+/// Every part that a release needs. Admin is not a licensed product.
+export function releaseParts(): string { return "admin,core,vibe,bots,pulse,command-center"; }
 
 /// Check the version and every file name and digest, or every image, of a release.
 export function releaseComplete(target: string, version: string, parts: string[]): boolean {
