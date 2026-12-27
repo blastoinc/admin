@@ -194,6 +194,52 @@ test("invite actions page through results, reset after creation and distinguish 
   assert.equal(ui.calls.at(-1)[1], catalogs.en.signupMailSent);
 });
 
+test("the owner approves the ticked waitlist requests in one step", async () => {
+  const entry = (id, status) => ({ id, status, name: id, email: id + "@example.org", company: "", use_case: "" });
+  const list = "GET /api/admin/waitlist", approve = (id) => "POST /api/admin/waitlist/" + id + "/approve";
+  const routes = {
+    [list]: { data: { requests: [entry("a", "pending"), entry("b", "pending"), entry("c", "pending"), entry("d", "declined")] } },
+    [approve("a")]: { error: "Not found", message: catalogs.en["Not found"] },
+    [approve("b")]: { data: { email_sent: false, email_error: catalogs.en.signupMailFailed } },
+    [approve("c")]: { data: { email_sent: true } },
+    "GET /api/admin/invites?page=1&page_size=25": { data: {
+      invites: [], pagination: { page: 1, total: 0, total_pages: 1, has_prev: false, has_next: false },
+    } },
+  };
+  const prompts = [];
+  let agree = false, ticked = [];
+  const page = await dashboard({}, undefined, routes, { confirm: (text) => { prompts.push(text); return agree; } });
+  const posts = () => page.requests.filter(([method]) => method === "POST").map(([, url]) => url);
+  await page.click("tab:6");
+  const root = page.elements["#root"];
+  root.querySelectorAll = (selector) =>
+    selector === "[data-request]:checked" ? ticked.map((request) => ({ dataset: { request } })) : [];
+  assert.deepEqual([...root.innerHTML.matchAll(/type="checkbox" data-request="(\w+)"/g)].map((match) => match[1]), ["a", "b", "c"]);
+
+  await page.click("approveSelected");
+  assert.equal(page.ui.calls.at(-1)[1], catalogs.en.approveSelectedNone);
+  assert.deepEqual(prompts, []);
+
+  ticked = ["a", "b", "c"];
+  await page.click("approveSelected");
+  assert.deepEqual(prompts, [catalogs.en.approveSelectedConfirm.replace("{{total}}", "3")]);
+  assert.deepEqual(posts(), []);
+
+  // One request failed and one email was not sent. The others still go through.
+  agree = true;
+  await page.click("approveSelected");
+  assert.deepEqual(posts(), ["a", "b", "c"].map((id) => "/api/admin/waitlist/" + id + "/approve"));
+  const [, message, { kind }] = page.ui.calls.findLast(([name]) => name === "toast");
+  assert.equal(message, "Approved and emailed: 1. Approved without email: 1. Failed: 1.");
+  assert.equal(kind, "warning");
+  assert.equal(page.requests.filter(([method, url]) => method + " " + url === list).length, 2);
+
+  // Without a pending request there is nothing to select.
+  routes[list] = { data: { requests: [entry("d", "declined")] } };
+  await page.click("tab:6");
+  assert.ok(!root.innerHTML.includes("approveSelected") && !root.innerHTML.includes("data-request"));
+});
+
 test("every waitlist row can be deleted after confirmation", async () => {
   const entry = (id, status, extra) => ({ id, status, name: id, email: id + "@example.org", company: "", use_case: "", ...extra });
   const requests = [

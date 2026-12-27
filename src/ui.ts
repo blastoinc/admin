@@ -545,10 +545,13 @@ async function render(requestedPage = invitePage) {
     invitePage = pagination.page;
     content =
       '<h2 class="pad">' + t("waitlist") + "</h2>" +
+      (requests.some((r) => r.status === "pending")
+        ? '<div class="row pad">' + btn(t("approveSelected"), "approveSelected") + "</div>" : "") +
       table(
         [t("name"), t("email"), t("company"), t("useCase"), t("status"), t("actions")],
         requests.map(r => [
-          esc(r.name), esc(r.email), esc(r.company), esc(r.use_case), badge(r.status),
+          (r.status === "pending" ? '<label><input type="checkbox" data-request="' + esc(r.id) + '"> ' + esc(r.name) + "</label>" : esc(r.name)),
+          esc(r.email), esc(r.company), esc(r.use_case), badge(r.status),
           (r.status !== "pending" && r.invite_code ? "<code>" + esc(r.invite_code) + "</code>" : "") + group(
             r.status === "pending" && btn(t("approveInvite"), "approveSignup:" + r.id, true),
             r.status === "pending" && btn(t("decline"), "declineSignup:" + r.id, "danger"),
@@ -1430,10 +1433,33 @@ function inviteSaved({ data }) {
   invitePage = 1;
   return refresh();
 }
+/** Approves the ticked requests one by one, so that one failure does not stop the others. */
+function approveSelected() {
+  const ids = Array.from(root.querySelectorAll("[data-request]:checked"), (box) => box.dataset.request);
+  if (!ids.length) return void toast(t("approveSelectedNone"), "info");
+  if (!confirm(t("approveSelectedConfirm", { total: ids.length }))) return;
+  return [async () => {
+    let sent = 0, unsent = 0, failed = 0;
+    for (const id of ids)
+      try {
+        const { data } = await admin("waitlist/" + id + "/approve", {});
+        if (data.email_sent) sent++;
+        else unsent++;
+      } catch {
+        failed++;
+      }
+    return { sent, unsent, failed };
+  }, { pending: "ui.working", done(counts) {
+    toast(t("approveSelectedDone", counts), counts.unsent || counts.failed ? "warning" : "success");
+    invitePage = 1;
+    return refresh();
+  } }];
+}
 /** Buttons that change something and then draw the page again. */
 const changes = {
   revokeSignup: (id) => [() => admin("invites/" + id + "/revoke", {}), { message: "inviteRevoked" }],
   approveSignup: (id) => [() => admin("waitlist/" + id + "/approve", {}), { done: inviteSaved }],
+  approveSelected,
   declineSignup: (id) => [() => admin("waitlist/" + id, { status: "declined" }, "PATCH"), { message: "requestDeclined" }],
   deleteSignup: (id) => confirmed("confirmRequest") &&
     [() => admin("waitlist/" + id, undefined, "DELETE"), { pending: "deleting", message: "requestDeleted" }],
