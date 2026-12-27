@@ -1,6 +1,6 @@
 ---
 name: release-web
-description: Release the Blasto web backends (core-safety, admin, core, vibe, pulse, command-center and website) to dev and then prod. Use for "/release-web", "release the backends", "deploy to dev and prod" or a release status check. Never builds installers, desktop or mobile apps, or customer images.
+description: Release the Blasto web backends (core-safety, admin, core, vibe, bots, pulse, command-center and website) to dev and then prod. Use for "/release-web", "release the backends", "deploy to dev and prod" or a release status check. Never builds installers, desktop or mobile apps, or customer images.
 argument-hint: "[status | dev | prod] [service...]"
 ---
 
@@ -20,19 +20,19 @@ The **Deploy to dev** and **Deploy to production** workflows in GitHub Actions r
 
 ## Before you start
 
-1. Attach `core`, `vibe`, `pulse`, `command-center` and `website` from `blastoinc` with `add_repo` if this session lacks them. They need no clone. `core-safety` is public.
+1. Attach `core`, `vibe`, `bots`, `pulse`, `command-center` and `website` from `blastoinc` with `add_repo` if this session lacks them. They need no clone. `core-safety` is public.
 2. Run `node .claude/skills/release-web/scripts/release.mjs status`. If Cloudflare answers with an authentication error, ask for a new token with `request_credential` for `api.cloudflare.com`. It needs to edit Workers scripts in the Blasto account.
 
 ## Release
 
-Run every command from the root of the admin repository. Work in this order: core-safety, admin, core, vibe, pulse, command-center, website. Skip services that `status` shows as current.
+Run every command from the root of the admin repository. Work in this order: core-safety, admin, core, vibe, bots, pulse, command-center, website. Skip services that `status` shows as current.
 
 1. Deploy each service to dev: `release.mjs deploy <service> dev`. In a cloud session, release command-center with the workflow in "Command Center" below, for dev and for prod.
-2. Check dev in a browser: `node .claude/skills/release-web/scripts/smoke.cjs core.dev.blasto.dev admin.dev.blasto.dev vibe.dev.blasto.dev pulse.dev.blasto.dev command.dev.blasto.dev`.
+2. Check dev in a browser: `node .claude/skills/release-web/scripts/smoke.cjs core.dev.blasto.dev admin.dev.blasto.dev vibe.dev.blasto.dev bots.dev.blasto.dev pulse.dev.blasto.dev command.dev.blasto.dev`.
 3. Deploy to prod only the services that passed: `release.mjs deploy <service> prod`.
 4. Run the same browser check without `.dev` in the names, then run `status` again.
 
-Workflows run only by hand, so first run the "Dev stack bundle" workflow on `main` for the service. The script takes the bundle it built for the exact `main` commit. It stops when a check is not green, when Wrangler files or migrations changed, when the new version would lose a setting, or when prod would get a commit that dev does not run. After the switch it compares the responses and safe mode with those from before. It rolls back if they differ, unless someone else has deployed since. It refuses Workers that use Hyperdrive, because the CI bundle has no MySQL driver.
+Workflows run only by hand, so first run the "Dev stack bundle" workflow on `main` for the service. The script takes the bundle it built for the exact `main` commit. It stops when a check is not green, when Wrangler files or migrations changed, when the bundle has a file it would not upload, when the new version would lose a setting, or when prod would get a commit that dev does not run. After the switch it compares the responses and safe mode with those from before. It rolls back if they differ, unless someone else has deployed since. It refuses Workers that use Hyperdrive, because the CI bundle has no MySQL driver.
 
 When it stops, fix the cause or report it. Use `--config-reviewed` only after you read the changed files and applied what they need. Go on with the other services, but hold back services that depend on a failed one. All of them sign in through core and core-safety.
 

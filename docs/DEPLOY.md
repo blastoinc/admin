@@ -16,6 +16,7 @@ The website has no dev site. **Deploy to dev** says so and deploys nothing for i
 | Core Safety, Admin | Nothing first | Admin signs in through Core, but goes first because Core needs its licenses |
 | Core | Core Safety, Admin | Every request arrives through Core Safety. Admin answers license checks and invites |
 | Vibe, Command Center | Core Safety, Admin, Core | Sign-in and licenses |
+| Bots | Core Safety, Admin, Core, Vibe | Sign-in, licenses and work handed to Vibe |
 | Pulse | Core Safety, Admin, Core, Vibe | Sign-in, licenses and projects handed to Vibe |
 | Website | Admin | Waitlist, invites and licenses |
 
@@ -30,7 +31,7 @@ The first job checks everything before anything is live. It stops and lists all 
 Save two repository secrets here in `admin`, under **Settings > Secrets and variables > Actions**. The other repositories need nothing new.
 
 1. `CLOUDFLARE_API_TOKEN`: a Cloudflare API token that can edit Workers scripts in the Blasto account.
-2. `DEPLOY_GITHUB_TOKEN`: a fine-grained personal access token with `blastoinc` as resource owner. Select the repositories `core`, `vibe`, `pulse`, `command-center` and `website`. Give it **Contents: Read-only** and **Actions: Read and write**. Actions needs write access only to start the website's workflow. Renew the token before it expires.
+2. `DEPLOY_GITHUB_TOKEN`: a fine-grained personal access token with `blastoinc` as resource owner. Select the repositories `core`, `vibe`, `bots`, `pulse`, `command-center` and `website`. Give it **Contents: Read-only** and **Actions: Read and write**. Actions needs write access only to start the website's workflow. Renew the token before it expires.
 
 Admin and Core Safety deploy without the second one.
 

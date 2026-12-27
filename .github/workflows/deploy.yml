@@ -95,6 +95,13 @@ jobs:
     timeout-minutes: 30
     environment: *environment
     steps: *steps
+  bots:
+    needs: [plan, core-safety, admin, core, vibe]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['bots'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: *environment
+    steps: *steps
   pulse:
     needs: [plan, core-safety, admin, core, vibe]
     if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['pulse'] }}
@@ -117,7 +124,7 @@ jobs:
     environment: *environment
     steps: *steps
   report:
-    needs: [plan, core-safety, admin, core, vibe, pulse, command-center, website]
+    needs: [plan, core-safety, admin, core, vibe, bots, pulse, command-center, website]
     if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     steps:

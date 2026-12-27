@@ -16,7 +16,7 @@ const run = (path, conclusion = "success", id = 1) => ({
 const ci = [run("ci"), run("dev-bundle")];
 
 // "live" maps a Worker to the commit that it runs. Every other Worker runs the old one. main is at the next one.
-function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", request, env: extra } = {}) {
+function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", bundled = {}, request, env: extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "release-test-"));
   try {
     const log = join(dir, "calls"), output = join(dir, "output");
@@ -47,7 +47,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (hostname !== "api.cloudflare.com") return Response.json({ ok: true });
   const [, api, worker, kind, id] = pathname.match(/workers\\/(\\w+)\\/([^/]+)\\/(\\w+)\\/?(.*)/);
   const inherited = api === "workers" ? " from " + JSON.parse(init.body).bindings[0].version_id : "";
-  if (init.method === "POST") appendFileSync(${JSON.stringify(log)}, kind + " " + worker + inherited + "\\n");
+  const files = init.body instanceof FormData ? [...init.body.values()].filter((f) => f.name && f.name !== "blob" && f.name !== "worker.js") : [];
+  const modules = files.map((f) => " " + f.name + ":" + f.type).join("");
+  if (init.method === "POST") appendFileSync(${JSON.stringify(log)}, kind + " " + worker + inherited + modules + "\\n");
   let result;
   if (kind === "deployments" && init.method === "POST") current[worker] = JSON.parse(init.body).versions[0].version_id;
   else if (kind === "deployments") result = { deployments: [{ versions: [{ version_id: current[worker] || "before" }] }] };
@@ -61,6 +63,7 @@ globalThis.fetch = async (url, init = {}) => {
     const bundle = join(dir, "bundle");
     mkdirSync(bundle);
     writeFileSync(join(bundle, "worker.js"), "export default {}");
+    for (const [name, text] of Object.entries(bundled)) writeFileSync(join(bundle, name), text);
     if (args[0] === "deploy") args = [...args, "--bundle", bundle];
     const env = { ...process.env, PATH: dir + ":" + process.env.PATH, GITHUB_ACTIONS: "true", GITHUB_REF: "refs/heads/main",
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, "summary"), GH_TOKEN: "admin", DEPLOY_GITHUB_TOKEN: "private",
@@ -76,16 +79,16 @@ globalThis.fetch = async (url, init = {}) => {
 }
 // The page sends every checkbox and field.
 const check = (...names) => ({
-  ...Object.fromEntries(["core-safety", "admin", "core", "vibe", "pulse", "command-center", "website"].map((n) => [n, names.includes(n)])),
+  ...Object.fromEntries(["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center", "website"].map((n) => [n, names.includes(n)])),
   skip_order: false, reviewed: "", version_id: "",
 });
 
 test("dev gets the top of main of every checked backend and says that the website has no dev site", () => {
   const { code, out, error, commands, calls } = release(["plan", "dev"],
-    { request: check("core-safety", "admin", "core", "vibe", "pulse", "command-center", "website") });
+    { request: check("core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center", "website") });
   assert.equal(code, 0, error);
   assert.match(out, /::notice title=Website::The website has no dev site/);
-  assert.deepEqual(Object.keys(commands), ["core-safety", "admin", "core", "vibe", "pulse", "command-center"]);
+  assert.deepEqual(Object.keys(commands), ["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center"]);
   assert.equal(commands["core-safety"], `deploy core-safety dev --sha ${next} --bundle bundle`);
   assert.equal(commands.core, `deploy core dev --sha ${next}`);
   assert.equal(calls, "");
@@ -180,4 +183,15 @@ test("nothing is uploaded when a check, the configuration or dev is not ready", 
     assert.match(error, reason);
     assert.equal(calls, "");
   }
+});
+
+test("icons are uploaded as text, and a file of an unknown type stops the release", () => {
+  const args = ["deploy", "core-safety", "dev", "--sha", next];
+  const icon = release(args, { bundled: { "bots.svg": "<svg/>", "README.md": "Wrangler" } });
+  assert.equal(icon.code, 0, icon.error);
+  assert.match(icon.calls, /^versions blastoinc-dev-core-safety bots\.svg:text\/plain\n/);
+  const unknown = release(args, { bundled: { "logo.png": "x" } });
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.error, /would not be uploaded: logo\.png/);
+  assert.equal(unknown.calls, "");
 });

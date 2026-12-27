@@ -27,6 +27,7 @@ const SERVICES = {
   admin: { dev: 'blastoinc-dev-admin', prod: 'blasto-admin', host: 'admin' },
   core: { dev: 'blastoinc-dev-core', prod: 'blasto-core', host: 'core' },
   vibe: { dev: 'blastoinc-dev-vibe', prod: 'blasto-vibe', host: 'vibe' },
+  bots: { dev: 'blastoinc-dev-bots', prod: 'blasto-bots', host: 'bots' },
   pulse: { dev: 'blastoinc-dev-pulse', prod: 'blasto-pulse', host: 'pulse' },
   'command-center': {
     dev: 'blastoinc-dev-command', prod: 'command-center', host: 'command',
@@ -34,12 +35,13 @@ const SERVICES = {
     assets: { run_worker_first: ['/api/*'] }, assetsToml: 'directory = "./dist"\nrun_worker_first = ["/api/*"]'
   }
 }
-// What must be up to date first: license checks come from admin, sign-in from core behind core-safety, and Pulse hands
-// projects to Vibe. Admin also signs in through core, but goes first because core needs its licenses.
+// What must be up to date first: license checks come from admin, sign-in from core behind core-safety, and Bots and
+// Pulse hand work to Vibe. Admin also signs in through core, but goes first because core needs its licenses.
 // "needs" in .github/workflows/deploy.yml must match. test/release.test.js compares them.
 const NEEDS = {
   'core-safety': [], admin: [], core: ['core-safety', 'admin'], vibe: ['core-safety', 'admin', 'core'],
-  pulse: ['core-safety', 'admin', 'core', 'vibe'], 'command-center': ['core-safety', 'admin', 'core'], website: ['admin']
+  bots: ['core-safety', 'admin', 'core', 'vibe'], pulse: ['core-safety', 'admin', 'core', 'vibe'],
+  'command-center': ['core-safety', 'admin', 'core'], website: ['admin']
 }
 // The deploy page runs on a commit of admin, so its own runs never count as checks.
 const BUTTON = /(^|\/)deploy-(dev|production)\.yml$/
@@ -124,6 +126,8 @@ function ciBundle(name, sha) {
   return { dir, files: join(dir, 'files') }
 }
 
+// Bots imports its app icons as text, so its bundle has .svg modules.
+const MODULES = { '.js': 'application/javascript+module', '.wasm': 'application/wasm', '.svg': 'text/plain' }
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
 
@@ -161,7 +165,7 @@ async function uploadAssets(worker, root, config) {
 // live, that is not the live one. Cloudflare's newer endpoint can name the version to inherit from.
 async function uploadVersion(worker, liveId, metadata, files) {
   const modules = files.map(file => ({
-    name: basename(file), type: file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript+module', bytes: readFileSync(file)
+    name: basename(file), type: MODULES[extname(file)], bytes: readFileSync(file)
   }))
   const { items: [newest] } = await cf(`/scripts/${worker}/versions?per_page=1`)
   if (newest.id === liveId) {
@@ -338,10 +342,13 @@ async function deploy(name, env, flags) {
   try {
     const files = walk(bundle.files)
     const isAsset = f => f.includes('/dist/')
-    const modules = files.filter(f => !isAsset(f) && /\.(js|wasm)$/.test(f))
+    const modules = files.filter(f => !isAsset(f) && MODULES[extname(f)])
     const mains = modules.filter(f => f.endsWith('.js'))
     if (mains.length !== 1) fail(`Expected one script in the bundle, found ${mains.length}.`)
     if (files.some(f => /\.(map|ts|blasto)$/.test(f))) fail('The bundle contains source files or maps.')
+    // Wrangler adds the README. Any other file would be missing from the live Worker.
+    const left = files.filter(f => !modules.includes(f) && !(s.assets && isAsset(f)) && basename(f) !== 'README.md')
+    if (left.length) fail(`The bundle has files that would not be uploaded: ${left.map(f => basename(f)).join(', ')}. Add their type to MODULES in release.mjs.`)
 
     const runtime = before.version.resources.script_runtime
     const bindings = before.version.resources.bindings
