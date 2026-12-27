@@ -107,14 +107,25 @@ test("dev gets the top of main of every checked backend and says that the websit
   assert.deepEqual(release(["plan", "dev"], { request: check("website") }).commands, {});
 });
 
-test("production gets the commit that dev runs, and the website goes through its own workflow", () => {
+test("production defaults to main and blocks the whole plan when dev is behind", () => {
+  const request = check("admin", "website");
+  const stopped = release(["plan", "prod"], { request });
+  assert.match(stopped.error, /to dev before prod/);
+  assert.equal(stopped.commands, undefined);
+  assert.equal(stopped.calls, "");
+  const ready = release(["plan", "prod"], { request, live: { "blastoinc-dev-admin": next } });
+  assert.equal(ready.code, 0, ready.error);
+  assert.equal(ready.commands.admin.sha, next);
+});
+
+test("explicit dev-current promotes the dev commit and keeps website on main", () => {
   const dev = "c".repeat(40);
   const { code, error, commands } = release(["plan", "prod"],
-    { live: { "blastoinc-dev-admin": dev }, request: check("admin", "website") });
+    { live: { "blastoinc-dev-admin": dev }, request: { ...check("admin", "website"), ref: "dev-current" } });
   assert.equal(code, 0, error);
   assert.equal(commands.admin.sha, dev);
   assert.equal(commands.website.sha, next);
-  assert.match(release(["plan", "prod"], { live: { "blastoinc-dev-admin": dev }, compare: "diverged", request: check("admin") }).error,
+  assert.match(release(["plan", "prod"], { live: { "blastoinc-dev-admin": dev }, compare: "diverged", request: { ...check("admin"), ref: "dev-current" } }).error,
     /is not on main/);
 });
 
@@ -284,6 +295,7 @@ test("compiled bundles reject maps, source and multiple entry points", () => {
 test("both deploy forms default every repository and dry run to checked", () => {
   for (const env of ["dev", "prod"]) {
     const form = readFileSync(new URL(`../.github/workflows/deploy-all-${env}-blasto-dev.yml`, import.meta.url), "utf8");
+    assert.match(form, /^      ref:\n        description: .*\n        type: string\n        required: true\n        default: main$/m);
     assert.doesNotMatch(form, /^      services:|inputs\.services/m);
     const checked = [...form.matchAll(/^      ([\w-]+):\n        description: .*\n        type: boolean\n        default: true$/gm)];
     assert.deepEqual(checked.map(match => match[1]), ["dry_run", ...repos]);
