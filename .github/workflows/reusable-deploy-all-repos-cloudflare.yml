@@ -53,6 +53,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: matrix.service != 'website'
         with:
+          path: trusted
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -64,7 +65,7 @@ jobs:
       - if: matrix.service == 'website'
         uses: ./.github/actions/build
       - if: matrix.service != 'website'
-        uses: ./.github/actions/build-blasto-worker
+        uses: ./trusted/.github/actions/build-blasto-worker
         with:
           service: ${{ matrix.service }}
       - if: failure()

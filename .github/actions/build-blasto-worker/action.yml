@@ -50,7 +50,7 @@ runs:
         npx --yes wrangler@4.176.0 deploy --dry-run "${options[@]}" --outdir "$out"
         rm -f "$out"/*.map
         if [[ "$SERVICE" == command-center ]]; then cp -R dist "$out/dist"; fi
-        node "$GITHUB_WORKSPACE/.claude/skills/release-web/scripts/release.mjs" validate "$SERVICE" "$out"
+        node "$GITHUB_WORKSPACE/trusted/.claude/skills/release-web/scripts/release.mjs" validate "$SERVICE" "$out"
     - uses: actions/upload-artifact@v4
       with:
         name: bundle-${{ inputs.service }}
