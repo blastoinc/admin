@@ -23,6 +23,7 @@ export function pageStart(language: Language, title: string, meta = "", inline =
   return `<!doctype html>
 <html lang="${language}" dir="ltr" ${moduleAttributes}><head>${themeHeadSnippet.trimEnd()}
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">${meta}<title>${title}</title>
+<link rel="icon" type="image/svg+xml" href="/app-icons/admin.svg">
 ${inline ? `<style>\n${sharedStyles}</style>` : styleLink("blasto-ui.css")}`;
 }
 

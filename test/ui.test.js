@@ -19,6 +19,7 @@ test("every page starts with the theme snippet and carries the shared components
   for (const html of pages) {
     assert.match(html, /<html [^>]*data-module="admin" data-blasto-module="admin"><head><script>/);
     assert.ok(html.split("<head>")[1].startsWith(themeHeadSnippet.trimEnd()));
+    assert.ok(html.includes('<link rel="icon" type="image/svg+xml" href="/app-icons/admin.svg">'));
     assert.deepEqual(pageAssets(html).filter((name) => name.startsWith("blasto-ui.")), ["blasto-ui.css", "blasto-ui.js"]);
     assert.ok(assetBody("blasto-ui.css").includes(blastoUiStyles));
     assert.equal(assetBody("blasto-ui.js"), blastoUiScript);
