@@ -132,7 +132,7 @@ These settings are separate from `CORE_URL`, which is an optional app switcher f
 
 ## Optional Blasto Core connection
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review. Screening is temporarily paused: it runs in `shadow` mode, which logs what it would block and lets it pass, except child sexual abuse material, which is always blocked.
 
 Open **Trust** as the Admin owner to go to the Trust screen in Blasto Core. Approvals and emergency stop live there. Set `CORE_URL` or `BLASTO_CORE_URL` when the app switcher cannot find Core from the tenant origin. No Core setup is required for licensing, billing or recovery.
 

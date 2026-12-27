@@ -48,7 +48,7 @@ rm -f "$DIR"/*.map
 release.mjs deploy core-safety dev --bundle "$DIR" --sha FULL_COMMIT
 ```
 
-Review changes to its `wrangler.toml` by hand, because the script skips the CI and configuration checks here. Keep `CORE_SAFETY_MODE` on `enforce`.
+Review changes to its `wrangler.toml` by hand, because the script skips the CI and configuration checks here. Screening is paused for testing: the live Workers should have `CORE_SAFETY_MODE=shadow` and `CORE_SAFETY_FAIL_MODE=open`. The script copies the live values forward, so change them on the Worker itself, not in `wrangler.toml`. A plain `wrangler deploy` would restore `enforce`.
 
 ## Command Center
 

@@ -22,7 +22,7 @@ Follow the `compiled-only-distribution` invariant in [spec/service.blastospec](s
 
 ## Core safety
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review. Screening is temporarily paused: it runs in `shadow` mode, which logs what it would block and lets it pass, except child sexual abuse material, which is always blocked.
 
 ## Language Requirement (Blasto Only)
 All Cloudflare Worker and Node service logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress business logic back into TypeScript or JavaScript. This is a merge requirement for people and agents.
