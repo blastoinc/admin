@@ -384,6 +384,10 @@ test(command("request.body", ["application/json; charset=utf-8", "5"]) === yes()
 test(command("request.body", ["text/plain", "5"]) === no("Expected JSON", 400));
 test(command("request.safe", ["true", "POST"]) === no("Blasto Admin is in safe mode", 503));
 test(command("request.pagePolicy", ["false"]).includes("cloudflare") === false);
+test(command("request.pagePolicy", ["false"]).includes("font-src 'self';") === true);
+test(command("delivery.asset", ["/assets/fonts/geist.woff2"]) === "fonts/geist.woff2");
+test(command("delivery.asset", ["/assets/fonts/other.woff2"]) === "");
+test(command("delivery.asset", ["/assets/geist.woff2"]) === "");
 test(command("request.pagePolicy", ["true"]).includes("frame-src https://challenges.cloudflare.com") === true);
 test(command("request.workerDatabase", ["d1", "false", "true"]) === "invalid");
 test(command("request.workerDatabase", ["", "true", "true"]) === "");

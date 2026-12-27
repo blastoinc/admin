@@ -159,7 +159,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.1.0 by scripts/sync-blasto-ui.mjs and never edited by hand. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.2.0 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
       "severity": "must"
     },
     {
@@ -524,7 +524,7 @@
         {"method": "GET", "path": "/api/profile/theme", "auth": "owner", "response": ["ok", "api_version", "theme_preference", "synced"], "theme_preference": ["system", "light", "dark", null]},
         {"method": "PUT", "path": "/api/profile/theme", "auth": "owner", "required": ["theme_preference"], "response": ["ok", "api_version", "theme_preference", "synced"], "errors": {"400": "Expected system, light, dark"}},
         {"method": "GET", "path": "/", "auth": "public", "requires": "CORE_SSO_URL", "status": "200 HTML when signed in or during the 90 second cooldown, otherwise 302 to silent Core sign-in"},
-        {"method": "GET", "path": "/assets/:file", "auth": "public", "optional": ["v"], "files": ["blasto-ui.css", "blasto-ui.js", "dashboard.css", "dashboard.js", "copy-en.js", "copy-es.js"], "status": "200, or 304 when If-None-Match names the current content. Any other file is 404."},
+        {"method": "GET", "path": "/assets/:file", "auth": "public", "optional": ["v"], "files": ["blasto-ui.css", "blasto-ui.js", "dashboard.css", "dashboard.js", "copy-en.js", "copy-es.js", "fonts/geist-mono.woff2", "fonts/geist.woff2", "fonts/outfit.woff2"], "status": "200, or 304 when If-None-Match names the current content. Any other file is 404."},
         {"method": "GET", "path": "/api/auth/sso/login", "auth": "public", "requires": "CORE_SSO_URL", "status": 302, "optional": ["auto"]},
         {"method": "GET", "path": "/api/auth/sso/callback", "auth": "state_cookie", "requires": "CORE_SSO_URL", "status": 302, "content_type": "text/html on errors"},
         {"method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "logout_token", "requires": "CORE_SSO_URL", "content_type": "application/x-www-form-urlencoded or application/json", "required": ["logout_token"], "response": ["ok", "api_version"]},

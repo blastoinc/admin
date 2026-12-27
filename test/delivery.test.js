@@ -15,6 +15,7 @@ const { renderHtml } = await import("../src/ui.ts");
 const origin = "https://admin.blasto.dev";
 const forever = "public, max-age=31536000, immutable", checked = "public, max-age=0, must-revalidate";
 const names = ["blasto-ui.css", "blasto-ui.js", "dashboard.css", "dashboard.js", "copy-en.js", "copy-es.js"];
+const fonts = ["fonts/geist-mono.woff2", "fonts/geist.woff2", "fonts/outfit.woff2"];
 const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 function service() {
@@ -71,7 +72,7 @@ test("a page names every file by its content, and only that address stays for go
 
 test("an old, invented or missing version is checked on every use and never pinned", async () => {
   const { send } = service();
-  for (const name of names) {
+  for (const name of [...names, ...fonts]) {
     const path = "/assets/" + name, etag = '"' + hashOf(assetBody(name)) + '"';
     for (const version of ["", "?v=", "?v=0000000000000000", "?x=1"]) {
       const response = await send(path + version);
@@ -119,7 +120,22 @@ test("static files hold nothing from a request, the configuration or the account
   for (const name of names) assert.doesNotMatch(assetBody(name), /site-key-test|tenant-secret|LICENSE_SIGNING_SECRET|SERVICE_SECRET=/);
   // The bridge offers exactly the files that Blasto allows.
   const rule = readFileSync(new URL("../blasto/delivery.blasto", import.meta.url), "utf8");
-  assert.deepEqual(rule.match(/return "([^"]+\.css [^"]+)"/)[1].split(" "), names);
+  assert.deepEqual(rule.match(/return "([^"]+\.css [^"]+)"/)[1].split(" "), [...names, ...fonts]);
+});
+
+test("the shared styles name every brand font by its content, and the page may load it", async () => {
+  const { send } = service();
+  const styles = assetBody("blasto-ui.css");
+  const named = [...styles.matchAll(/font-family: "([^"]+)"; src: url\("(fonts\/[\w-]+\.woff2)\?v=(\w+)"\)/g)];
+  assert.deepEqual(named.map((match) => match[1]), ["Outfit", "Geist", "Geist Mono"]);
+  assert.deepEqual(named.map((match) => match[2]).sort(), fonts);
+  for (const [, , path, hash] of named) {
+    const response = await send(`/assets/${path}?v=${hash}`), body = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual([response.status, response.headers.get("content-type"), response.headers.get("cache-control")], [200, "font/woff2", forever]);
+    assert.equal(hashOf(body), hash);
+    assert.equal(body.toString("latin1", 0, 4), "wOF2");
+  }
+  assert.match((await send("/")).headers.get("content-security-policy"), /font-src 'self'/);
 });
 
 test("the dashboard lists come with the session only after the server confirmed it", async () => {

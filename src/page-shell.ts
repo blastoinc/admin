@@ -1,5 +1,5 @@
 import { asset, assetAddress } from "./assets.ts";
-import { blastoUiScript, blastoUiStyles, themeHeadSnippet } from "./blasto-ui.ts";
+import { blastoFonts, blastoFontStyles, blastoUiScript, blastoUiStyles, themeHeadSnippet } from "./blasto-ui.ts";
 import { catalogs } from "./i18n.ts";
 import type { Language } from "./languages.ts";
 import { topbarStyles } from "./topbar.ts";
@@ -10,7 +10,9 @@ const moduleAttributes = 'data-module="admin" data-blasto-module="admin"';
 const sharedStyles = `${blastoUiStyles}
 ${topbarStyles}
 body { display: flow-root; margin: 0; }`;
-asset("blasto-ui.css", sharedStyles);
+asset("blasto-ui.css", blastoFontStyles + sharedStyles);
+for (const [name, font] of Object.entries(blastoFonts))
+  asset("fonts/" + name, Uint8Array.from(atob(font), (char) => char.charCodeAt(0)));
 asset("blasto-ui.js", blastoUiScript);
 export const styleLink = (name: string) => `<link rel="stylesheet" href="${assetAddress(name)}">`;
 export const uiScriptTag = () => `<script data-blasto-ui src="${assetAddress("blasto-ui.js")}"></script>`;

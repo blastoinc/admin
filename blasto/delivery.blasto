@@ -1,9 +1,9 @@
 // Delivery rules: which static files the browser may load and how long it may keep any answer.
 import { flag, unhandled, answer, Answer } from "./command.blasto";
 
-/// Styles, browser code and copy that hold no license, trust, installer or account data.
+/// Styles, browser code, copy and brand fonts that hold no license, trust, installer or account data.
 export function assetNames(): string {
-    return "blasto-ui.css blasto-ui.js dashboard.css dashboard.js copy-en.js copy-es.js";
+    return "blasto-ui.css blasto-ui.js dashboard.css dashboard.js copy-en.js copy-es.js fonts/geist-mono.woff2 fonts/geist.woff2 fonts/outfit.woff2";
 }
 
 /// The file of an /assets/ address, or empty.
