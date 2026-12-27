@@ -1,0 +1,212 @@
+name: "Shared: Deploy selected Blasto repos to Cloudflare"
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      request:
+        type: string
+        required: true
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      DEPLOY_GITHUB_TOKEN:
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    name: Plan and verify ${{ inputs.target == 'dev' && 'DEV' || 'PRODUCTION' }} deployment
+    runs-on: ubuntu-latest
+    outputs:
+      commands: ${{ steps.plan.outputs.commands }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - id: plan
+        env: &release
+          TARGET: ${{ inputs.target }}
+          REQUEST: ${{ inputs.request }}
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_GITHUB_TOKEN: ${{ secrets.DEPLOY_GITHUB_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node .claude/skills/release-web/scripts/release.mjs plan "$TARGET"
+  build:
+    name: Build and check ${{ matrix.service }}
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: matrix.service != 'website'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: blastoinc/${{ matrix.service }}
+          ref: ${{ matrix.sha }}
+          path: ${{ matrix.service == 'website' && '.' || 'target' }}
+          token: ${{ matrix.public && github.token || secrets.DEPLOY_GITHUB_TOKEN }}
+          persist-credentials: false
+      - if: matrix.service == 'website'
+        uses: ./.github/actions/build
+      - if: matrix.service != 'website'
+        uses: ./.github/actions/build-blasto-worker
+        with:
+          service: ${{ matrix.service }}
+      - if: failure()
+        shell: bash
+        run: echo '{"result":"failed"}' > "$RUNNER_TEMP/build-result.json"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.service }}
+          path: ${{ runner.temp }}/build-result.json
+  core-safety:
+    name: Deploy Core Safety → ${{ inputs.target == 'dev' && 'blastoinc-dev-core-safety' || 'blasto-core-safety' }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['core-safety'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: &plan-data
+      COMMANDS: ${{ needs.plan.outputs.commands }}
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['core-safety'].url }}
+    steps: &steps
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@v4
+        if: github.job != 'website' && !fromJSON(inputs.request).version_id
+        with:
+          name: bundle-${{ github.job }}
+          path: bundle
+      - name: Verify plan and apply if requested
+        env: *release
+        run: node .claude/skills/release-web/scripts/release.mjs apply "$TARGET"
+        # Only trusted code reads the plan and the compiled artifact.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ github.job }}
+          path: result.json
+          if-no-files-found: warn
+  admin:
+    name: Deploy Admin → ${{ inputs.target == 'dev' && 'blastoinc-dev-admin' || 'blasto-admin' }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['admin'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['admin'].url }}
+    steps: *steps
+  core:
+    name: Deploy Core → ${{ inputs.target == 'dev' && 'blastoinc-dev-core' || 'blasto-core' }}
+    needs: [plan, build, core-safety, admin]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['core'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['core'].url }}
+    steps: *steps
+  vibe:
+    name: Deploy Vibe → ${{ inputs.target == 'dev' && 'blastoinc-dev-vibe' || 'blasto-vibe' }}
+    needs: [plan, build, core-safety, admin, core]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['vibe'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['vibe'].url }}
+    steps: *steps
+  bots:
+    name: Deploy Bots → ${{ inputs.target == 'dev' && 'blastoinc-dev-bots' || 'blasto-bots' }}
+    needs: [plan, build, core-safety, admin, core, vibe]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['bots'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['bots'].url }}
+    steps: *steps
+  pulse:
+    name: Deploy Pulse → ${{ inputs.target == 'dev' && 'blastoinc-dev-pulse' || 'blasto-pulse' }}
+    needs: [plan, build, core-safety, admin, core, vibe]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['pulse'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['pulse'].url }}
+    steps: *steps
+  command-center:
+    name: Deploy Command Center → ${{ inputs.target == 'dev' && 'blastoinc-dev-command' || 'command-center' }}
+    needs: [plan, build, core-safety, admin, core]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['command-center'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['command-center'].url }}
+    steps: *steps
+  integrations:
+    name: Deploy Integrations → ${{ inputs.target == 'dev' && 'blastoinc-dev-integrations' || 'blasto-integrations' }}
+    needs: [plan, build, core-safety, admin, core]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['integrations'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['integrations'].url }}
+    steps: *steps
+  website:
+    name: Publish Website → PRODUCTION blasto.dev (blasto-dev)
+    needs: [plan, build, admin]
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.plan.outputs.commands || '{}')['website'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: *plan-data
+    environment:
+      name: ${{ inputs.target == 'dev' && 'dev' || 'production' }}
+      url: ${{ fromJSON(needs.plan.outputs.commands)['website'].url }}
+    steps: *steps
+  report:
+    name: Report deployment results for ${{ inputs.target == 'dev' && 'DEV' || 'PRODUCTION' }}
+    needs: [plan, build, core-safety, admin, core, vibe, bots, pulse, command-center, integrations, website]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - if: always()
+        env:
+          TARGET: ${{ inputs.target }}
+          REQUEST: ${{ inputs.request }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: node .claude/skills/release-web/scripts/release.mjs report "$TARGET"

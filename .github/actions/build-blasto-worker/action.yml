@@ -1,0 +1,60 @@
+name: Build Blasto Worker
+description: Check the pinned checkout and package only compiled files
+inputs:
+  service:
+    required: true
+    description: Planned repository
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 22
+    - name: Verify committed Wasm, type check, test and bundle
+      shell: bash
+      working-directory: target
+      env:
+        SERVICE: ${{ inputs.service }}
+        WRANGLER_SEND_METRICS: "false"
+      run: |
+        case "$SERVICE" in
+          core) cd cloudflare ;;
+          command-center) cd web ;;
+        esac
+        case "$SERVICE" in
+          integrations)
+            sha256sum blasto/*.blasto generated/blasto/program.wasm | diff - generated/blasto/SHA256SUMS
+            ;;
+          command-center) npm install --no-audit --no-fund ;;
+          vibe) npm ci ;;
+          *) npm ci --ignore-scripts ;;
+        esac
+        case "$SERVICE" in
+          integrations) node --check src/worker.mjs; npm test ;;
+          core-safety) npm run check:blasto; npm run typecheck; npm test -- --testTimeout=30000 --maxWorkers=1 ;;
+          *)
+            node scripts/build-blasto.mjs --check
+            case "$SERVICE" in
+              core) npm run check; node --test test/blasto_runtime.test.mjs ;;
+              vibe) node --check worker/entry.mjs; node --test worker/test-blasto.mjs; node worker/build.mjs ;;
+              command-center) npm run typecheck; npm test -- test/blasto.test.ts; npm run build ;;
+              admin|bots|pulse) npm run typecheck; node --test test/blasto-worker.test.js ;;
+              *) exit 1 ;;
+            esac
+            ;;
+        esac
+        options=(--minify)
+        if [[ "$SERVICE" == core-safety ]]; then options=(); fi
+        if [[ "$SERVICE" == vibe ]]; then options+=(--config worker/wrangler.jsonc); fi
+        out="$RUNNER_TEMP/bundle"
+        npx --yes wrangler@4.176.0 deploy --dry-run "${options[@]}" --outdir "$out"
+        rm -f "$out"/*.map
+        if [[ "$SERVICE" == command-center ]]; then cp -R dist "$out/dist"; fi
+        node "$GITHUB_WORKSPACE/.claude/skills/release-web/scripts/release.mjs" validate "$SERVICE" "$out"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bundle-${{ inputs.service }}
+        path: ${{ runner.temp }}/bundle
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 1

@@ -1,9 +1,10 @@
-name: Dev stack bundle
+name: Build ADMIN only → bundle for DEV and PRODUCTION (no deploy)
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   bundle:
+    name: Build Admin bundle only (no deploy)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
