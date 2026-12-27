@@ -15,11 +15,11 @@ Read the plan and final table. A dry run builds the pinned commits, checks live 
 
 | Backend | Needs | Why |
 | --- | --- | --- |
-| Core Safety, Admin | Nothing first | Admin signs in through Core, but goes first because Core needs its licenses |
-| Core | Core Safety, Admin | Every request arrives through Core Safety. Admin answers license checks and invites |
-| Vibe, Command Center, Integrations | Core Safety, Admin, Core | Sign-in and licenses |
-| Bots | Core Safety, Admin, Core, Vibe | Sign-in, licenses and work handed to Vibe |
-| Pulse | Core Safety, Admin, Core, Vibe | Sign-in, licenses and projects handed to Vibe |
+| Admin | Nothing first | Admin signs in through Core, but goes first because Core needs its licenses |
+| Core | Admin | License checks and invites |
+| Vibe, Command Center, Integrations | Admin, Core | Sign-in and licenses |
+| Bots | Admin, Core, Vibe | Sign-in, licenses and work handed to Vibe |
+| Pulse | Admin, Core, Vibe | Sign-in, licenses and projects handed to Vibe |
 | Website | Admin | Waitlist, invites and licenses |
 
 Selected backends deploy in this order, and those that do not need each other run side by side. If one fails, the ones that need it are held back and the rest continue. Backends that are already live by then stay live.
@@ -35,7 +35,7 @@ Save two repository secrets here in `admin`, under **Settings > Secrets and vari
 1. `CLOUDFLARE_API_TOKEN`: a Cloudflare API token that can edit Workers scripts in the Blasto account.
 2. `DEPLOY_GITHUB_TOKEN`: a fine-grained personal access token with `blastoinc` as resource owner. Select the repositories `core`, `vibe`, `bots`, `pulse`, `command-center` and `website`. Give it **Contents: Read-only** and **Actions: Read and write**. Actions needs write access only to start the website's workflow. Renew the token before it expires.
 
-Admin, Core Safety and Integrations use the workflow token for their own checkouts.
+Admin and Integrations use the workflow token for their own checkouts.
 
 Production uses the GitHub environment `production`. Approval by a second click needs GitHub Enterprise for private repositories. Without it, the workflow starts at once and the requirement that dev runs the same commit is the safeguard.
 

@@ -481,7 +481,7 @@ test(command("installer.poll", ["true", "9000", "0", "1", "false", "false"]) ===
 test(command("installer.challenge", ["true", "10", "5", "1"]) === "false");
 test(command("installer.grant", ["false", "true", "false"]) === no("access_pending", 403));
 test(command("installer.grant", ["true", "false", "false"]) === no("plan_incomplete", 403));
-test(command("installer.parts", [""]) === "admin,core-safety,core,vibe,bots,pulse,command-center");
+test(command("installer.parts", [""]) === "admin,core,vibe,bots,pulse,command-center");
 test(command("installer.release", ["on-premise", "1", "ghcr.io/a@sha256:b"]) === yes());
 test(command("installer.release", ["cloudflare", "1", "a.tgz", "abc"]) === no("INSTALLER_RELEASE_UNAVAILABLE", 503));
 test(command("installer.update", ["cloudflare", "key"]) === yes());

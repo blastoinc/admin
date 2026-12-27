@@ -54,8 +54,6 @@ Follow [Worker setup](SETUP.md). Run `npm run setup` to select Hyperdrive with M
 
 ## Signed check-in and payment enforcement
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Enforce is the default for Blasto Core. Shadow mode is available only as an explicit diagnostic setting. Check the gateway logs for the decision ID, category and action. For a `review` decision, check whether the policy allowed and logged the request or held it for human review. Screening is temporarily paused: it runs in `shadow` mode, which logs what it would block and lets it pass, except child sexual abuse material, which is always blocked.
-
 Blasto Free grant, computer and status routes need BLASTO_FREE_SERVICE_SECRET and MACHINE_PEPPER. Call them only from a trusted backend.
 
 Preserve LICENSE_SIGNING_SECRET or the stored HMAC secret. Existing keys and /api/licenses/verify keep their v1 meaning. Generate a separate Ed25519 pair in a protected environment. These commands write base64 DER to private files.

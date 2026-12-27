@@ -22,9 +22,8 @@ const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers`
 // In a cloud session the network proxy replaces this placeholder with the saved token.
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN || 'proxy-injected'
 
-// Release order. core-safety is the front door for core, so both use the core hostname.
+// Release order.
 const SERVICES = {
-  'core-safety': { dev: 'blastoinc-dev-core-safety', prod: 'blasto-core-safety', host: 'core', localBuild: true },
   integrations: { dev: 'blastoinc-dev-integrations', prod: 'blasto-integrations', host: 'integrations' },
   admin: { dev: 'blastoinc-dev-admin', prod: 'blasto-admin', host: 'admin' },
   core: { dev: 'blastoinc-dev-core', prod: 'blasto-core', host: 'core' },
@@ -37,18 +36,18 @@ const SERVICES = {
     assets: { run_worker_first: ['/api/*'] }, assetsToml: 'directory = "./dist"\nrun_worker_first = ["/api/*"]'
   }
 }
-// What must be up to date first: license checks come from admin, sign-in from core behind core-safety, and Bots and
+// What must be up to date first: license checks come from admin, sign-in from core, and Bots and
 // Pulse hand work to Vibe. Admin also signs in through core, but goes first because core needs its licenses.
 // "needs" in .github/workflows/reusable-deploy-all-repos-cloudflare.yml must match. test/release.test.js compares them.
 const NEEDS = {
-  'core-safety': [], admin: [], core: ['core-safety', 'admin'], vibe: ['core-safety', 'admin', 'core'],
-  bots: ['core-safety', 'admin', 'core', 'vibe'], pulse: ['core-safety', 'admin', 'core', 'vibe'],
-  'command-center': ['core-safety', 'admin', 'core'], integrations: ['core-safety', 'admin', 'core'], website: ['admin']
+  admin: [], core: ['admin'], vibe: ['admin', 'core'],
+  bots: ['admin', 'core', 'vibe'], pulse: ['admin', 'core', 'vibe'],
+  'command-center': ['admin', 'core'], integrations: ['admin', 'core'], website: ['admin']
 }
 // The deploy page runs on a commit of admin, so its own runs never count as checks.
 const BUTTON = /(^|\/)deploy-(dev|production|(?:all|admin-only)-(?:dev|prod)-blasto-dev)\.yml$/
 // The token of a workflow in admin reads only admin and public repositories. The others need DEPLOY_GITHUB_TOKEN.
-const OPEN = ['admin', 'core-safety', 'integrations']
+const OPEN = ['admin', 'integrations']
 const RISKY = /(^|\/)(wrangler[^/]*\.(jsonc?|toml)|migrations\/.*)$/
 
 const fail = message => { throw new Error(message) }
@@ -212,14 +211,13 @@ async function probe(name, env, asset) {
   const core = hostOf(SERVICES.core, env)
   const paths = {
     core: ['/', '/.well-known/openid-configuration'],
-    'core-safety': ['/', '/.well-known/openid-configuration', ...(env === 'dev' ? ['https://core-safety.dev.blasto.dev/'] : [])],
     integrations: ['/health'], website: ['/', '/api/greeting'],
     'command-center': ['/', '/api/health', ...(asset ? [asset] : [])],
     vibe: ['/', '/api/health']
   }[name] || ['/', '/healthz', '/api/health']
   return Promise.all(paths.map(async path => {
     const redirect = path === '/' && ['admin', 'bots', 'pulse', 'vibe'].includes(name)
-    const response = await fetch(path.startsWith('https:') ? path : origin + path,
+    const response = await fetch(origin + path,
       { redirect: 'manual', signal: AbortSignal.timeout(20000) })
     let valid = response.status === (redirect ? 302 : 200)
     if (redirect) {
@@ -415,7 +413,6 @@ async function deploy(name, env, flags, result = {}) {
   requireGreen(name, sha)
   const unchanged = same(before.sha, sha) && !flags.force
   if (!unchanged && !flags['config-reviewed']) requireNoConfigChange(name, before.sha, sha)
-  if (s.localBuild && !flags.bundle) fail('Pass --bundle DIR.')
   const bundle = flags.bundle ? { files: flags.bundle } : ciBundle(name, sha)
   try {
     const { modules, main, assets } = validate(s, bundle.files)

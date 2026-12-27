@@ -1,7 +1,6 @@
 name: Deploy ALL or selected repos → DEV (dev.blasto.dev)
 run-name: >-
   DEV dev.blasto.dev: ${{ inputs.dry_run && 'dry run' || 'live' }} @ ${{ inputs.ref }} ·
-  ${{ inputs['core-safety'] && 'core-safety' || '' }}
   ${{ inputs['admin'] && 'admin' || '' }}
   ${{ inputs['core'] && 'core' || '' }}
   ${{ inputs['vibe'] && 'vibe' || '' }}
@@ -15,10 +14,6 @@ on:
     inputs:
       dry_run:
         description: Build and verify without publishing
-        type: boolean
-        default: true
-      core-safety:
-        description: Core Safety
         type: boolean
         default: true
       admin:

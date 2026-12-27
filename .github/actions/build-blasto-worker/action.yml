@@ -31,7 +31,6 @@ runs:
         esac
         case "$SERVICE" in
           integrations) node --check src/worker.mjs; npm test ;;
-          core-safety) npm run check:blasto; npm run typecheck; npm test -- --testTimeout=30000 --maxWorkers=1 ;;
           *)
             node scripts/build-blasto.mjs --check
             case "$SERVICE" in
@@ -44,7 +43,6 @@ runs:
             ;;
         esac
         options=(--minify)
-        if [[ "$SERVICE" == core-safety ]]; then options=(); fi
         if [[ "$SERVICE" == vibe ]]; then options+=(--config worker/wrangler.jsonc); fi
         out="$RUNNER_TEMP/bundle"
         npx --yes wrangler@4.176.0 deploy --dry-run "${options[@]}" --outdir "$out"

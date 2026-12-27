@@ -1,6 +1,6 @@
 ---
 name: release-web
-description: Release the Blasto web backends (core-safety, admin, core, vibe, bots, pulse, command-center, integrations and website) to dev and then prod. Use for "/release-web", "release the backends", "deploy to dev and prod" or a release status check. Never builds installers, desktop or mobile apps, or customer images.
+description: Release the Blasto web backends (admin, core, vibe, bots, pulse, command-center, integrations and website) to dev and then prod. Use for "/release-web", "release the backends", "deploy to dev and prod" or a release status check. Never builds installers, desktop or mobile apps, or customer images.
 argument-hint: "[status | dev | prod] [service...]"
 ---
 
@@ -24,7 +24,6 @@ Run from Admin main. All repositories are checked by default. Uncheck everything
 
 ```sh
 gh api -X POST repos/blastoinc/admin/actions/workflows/deploy-all-dev-blasto-dev.yml/dispatches -f ref=main \
-  -F 'inputs[core-safety]=false' \
   -F 'inputs[admin]=false' \
   -F 'inputs[core]=false' \
   -F 'inputs[vibe]=false' \

@@ -71,7 +71,7 @@ globalThis.fetch = async (url, init = {}) => {
     mkdirSync(bundle);
     writeFileSync(join(bundle, "worker.js"), "export default {}");
     for (const [name, text] of Object.entries(bundled)) writeFileSync(join(bundle, name), text);
-    if (args[0] === "apply") extra = { GITHUB_JOB: "core-safety", COMMANDS: JSON.stringify({ "core-safety": { sha: next, previous: "before" } }), ...extra };
+    if (args[0] === "apply") extra = { GITHUB_JOB: "core", COMMANDS: JSON.stringify({ core: { sha: next, previous: "before" } }), ...extra };
     if (args[0] === "deploy") args = [...args, "--bundle", bundle];
     const env = { ...process.env, PATH: dir + ":" + process.env.PATH, GITHUB_ACTIONS: "true", GITHUB_REF: "refs/heads/main",
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, "summary"), GH_TOKEN: "admin", DEPLOY_GITHUB_TOKEN: "private",
@@ -89,7 +89,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
 }
 // The page sends every checkbox and field.
-const repos = ["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center", "integrations", "website"];
+const repos = ["admin", "core", "vibe", "bots", "pulse", "command-center", "integrations", "website"];
 const check = (...names) => ({
   ...Object.fromEntries(repos.map((n) => [n, names.includes(n)])),
   skip_order: false, reviewed: "", version_id: "",
@@ -97,11 +97,11 @@ const check = (...names) => ({
 
 test("dev gets the top of main of every checked backend and says that the website has no dev site", () => {
   const { code, out, error, commands, calls } = release(["plan", "dev"],
-    { request: check("core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center", "website") });
+    { request: check("admin", "core", "vibe", "bots", "pulse", "command-center", "website") });
   assert.equal(code, 0, error);
   assert.match(out, /::notice title=Website::The website has no dev site/);
-  assert.deepEqual(Object.keys(commands), ["core-safety", "admin", "core", "vibe", "bots", "pulse", "command-center"]);
-  assert.equal(commands["core-safety"].sha, next);
+  assert.deepEqual(Object.keys(commands), ["admin", "core", "vibe", "bots", "pulse", "command-center"]);
+  assert.equal(commands.admin.sha, next);
   assert.equal(commands.core.sha, next);
   assert.equal(calls, "");
   assert.deepEqual(release(["plan", "dev"], { request: check("website") }).commands, {});
@@ -119,24 +119,24 @@ test("production gets the commit that dev runs, and the website goes through its
 });
 
 test("a needed backend that is behind and not checked stops the plan", () => {
-  const stopped = release(["plan", "dev"], { live: { "blastoinc-dev-admin": next }, request: check("core") });
+  const stopped = release(["plan", "dev"], { live: { "blastoinc-dev-admin": next }, request: check("vibe") });
   assert.equal(stopped.code, 1);
-  assert.match(stopped.error, /core-safety is not checked, but core needs it and dev runs aaaaaaa instead of bbbbbbb/);
+  assert.match(stopped.error, /core is not checked, but vibe needs it and dev runs aaaaaaa instead of bbbbbbb/);
   assert.doesNotMatch(stopped.error, /admin is not checked/);
   assert.equal(stopped.commands, undefined);
   const anyway = release(["plan", "dev"], { request: { ...check("core"), skip_order: true } });
   assert.equal(anyway.code, 0, anyway.error);
-  assert.match(anyway.out, /Warning: core-safety is not checked/);
+  assert.match(anyway.out, /Warning: admin is not checked/);
   const upToDate = release(["plan", "dev"], { live: { "blastoinc-dev-core": next }, request: check("core") });
   assert.equal(upToDate.commands.core.unchanged, true);
 });
 
 test("the plan lists every problem before anything is live", () => {
-  const { code, error, calls } = release(["plan", "dev"], { files: ["wrangler.jsonc"], request: check("core-safety", "admin") });
+  const { code, error, calls } = release(["plan", "dev"], { files: ["wrangler.jsonc"], request: check("admin", "core") });
   assert.equal(code, 1);
-  assert.match(error, /core-safety changed Worker configuration.*admin changed Worker configuration/);
+  assert.match(error, /admin changed Worker configuration.*core changed Worker configuration/);
   assert.equal(calls, "");
-  const reviewed = { ...check("core-safety", "admin"), reviewed: "admin, core-safety" };
+  const reviewed = { ...check("admin", "core"), reviewed: "admin, core" };
   assert.equal(release(["plan", "dev"], { files: ["wrangler.jsonc"], request: reviewed }).commands.admin.reviewed, true);
   for (const [request, reason, env] of [
     [check(), /Nothing is checked/],
@@ -164,30 +164,30 @@ test("the jobs of the workflow wait for the same backends as the script expects"
 });
 
 test("a deploy ignores the runs of the deploy page itself", () => {
-  const { code, error, calls } = release(["deploy", "core-safety", "dev", "--sha", next],
+  const { code, error, calls } = release(["deploy", "core", "dev", "--sha", next],
     { runs: [...ci, run("deploy-dev", null), run("deploy-production", "failure"), run("deploy-all-dev-blasto-dev", null), run("deploy-all-prod-blasto-dev", "failure")] });
   assert.equal(code, 0, error);
-  assert.equal(calls, "versions blastoinc-dev-core-safety\ndeployments blastoinc-dev-core-safety\n");
+  assert.equal(calls, "versions blastoinc-dev-core\ndeployments blastoinc-dev-core\n");
 });
 
 test("a repeated run replaces the failed one of the same workflow", () => {
-  const args = ["deploy", "core-safety", "dev", "--sha", next];
+  const args = ["deploy", "core", "dev", "--sha", next];
   assert.equal(release(args, { runs: [run("ci", "success", 2), run("ci", "failure", 1)] }).code, 0);
   assert.match(release(args, { runs: [run("ci", "failure", 2), run("ci", "success", 1)] }).error, /is not green: ci failure/);
 });
 
 test("settings and secrets come from the live version, also after a rollback", () => {
-  const { code, error, calls } = release(["deploy", "core-safety", "dev", "--sha", next], { newest: "rolled-back" });
+  const { code, error, calls } = release(["deploy", "core", "dev", "--sha", next], { newest: "rolled-back" });
   assert.equal(code, 0, error);
-  assert.equal(calls, "versions blastoinc-dev-core-safety from before\ndeployments blastoinc-dev-core-safety\n");
+  assert.equal(calls, "versions blastoinc-dev-core from before\ndeployments blastoinc-dev-core\n");
 });
 
 test("nothing is uploaded when a check, the configuration or dev is not ready", () => {
-  const args = ["deploy", "core-safety", "dev", "--sha", next];
+  const args = ["deploy", "core", "dev", "--sha", next];
   for (const [state, reason, target = args] of [
     [{ runs: [run("ci", "failure")] }, /is not green: ci failure/],
     [{ files: ["wrangler.toml"] }, /changed Worker configuration/],
-    [{}, /to dev before prod/, ["deploy", "core-safety", "prod", "--sha", next]],
+    [{}, /to dev before prod/, ["deploy", "core", "prod", "--sha", next]],
   ]) {
     const { code, error, calls } = release(target, state);
     assert.equal(code, 1);
@@ -197,20 +197,20 @@ test("nothing is uploaded when a check, the configuration or dev is not ready", 
 });
 
 test("icons are uploaded as text, and a file of an unknown type stops the release", () => {
-  const args = ["deploy", "core-safety", "dev", "--sha", next];
+  const args = ["deploy", "core", "dev", "--sha", next];
   const icon = release(args, { bundled: { "bots.svg": "<svg/>", "README.md": "Wrangler" } });
   assert.equal(icon.code, 0, icon.error);
-  assert.match(icon.calls, /^versions blastoinc-dev-core-safety bots\.svg:text\/plain\n/);
+  assert.match(icon.calls, /^versions blastoinc-dev-core bots\.svg:text\/plain\n/);
   const unknown = release(args, { bundled: { "logo.png": "x" } });
   assert.equal(unknown.code, 1);
   assert.match(unknown.error, /would not be uploaded: logo\.png/);
   assert.equal(unknown.calls, "");
 });
 
-test("all builds eight pinned dev services without prior CI and skips website", () => {
+test("all builds seven pinned dev services without prior CI and skips website", () => {
   const plan = release(["plan", "dev"], { request: check(...repos), runs: [] });
   assert.equal(plan.code, 0, plan.error);
-  assert.equal(Object.keys(plan.commands).length, 8);
+  assert.equal(Object.keys(plan.commands).length, 7);
   assert.equal(plan.commands.integrations.sha, next);
   assert.equal(plan.commands.website, undefined);
   assert.equal(plan.calls, "");
@@ -237,15 +237,15 @@ test("bad inputs and promotion mismatches stop before writes", () => {
 
 test("a missing binding or secret blocks cutover", () => {
   for (const drop of ["ai", "secret_text"]) {
-    const stopped = release(["deploy", "core-safety", "dev", "--sha", next], { drop });
+    const stopped = release(["deploy", "core", "dev", "--sha", next], { drop });
     assert.equal(stopped.code, 1);
     assert.match(stopped.error, /live bindings/);
-    assert.equal(stopped.calls, "versions blastoinc-dev-core-safety\n");
+    assert.equal(stopped.calls, "versions blastoinc-dev-core\n");
   }
 });
 
 test("failed post-cutover probes restore the previous live version", () => {
-  const stopped = release(["deploy", "core-safety", "dev", "--sha", next], { unhealthy: true });
+  const stopped = release(["deploy", "core", "dev", "--sha", next], { unhealthy: true });
   assert.equal(stopped.code, 1);
   assert.match(stopped.error, /Rolled back to before/);
   assert.equal(stopped.calls.split("deployments ").length, 3);
@@ -265,7 +265,7 @@ test("report distinguishes failed jobs, held dependencies, and the dev website",
 
 test("an unchanged Worker still reports HTTP checks", () => {
   const unchanged = release(["apply", "dev"], {
-    request: { dry_run: false }, live: { "blastoinc-dev-core-safety": next },
+    request: { dry_run: false }, live: { "blastoinc-dev-core": next },
   });
   assert.equal(unchanged.code, 0, unchanged.error);
   assert.equal(unchanged.result.result, "unchanged");
