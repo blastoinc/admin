@@ -1,4 +1,4 @@
-import { authCardStyles, authErrorStyles } from "./page-shell.ts";
+import { authErrorStyles } from "./page-shell.ts";
 
 /** Dashboard styles. Colors, type and radii come only from the shared 06 Light and 03 Dark tokens. */
 export const dashboardStyles = String.raw`
@@ -8,11 +8,9 @@ h2 { font: 600 var(--blasto-text-card-title)/var(--blasto-leading-tight) var(--b
 h1:focus { outline: none; }
 small, p, .muted { color: var(--muted); }
 small { display: block; font-size: var(--blasto-text-xs); }
-.row, .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .spread { justify-content: space-between; }
 .spread > * { min-width: 0; }
-.brand { font: 700 19px/1.2 var(--blasto-font-display); }
-.brand svg { width: 34px; height: 34px; flex: none; color: #ad4828; }
 
 /* Page navigation below the top bar, and the menu and account sheets */
 .page-nav { display: none; }
@@ -194,9 +192,9 @@ dialog::backdrop { background: rgba(20, 19, 24, 0.55); }
 }
 
 /* Sign-in: the banner reports the error, so the inline copy stays out of view */
-${authCardStyles}
 ${authErrorStyles}
-.auth .language { margin: 16px 0 0; }
-.auth form output { display: none; }
+.blasto-topbar .language { margin: 0; }
+.blasto-signin-card form .btn { width: 100%; }
+.blasto-signin-card form output { display: none; }
 .cf-turnstile { margin: 12px 0; }
 `;

@@ -194,7 +194,7 @@
     },
     {
       "id": "login-error-banner",
-      "rule": "Failed owner login, setup, TOTP, Turnstile, Core SSO and installer device sign-in show a high-contrast red alert banner on the login card with role alert and assertive live updates. Keep the message localized and free of internal details.",
+      "rule": "Failed owner login, setup, TOTP, Turnstile, Core SSO and installer device sign-in show a high-contrast red alert banner on the login card with role alert and assertive live updates. Keep the message localized and free of internal details. Sign-in, setup and the sign-in error page use the shared .blasto-signin-card: heading, one sentence, error, form, full-width button. The top bar names the app and holds the language choice before sign-in, and the card repeats neither.",
       "severity": "must"
     },
     {
