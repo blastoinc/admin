@@ -12,3 +12,6 @@ node_modules/
 private.b64
 
 docs/blastospec-drift.md
+/ops/cloud/config.json
+/ops/cloud/*.gcm*
+/ops/cloud/*.approved.json

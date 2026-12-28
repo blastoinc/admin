@@ -83,6 +83,10 @@ For local development `npm run dev` provides D1. For Hyperdrive, set `CLOUDFLARE
 
 Trusted backends issue Blasto Free after SMS verification. Set `wrangler secret put BLASTO_FREE_SERVICE_SECRET` and `wrangler secret put MACHINE_PEPPER`, then send `X-Blasto-Service-Secret` or `Authorization: Bearer` from the backend. Browser requests are refused. Each email and phone can claim Blasto Free once. A computer can hold one Blasto Free grant. The same account can register that computer again. Moving the grant to a different computer is allowed once every 90 days.
 
+### Blasto Cloud operations
+
+See the [managed pilot guide](CLOUD.md) for separate service and operator credentials, production-only database settings, local testing, the signup and checkout switches, and recovery. These settings are optional. Existing installations do not need any changes.
+
 ### Signup integration
 
 Run `wrangler secret put BLASTO_INVITE_SERVICE_SECRET` and provision the same secret in trusted calling services. For local use keep it in .dev.vars. Redemption returns 503 until configured. Keep credentials out of browser bundles and logs. Set ALLOWED_ORIGINS to comma-separated additional exact origins for waitlist and validation only. See [signup requirements](SIGNUP.md).

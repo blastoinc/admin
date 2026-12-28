@@ -28,7 +28,7 @@ test("every page starts with the theme snippet and carries the shared components
     for (const [, code] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(code);
     for (const name of pageAssets(html)) if (name.endsWith(".js")) new Function(assetBody(name));
   }
-  assert.equal(blastoUiVersion, "2.4.1");
+  assert.equal(blastoUiVersion, "2.5.0");
 });
 
 const appIds = ["command-center", "core", "vibe", "pulse", "bots", "admin"];

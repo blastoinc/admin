@@ -106,6 +106,9 @@ export function invoiceGrant(a: string[]): string {
     const now = int(a, 5);
     const saved = applied.toString();
     const unchanged = `{"applied":${saved}}`;
+    // A managed subscription already has an exact signed billing period.
+    // Its commercial invoice is an accounting record, never a second grant.
+    if (a.length > 8 && flag(a, 8)) { return unchanged; }
     if (current === "" || current === "revoked" || state === a[7]) { return unchanged; }
     if (state === "paid" || (state === "open" && a[1] === "on_contract_start")) {
         const start = expiry > now ? expiry : now;

@@ -4,6 +4,14 @@ Blasto Core powers all three products. These are editable starting prices in USD
 
 Annual billing takes 20% off. Each SKU inherits that discount from the policy unless it has an explicit override. Set the override to null to resume inheritance. Annual amounts are rounded to the nearest cent after multiplying the monthly price by 12 and applying the discount.
 
+## Optional managed hosting
+
+For [Blasto Cloud](CLOUD.md), the proposed pilot rate adds one $19 workspace charge plus $10 per paid human user each month. Count the owner once. Exclude outstanding invitations, bots, service accounts and Node workers. Apply the annual hosting policy once. Software promotions do not reduce the hosting lines. Customer-run deployments keep their existing prices. The calculator shows software, the base, user charges and the combined total.
+
+Five Vibe users on Team cost $49 + 5 × $25 = $174 for software, plus $19 + 5 × $10 = $69 for Cloud. Total $243 per month or $2,332.80 per year at 20% off. A sixth person brings the monthly bill to $278. A change halfway through a 30-day period adds an estimated $17.50. The approved provider preview sets the final adjustment.
+
+Use only the managed seat-change procedure for an existing Cloud subscription. A routine invoice record must never add an annual term to a managed license. The verified subscription period is authoritative.
+
 ## Solo
 
 Flat prices for 1 user and 2 workers.

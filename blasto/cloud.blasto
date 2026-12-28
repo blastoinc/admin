@@ -1,0 +1,218 @@
+import { Answer, answer, unhandled, only, wordChars, need, refuse, allow, int, flag } from "./command.blasto";
+import { period } from "./billing.blasto";
+
+// Rates are USD cents per workspace and per paid human across all apps.
+// Only the annual policy applies. Product discounts never reduce these lines.
+export interface Hosting {
+    base_cents: i64;
+    user_cents: i64;
+    users: i64;
+    total_cents: i64;
+}
+
+export function hosting(users: i64, annual: boolean, discount: i64): Hosting {
+    const base = period(1900, annual, discount);
+    const unit = period(1000, annual, discount);
+    return { base_cents: base, user_cents: unit, users: users, total_cents: base + unit * users };
+}
+
+export function cloudLabel(value: string): boolean {
+    if (value.length > 63 || value.startsWith("-") || value.endsWith("-") || value.startsWith("xn--")) { return false; }
+    const reserved = ["admin", "api", "auth", "billing", "bots", "command", "core", "dev", "help", "login", "mail", "oauth", "pulse", "signup", "staging", "status", "support", "vibe", "www"];
+    return only(value, "abcdefghijklmnopqrstuvwxyz0123456789-") && !reserved.includes(value);
+}
+
+export function cloudAccess(route: string, enabled: boolean, configured: boolean, matches: boolean, browser: boolean): string {
+    if (!configured || (!enabled && (route === "cloud.reserve" || route === "cloud.quote"))) { return refuse("cloud.unavailable", 503); }
+    return need(matches && !browser, "cloud.denied", 403);
+}
+
+export function allocation(id: string, slug: string): string {
+    const token = id.replaceAll("-", "");
+    const name = "bc" + token.slice(0, 28);
+    const row: Resources = { database: name, db_user: name, bucket: "blasto-cloud-" + token, host: slug + ".core.blasto.dev" };
+    return JSON.stringify(row);
+}
+export interface Resources { database: string; db_user: string; bucket: string; host: string; }
+
+export function cloudProducts(selected: string): string {
+    let items: string[] = ["core", "command-center"];
+    const chosen = selected.split(",");
+    for (const app of ["vibe", "pulse", "bots"]) {
+        if (chosen.includes(app)) { items.push(app); }
+    }
+    return JSON.stringify(items);
+}
+
+export function cloudOrigins(slug: string, apps: string): string {
+    let origins: string[] = [];
+    for (const app of ["core", "vibe", "pulse", "bots", "command-center"]) {
+        if (apps.split(",").includes(app)) {
+            const segment = app === "command-center" ? "command" : app;
+            origins.push(JSON.stringify(app) + ":" + JSON.stringify("https://" + slug + "." + segment + ".blasto.dev"));
+        }
+    }
+    return "{" + origins.join(",") + "}";
+}
+
+// The operator supplies a stable ordered list of cluster IDs and tested capacity.
+// Existing customers keep their assignments even if capacity is changed.
+export function pickCluster(spec: string, occupied: string[], exclude: string, requested: string): string {
+    const seen = new Map<string, boolean>();
+    let selected = "";
+    for (const entry of spec.split(",")) {
+        const parts = entry.split(":");
+        if (parts.length !== 2) { return ""; }
+        const key = parts[0];
+        if (!only(key, "abcdefghijklmnopqrstuvwxyz0123456789-") || key.length > 32 || seen.has(key)) { return ""; }
+        seen.set(key, true);
+        if (!only(parts[1], "0123456789") || parts[1].length > 6) { return ""; }
+        const capacity = i64(parts[1]);
+        let count: i64 = 0;
+        for (const assigned of occupied) { if (assigned === key) { count++; } }
+        if (key !== exclude && selected === "" && (requested === "" || key === requested) && count < capacity) { selected = key; }
+    }
+    return selected;
+}
+
+export function progress(current: string, next: string, verified: boolean): string {
+    if (current === "queued" && next === "database") { return allow(); }
+    if (current === "database" && next === "storage") { return allow(); }
+    if (current === "storage" && next === "deployed") { return allow(); }
+    if ((current === "deployed" || current === "moving") && next === "active" && verified) { return allow(); }
+    if (current === "active" && next === "moving") { return allow(); }
+    return refuse("cloud.conflict", 409);
+}
+
+export interface Totals { total: i64; subtotal: i64; first: i64; }
+export function combined(host: i64, price: i64, list: i64, first: i64): string {
+    const amounts: Totals = { total: price + host, subtotal: list + host, first: first - (list - price) + host };
+    return JSON.stringify(amounts);
+}
+
+export function cloudCommand(op: string, a: string[]): Answer {
+    if (op === "cloud.savings") { return answer(Math.max(0, 12 * int(a, 0) - int(a, 1)).toString()); }
+    if (op === "cloud.totals") { return answer(combined(int(a, 0), int(a, 1), int(a, 2), int(a, 3))); }
+    if (op === "cloud.input") {
+        return answer(need(int(a, 0) >= 1 && int(a, 0) <= int(a, 1) && (a[2] === "monthly" || a[2] === "annual" || a[2] === "trial"), "cloud.invalid", 400));
+    }
+    if (op === "cloud.period") { return answer(a[0] === "annual" ? "annual" : "monthly"); }
+    if (op === "cloud.resize") {
+        // Changes are operator-assisted. The existing subscription must be paid
+        // and the current plan must still match the active catalog.
+        const eligible = a[0] === "active" && (a[1] === "annual" || a[1] === "monthly") &&
+            int(a, 2) === 0 && flag(a, 3) && flag(a, 4) && flag(a, 5) && flag(a, 6) &&
+            int(a, 7) > int(a, 8) + 900000 && int(a, 9) !== int(a, 10);
+        return answer(need(eligible, "cloud.conflict", 409));
+    }
+    if (op === "cloud.holdSeats") {
+        const now = int(a, 0);
+        const when = int(a, 1);
+        const total = int(a, 2);
+        const delta = total - int(a, 3);
+        const adjustment = int(a, 4);
+        const id = a[6];
+        const amount = delta > 0 ? adjustment >= 0 && adjustment <= delta : adjustment <= 0 && adjustment >= delta;
+        return answer(need(when <= now && when >= now - 600 && delta !== 0 && amount &&
+            int(a, 5) === Math.max(0, adjustment) && id.length === 32 && only(id, "0123456789abcdef") &&
+            flag(a, 7) && flag(a, 8), "cloud.conflict", 409));
+    }
+    if (op === "cloud.settleSeats") {
+        const invoice = a[1];
+        const success = a[0] === "apply" && invoice.startsWith("in_") && invoice.length > 3 &&
+            only(invoice, wordChars()) && flag(a, 2) && flag(a, 3);
+        const abort = a[0] === "cancel" && flag(a, 4);
+        return answer(need((success || abort) && flag(a, 5), "cloud.conflict", 409));
+    }
+    if (op === "cloud.invite") {
+        // Validation can precede the reservation. A new redemption must name
+        // its live hold. Only that same workspace can reuse its recorded claim.
+        const redeem = flag(a, 0);
+        const live = flag(a, 1);
+        const matches = flag(a, 2);
+        const claimed = flag(a, 3);
+        const recorded = flag(a, 4);
+        const allowed = redeem ? live && matches && (recorded || (!claimed && a[5] === "reserved"))
+            : !live || !claimed || recorded;
+        return answer(need(allowed, "INVITE_INVALID", 404));
+    }
+    if (op === "cloud.reference") {
+        return answer(need(a[0].length === 64 && only(a[0], "0123456789abcdef"), "cloud.invalid", 400));
+    }
+    if (op === "cloud.upgradeLink") {
+        const prefix = a[0] === "es" ? "/es" : "";
+        return answer("https://blasto.dev" + prefix + "/signup/?hosting=cloud&plan=" + a[1] + "&slug=" + a[2] + "&seats=" + a[3] + "#upgrade=" + a[4]);
+    }
+    if (op === "cloud.upgrade") {
+        // Keep the trial and all existing bindings until the exact subscription is paid.
+        return answer(need(a[0] === "active" && a[1] === "trial" && (a[2] === "monthly" || a[2] === "annual") &&
+            flag(a, 3) && flag(a, 4) && flag(a, 5) && a[6] === "trial" && a[7] === "active" && a[8] === "0", "cloud.conflict", 409));
+    }
+    if (op === "cloud.purchase") {
+        return answer(need(a[0] === "active" && a[1] === "trial" && a[2] === "trial" && a[3] === "active" &&
+            flag(a, 4) && !flag(a, 5), "cloud.conflict", 409));
+    }
+    if (op === "cloud.confirm") {
+        const sub = a[1];
+        const paid = sub.startsWith("sub_") && sub.length > 4 && only(sub, wordChars());
+        return answer(need(a[0] === "trial" ? sub === "" : paid, "cloud.invalid", 400));
+    }
+    if (op === "cloud.current") {
+        return answer(need(a[0] !== "reserved" && a[1] === "active" && (a[2] === "active" || a[2] === "trial"), "cloud.conflict", 409));
+    }
+    if (op === "cloud.license") {
+        return answer(a[0] === "trial" ? "trial" : "active");
+    }
+    if (op === "cloud.next") {
+        if (a[0] === "queued") { return answer("database"); }
+        if (a[0] === "database") { return answer("storage"); }
+        if (a[0] === "storage") { return answer("deployed"); }
+        if (a[0] === "deployed") { return answer("active"); }
+        return answer("");
+    }
+    if (op === "cloud.checkout") { return answer((a[0] === "true").toString()); }
+    if (op === "cloud.accept") { return answer(need(a[0] === "trial" || flag(a, 1), "cloud.unavailable", 503)); }
+    if (op === "cloud.invitation") { return answer((flag(a, 0) && a[1] === "trial" && flag(a, 2)).toString()); }
+    if (op === "cloud.enabled") { return answer((a[0] === "true" && flag(a, 1) && flag(a, 2)).toString()); }
+    if (op === "cloud.price") { return answer(JSON.stringify(hosting(int(a, 0), flag(a, 1), int(a, 2)))); }
+    if (op === "cloud.role") { return answer(a[0] === "cloud.job" || a[0] === "cloud.report" || a[0] === "cloud.seats" ? "operator" : "signup"); }
+    if (op === "cloud.access") { return answer(cloudAccess(a[0], a[1] === "true", flag(a, 2), flag(a, 3), flag(a, 4))); }
+    if (op === "cloud.label") { return answer(need(cloudLabel(a[0]) && !flag(a, 1), "cloud.invalid", 400)); }
+    if (op === "cloud.assets") { return answer(allocation(a[0], a[1])); }
+    if (op === "cloud.products") { return answer(cloudProducts(a[0])); }
+    if (op === "cloud.urls") { return answer(cloudOrigins(a[0], a[1])); }
+    if (op === "cloud.setup") { return answer((a[0] === "deployed" && flag(a, 1)).toString()); }
+    if (op === "cloud.tier") { return answer(int(a, 0) === 1 ? "solo" : "team"); }
+    if (op === "cloud.cluster") { return answer(pickCluster(a[0], a[1].split(","), a[2], a[3])); }
+    if (op === "cloud.capacity") { return answer(need(a[0] !== "", "cloud.capacity", 503)); }
+    if (op === "cloud.live") { return answer((a[0] !== "reserved" || int(a, 1) > int(a, 2)).toString()); }
+    if (op === "cloud.open") { return answer((a[0] === "active" && flag(a, 1)).toString()); }
+    if (op === "cloud.terms") {
+        const n = int(a, 1);
+        return answer(need(n === 0 || (a[0] === "annual" && (n === 15 || n === 30 || n === 45 || n === 60)), "cloud.invalid", 400));
+    }
+    if (op === "cloud.hold") {
+        const days = int(a, 1);
+        // Invoices stay reserved through their due date and a week for payment delivery.
+        return answer((int(a, 0) + (days === 0 ? 90000000 : (days + 7) * 86400000)).toString());
+    }
+    if (op === "cloud.reserve") { return answer(need(!flag(a, 0) && !flag(a, 1), "cloud.taken", 409)); }
+    if (op === "cloud.match") { return answer(need(flag(a, 0), "cloud.conflict", 409)); }
+    if (op === "cloud.found") { return answer(need(flag(a, 0), "cloud.unknown", 404)); }
+    if (op === "cloud.progress") { return answer(progress(a[0], a[1], flag(a, 2))); }
+    if (op === "cloud.grant") { return answer(a[0] === "trial" ? "trial" : (int(a, 1) === 1 ? "solo" : "team")); }
+    if (op === "cloud.days") { return answer(a[0] === "trial" ? a[1] : (a[0] === "annual" ? "366" : "31")); }
+    if (op === "cloud.sync") {
+        if (a[0] === "revoked") { return answer("ignore"); }
+        if (a[3] === "revoked") { return answer("revoked"); }
+        if (int(a, 1) < int(a, 2)) { return answer("ignore"); }
+        const until = int(a, 4);
+        if (a[3] === "suspended" || a[3] === "suspended_unpaid") {
+            if (until > 0 && until <= int(a, 6)) { return answer("ignore"); }
+            return answer("suspended_unpaid");
+        }
+        if (a[3] === "active" && until > int(a, 5) && until >= int(a, 6) && until >= int(a, 7)) { return answer("active"); }
+        return answer("ignore");
+    }
+    return unhandled();
+}

@@ -1,0 +1,65 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "admin",
+  "repo": "blastoinc/admin",
+  "revision": 1,
+  "purpose": "Define the public waitlist and server invitation interface used by signup clients. The service specification describes the operator and deployment details.",
+  "runtime": ["cloudflare-worker", "node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep /api/ and /api/v1/ aliases. Return api_version as the string 1. Preserve unscoped invitation requests."]
+  },
+  "invariants": [
+    {"id": "service-only", "severity": "must", "rule": "Require BLASTO_INVITE_SERVICE_SECRET for redemption and for validation with X-Blasto-Cloud-Owner. Reject Origin and Sec-Fetch-Mode for these requests."},
+    {"id": "scoped-retry", "severity": "must", "rule": "Write the first claim with the matching redemption. Retry a recorded claim only for that live order and invite. Expiry and revocation still apply."}
+  ],
+  "provides": [{
+    "id": "admin.signup.v1",
+    "api_version": "v1",
+    "capabilities": ["invite_codes", "waitlist", "invite_only_signup"],
+    "discovery_endpoint": "/api/capabilities",
+    "envelope": {
+      "success_fields": ["ok", "api_version", "data"],
+      "error_fields": ["ok", "api_version", "error", "message", "locale"],
+      "content_type": "application/json"
+    },
+    "compatibility": {"additive_only": true, "defaults_for_missing_fields": true},
+    "endpoints": [
+      {
+        "method": "POST", "path": "/api/v1/invites/validate", "auth": "none",
+        "request_fields": {"code": {"type": "string", "required": true}},
+        "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "data": {"type": "object"}},
+        "notes": "Never consumes a use. Supplying X-Blasto-Cloud-Owner makes validation a server-only request."
+      },
+      {
+        "method": "POST", "path": "/api/v1/invites/redeem", "auth": "worker_token",
+        "request_fields": {
+          "code": {"type": "string", "required": true},
+          "email": {"type": "string"},
+          "username": {"type": "string"},
+          "product": {"type": "string"},
+          "tenant_id": {"type": "string"}
+        },
+        "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "data": {"type": "object"}},
+        "notes": "Send X-Blasto-Service-Secret or a Bearer credential. With X-Blasto-Cloud-Owner, require the reserved email and tenant_id. Ordinary redemptions consume a use on each success."
+      },
+      {
+        "method": "POST", "path": "/api/v1/waitlist", "auth": "none",
+        "request_fields": {
+          "name": {"type": "string", "required": true},
+          "email": {"type": "string", "required": true},
+          "company": {"type": "string"},
+          "use_case": {"type": "string"},
+          "language": {"type": "string"},
+          "source": {"type": "string"}
+        },
+        "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "data": {"type": "object"}},
+        "notes": "Update an existing pending entry for the same normalized email."
+      }
+    ]
+  }],
+  "consumes": []
+}
