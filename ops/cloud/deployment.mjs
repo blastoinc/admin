@@ -86,11 +86,9 @@ export function deployment({ job, cluster, drive, config, stack, store, packs })
       const base = join(dir, variant.dir);
       plan.push({ app: "gateway", worker: { name: name("gateway"), account_id: account,
         main: join(base, variant.main), base_dir: base, no_bundle: true, find_additional_modules: true,
-        compatibility_date: variant.config.compatibility_date, rules: variant.config.rules,
+        compatibility_date: variant.config.compatibility_date,
         workers_dev: false, preview_urls: false, upload_source_maps: false, observability: { enabled: false },
-        vars: { ...marker, CORE_PUBLIC_ORIGIN: job.origins.core, CORE_SAFETY_MODE: "enforce",
-          CORE_SAFETY_FAIL_MODE: "closed", CORE_SAFETY_LAYER2_BACKEND: "workers-ai-llama-guard-3-8b" },
-        services: [{ binding: "CORE_SERVICE", service: name("core") }], ai: { binding: "AI" } }, secrets: gateway });
+        vars: marker, services: [{ binding: "CORE_SERVICE", service: name("core") }] }, secrets: gateway });
     }
   }
   return plan;
