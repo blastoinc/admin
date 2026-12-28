@@ -3,7 +3,28 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 28,
+  "revision": 29,
+  "managed_cloud": {
+    "module": "blasto/cloud.blasto",
+    "mode": "Enable new reservations only with BLASTO_CLOUD_ENABLED=true, separate service credentials and operator-configured cluster capacity. Existing workspaces survive a signup pause.",
+    "endpoints": [
+      {"method":"POST","path":"/api/v1/cloud/quote","auth":"cloud signup service"},
+      {"method":"POST","path":"/api/v1/cloud/reserve","auth":"cloud signup service"},
+      {"method":"POST","path":"/api/v1/cloud/confirm","auth":"cloud signup service"},
+      {"method":"POST","path":"/api/v1/cloud/status","auth":"cloud signup service"},
+      {"method":"POST","path":"/api/v1/cloud/billing","auth":"cloud signup service"},
+      {"method":"POST","path":"/api/v1/cloud/seats","auth":"cloud operator service"},
+      {"method":"POST","path":"/api/v1/cloud/job","auth":"cloud operator service"},
+      {"method":"POST","path":"/api/v1/cloud/report","auth":"cloud operator service"},
+      {"method":"GET","path":"/api/admin/cloud","auth":"owner"}
+    ],
+    "pricing": "Optional hosting=cloud adds 1900 base cents per workspace and 1000 per paid human user per month. Apply annual policy once. Product promos and worker packs do not reduce hosting. Otherwise preserve software pricing.",
+    "directory": "A single CLIENT.core.blasto.dev origin. Atomic holds expire in 25 hours. No host reuse after confirmation. Issue and link a single grant with max_users equal to purchased seats. Private bucket and MySQL database follow the workspace ID. A move reserves both clusters through verified cutover or rollback.",
+    "checkout": "Require BLASTO_CLOUD_CHECKOUT_ENABLED=true for paid reservations and trial conversion invitations. The service receives a one-use trial proof only for the original label, plan, owner, products and seats. Keep only the hash. A verified payment preserves tenant and license identity. Commercial invoices are accounting records. Only a matched subscription sets the paid period.",
+    "seat_changes": "Operator-only preview, hold, status and apply or cancel. Require customer consent, the current revision, a fresh dated provider preview and an active paid recurring subscription. Reconcile one paid adjustment per change, keeping the base quantity at one. A rejected payment leaves entitlements unchanged. Protect live users with a database ceiling, recheck active people and block movement during settlement.",
+    "managed_checkin": "Sign the entitled instance_urls in the manifest and entitlements. While deployed and valid only, include cloud_owner_sha256, the hexadecimal SHA-256 of workspace UUID, LF and normalized owner email. Managed Core requires this binding and an operator setup token. No offline invite override.",
+    "activation": "reserved, queued, database, storage, deployed, verified active. All operator steps carry a revision. Only the initial activation sends the welcome link and starts the trial period."
+  },
   "deployment": {
     "entrypoints": ["deploy-all-dev-blasto-dev.yml", "deploy-all-prod-blasto-dev.yml"],
     "rules": [
@@ -159,7 +180,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.4.1 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.5.0 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
       "severity": "must"
     },
     {

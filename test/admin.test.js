@@ -1380,3 +1380,304 @@ test("void and Stripe updates respect tenant ownership, grants and permanent rev
   const events = (await api("admin/audit")).audit.map(e => e.action);
   for (const action of ["create", "sync", "mark-paid", "void"]) assert.ok(events.includes("invoice." + action));
 });
+
+function cloudClient() {
+  const env = { BLASTO_CLOUD_ENABLED: "true", BLASTO_CLOUD_CHECKOUT_ENABLED: "true", BLASTO_CLOUD_SERVICE_SECRET: "fixture-site",
+    BLASTO_CLOUD_OPERATOR_SECRET: "fixture-operator", BLASTO_CLOUD_CLUSTERS: "a:1,b:1" };
+  const c = client(env);
+  const cloud = async (method, b, status = 200, secret = "fixture-site", extra = {}) => {
+    const res = await c.fetch(new Request("https://admin.blasto.dev/api/v1/cloud/" + method, {
+      method: "POST", headers: { "X-Blasto-Service-Secret": secret, "Content-Type": "application/json", ...extra },
+      body: JSON.stringify(b),
+    }));
+    const result = await res.json();
+    assert.equal(res.status, status, method + " " + (result.error ?? ""));
+    return result;
+  };
+  const operator = (task, body, expected) => cloud(task, body, expected, "fixture-operator");
+  return { ...c, env, cloud, operator };
+}
+const acme = { email: "a@example.org", owner_ref: "a".repeat(64), slug: "acme", name: "Ada", company: "Acme",
+  interval: "trial", selection: "vibe", seats: 5, total_cents: 24300 };
+
+test("Cloud uses catalog rates, additive hosting, proration and strict service boundaries", async () => {
+  const { cloud, env, setup, api } = cloudClient();
+  await cloud("quote", acme, 403, "fixture-operator");
+  await cloud("quote", acme, 403, "fixture-site", { Origin: "https://admin.blasto.dev" });
+  await cloud("quote", acme, 403, "");
+  env.BLASTO_CLOUD_ENABLED = "false";
+  await cloud("quote", acme, 503);
+  assert.equal((await api("billing/catalog")).managed_cloud, undefined);
+  env.BLASTO_CLOUD_ENABLED = "true";
+  assert.equal((await api("billing/catalog")).managed_cloud, true);
+  const { price } = await cloud("quote", acme);
+  assert.deepEqual(price.hosting, { users: 5, base_cents: 1900, user_cents: 1000, total_cents: 6900 });
+  assert.equal(price.software_cents, 17400);
+  assert.equal(price.total_cents, 24300);
+  assert.equal((await cloud("quote", { ...acme, interval: "annual" })).price.total_cents, 233280);
+  assert.equal((await cloud("quote", { ...acme, interval: "annual" })).price.savings_cents, 58320);
+  assert.equal((await cloud("quote", { ...acme, seats: 1 })).price.total_cents, 5800);
+  for (const seats of [null, 0, -1, 1.5, "5", 101]) await cloud("quote", { ...acme, seats }, 400);
+  for (const slug of ["", "a.b", "https://example.org", "admin", "-a", "a-", "É", "xn--foo", "a".repeat(64)])
+    await cloud("reserve", { ...acme, slug }, 400);
+  await cloud("reserve", { ...acme, domain: "outside.test" }, 400);
+  await cloud("reserve", { ...acme, total_cents: 1 }, 409);
+  await setup();
+  const q = await api("admin/billing/quote", { hosting: "cloud", tier: "team", seats: 6, sku: "vibe",
+    proration: { current_cents: 24300, remaining_days: 15, period_days: 30 } });
+  assert.equal(q.total_cents, 27800);
+  assert.equal(q.proration_cents, 1750);
+  assert.equal((await api("admin/billing/quote", { sku: "vibe" })).total_cents, 2900);
+});
+
+test("Cloud holds are atomic and idempotent, and the last free slot moves to the next cluster", async () => {
+  const { cloud, api, operator, kv, restart, setup } = cloudClient();
+  const bob = { ...acme, email: "other@example.org", owner_ref: "b".repeat(64) };
+  await api("admin/cloud", undefined, 401);
+  const [first] = await Promise.all([cloud("reserve", acme), cloud("reserve", bob, 409)]);
+  const { id, host } = first.workspace;
+  assert.equal(host, "acme.core.blasto.dev");
+  assert.equal((await cloud("reserve", acme)).workspace.id, id);
+  const other = (await cloud("reserve", { ...bob, slug: "bravo" })).workspace;
+  await cloud("reserve", { ...acme, email: "c@example.org", owner_ref: "c".repeat(64), slug: "charlie" }, 503);
+  assert.equal(kv.get("cloud:" + id).cluster, "a");
+  assert.equal(kv.get("cloud:" + other.id).cluster, "b");
+  assert.notEqual(kv.get("cloud:" + id).bucket, kv.get("cloud:" + other.id).bucket);
+  assert.notEqual(kv.get("cloud:" + id).database, kv.get("cloud:" + other.id).database);
+  const confirm = { id, owner_ref: acme.owner_ref, total_cents: acme.total_cents };
+  await cloud("confirm", { ...confirm, owner_ref: bob.owner_ref }, 409);
+  const result = await cloud("confirm", confirm);
+  restart();
+  assert.equal((await cloud("confirm", confirm)).license.id, result.license.id);
+  assert.equal([...kv.list({ prefix: "license:" })].length, 1);
+  assert.equal(kv.get("license:" + result.license.id).entitlements.max_users, 5);
+  await cloud("job", { id }, 403);
+  await operator("job", { id: other.id }, 409);
+  assert.equal((await operator("job", { id })).job.next, "database");
+  assert.equal(JSON.stringify(await cloud("status", { id })).includes("license_key"), false);
+  await setup();
+  assert.equal((await api("admin/cloud")).workspaces.length, 2);
+  await api("admin/tenants/" + id, {}, 409, "DELETE");
+  await api("admin/tenants/" + id, { instance_urls: { core: "https://example.org" } }, 409, "PATCH");
+});
+
+test("activation, move and rollback retain both identity and private files, including through a pause", async () => {
+  const { env, cloud, operator, kv } = cloudClient();
+  const { id } = (await cloud("reserve", acme)).workspace;
+  const first = await cloud("confirm", { ...acme, id });
+  const job = () => operator("job", { id }).then(r => r.job);
+  const start = await job();
+  env.BLASTO_CLOUD_ENABLED = "false";
+  await operator("report", { id, stage: "active", revision: 2, verified: true }, 409);
+  await operator("report", { id, stage: "database", revision: 1 }, 409);
+  assert.equal(kv.get("tenant:" + id).instance_urls.core, undefined);
+  for (const stage of ["database", "storage", "deployed", "active"]) {
+    const { revision, next } = await job();
+    assert.equal(next, stage);
+    if (stage === "active") await operator("report", { id, stage, revision }, 409);
+    await operator("report", { id, stage, revision, verified: true });
+  }
+  const active = kv.get("cloud:" + id);
+  assert.equal((await cloud("status", { id })).workspace.available, true);
+  assert.equal(Date.parse(kv.get("license:" + first.license.id).expires_at) - Date.parse(active.activated_at), 14 * day);
+  assert.equal(kv.get("tenant:" + id).instance_urls.core, "https://acme.core.blasto.dev");
+  for (const rollback of [true, false]) {
+    const { revision } = await job();
+    await operator("report", { id, revision, stage: "moving", destination: "b" });
+    await operator("report", { id, revision: revision + 1, stage: "active", destination: "b", rollback, verified: true });
+    assert.equal((await job()).cluster, rollback ? "a" : "b");
+  }
+  const end = await job();
+  for (const key of ["host", "bucket", "database", "license_key"]) assert.equal(end[key], start[key]);
+  assert.equal([...kv.list({ prefix: "outbox:" })].length, 1);
+});
+
+test("Cloud check-in signs only entitled origins and limits the owner claim to deployed setup", async () => {
+  const { env, cloud, operator, api } = cloudClient();
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  env.LICENSE_ED25519_PRIVATE_KEY = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+  env.LICENSE_ED25519_PUBLIC_KEY = Buffer.from(await crypto.subtle.exportKey("spki", pair.publicKey)).toString("base64");
+  const { verifyManifest } = await import("../src/licensing.ts");
+  const { id } = (await cloud("reserve", acme)).workspace;
+  await cloud("confirm", { ...acme, id });
+  const { job } = await operator("job", { id });
+  assert.deepEqual(Object.keys(job.origins).sort(), ["command-center", "core", "vibe"]);
+  const manifest = async () => {
+    const { signed } = await api("v1/licenses/checkin", { license_key: job.license_key, tenant_id: id });
+    return verifyManifest(signed, env.LICENSE_ED25519_PUBLIC_KEY);
+  };
+  assert.equal((await manifest()).entitlements.cloud_owner_sha256, undefined);
+  let revision = job.revision;
+  for (const stage of ["database", "storage", "deployed"]) await operator("report", { id, stage, revision: revision++ });
+  const setup = await manifest();
+  assert.deepEqual(setup.instance_urls, job.origins);
+  assert.deepEqual(setup.entitlements.instance_urls, job.origins);
+  assert.equal(setup.entitlements.cloud_owner_sha256, Buffer.from(
+    await crypto.subtle.digest("SHA-256", Buffer.from(id + "\n" + acme.email))).toString("hex"));
+  await operator("report", { id, stage: "active", verified: true, revision });
+  assert.equal((await manifest()).entitlements.cloud_owner_sha256, undefined);
+});
+
+test("paid Cloud grants require the original subscription and never revive a revocation", async () => {
+  const { cloud, operator, kv } = cloudClient();
+  const order = { ...acme, interval: "monthly" };
+  const { id } = (await cloud("reserve", order)).workspace;
+  await cloud("confirm", { ...order, id }, 400);
+  const subscription = "sub_acme";
+  const { license } = await cloud("confirm", { ...order, id, subscription });
+  await cloud("confirm", { ...order, id, subscription: "sub_other" }, 409);
+  const bill = { id, subscription, total_cents: order.total_cents, period_end: Math.floor(Date.now() / 1000) + 40 * 86400, status: "active", created: 100 };
+  await cloud("billing", { ...bill, subscription: "sub_other" }, 409);
+  await cloud("billing", { ...bill, total_cents: 100 }, 409);
+  await cloud("billing", { ...bill, created: 99, status: "suspended" });
+  await operator("job", { id }, 409);
+  await cloud("billing", { ...bill, created: 98 });
+  assert.equal(kv.get("license:" + license.id).status, "suspended_unpaid");
+  await cloud("billing", bill);
+  assert.equal(kv.get("license:" + license.id).status, "active");
+  await cloud("billing", { ...bill, created: 101, status: "revoked" });
+  await cloud("billing", { ...bill, created: 102 });
+  assert.equal(kv.get("license:" + license.id).status, "revoked");
+});
+
+async function activatedTrial(client) {
+  const { cloud, operator } = client;
+  const { id } = (await cloud("reserve", acme)).workspace;
+  const first = await cloud("confirm", { ...acme, id });
+  for (const stage of ["database", "storage", "deployed", "active"]) {
+    const { job } = await operator("job", { id });
+    await operator("report", { id, stage, revision: job.revision, verified: true });
+  }
+  return { id, license: first.license.id, job: (await operator("job", { id })).job };
+}
+
+test("trial conversion requires a private proof, preserves storage and grants exactly one subscription", async () => {
+  const c = cloudClient(), { env, cloud, operator, kv } = c;
+  const sent = [];
+  env.EMAIL_FROM = "admin@blasto.dev";
+  env.EMAIL = { async send(message) { sent.push(message); } };
+  delete env.BLASTO_CLOUD_CHECKOUT_ENABLED;
+  await cloud("reserve", { ...acme, interval: "monthly" }, 503);
+  env.BLASTO_CLOUD_CHECKOUT_ENABLED = "true";
+  const { id, license, job } = await activatedTrial(c);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, acme.email);
+  const [, proof] = sent[0].text.match(/signup\/\?hosting=cloud&plan=vibe&slug=acme&seats=5#upgrade=([a-f0-9]{64})/);
+  assert.ok(!JSON.stringify(kv.get("cloud:" + id)).includes(proof));
+  assert.ok(!JSON.stringify(job).includes(proof));
+  const order = { ...acme, interval: "monthly", upgrade_token: proof };
+  const confirm = { id, owner_ref: acme.owner_ref, total_cents: acme.total_cents, subscription: "sub_upgrade" };
+  await cloud("confirm", confirm, 400);
+  for (const diff of [{ upgrade_token: "" }, { upgrade_token: "0".repeat(64) }, { email: "other@example.org" },
+    { owner_ref: "e".repeat(64) }, { slug: "other" }, { seats: 6, total_cents: 27800 }, { interval: "trial" }])
+    await cloud("reserve", { ...order, ...diff }, 409);
+  const first = await cloud("reserve", order);
+  assert.equal(first.workspace.stage, "upgrade");
+  assert.equal(first.workspace.id, id);
+  assert.deepEqual((await cloud("reserve", order)).workspace, first.workspace);
+  await cloud("reserve", { ...order, interval: "annual", total_cents: 233280 }, 409);
+  await operator("report", { id, revision: first.workspace.revision, stage: "moving", destination: "b" }, 409);
+  assert.equal(kv.get("tenant:" + id).status, "trial");
+  assert.equal(kv.get("license:" + license).plan, "trial");
+  await cloud("confirm", { ...confirm, total_cents: 20 }, 409);
+  await cloud("confirm", { ...confirm, owner_ref: "a" }, 409);
+  const result = await cloud("confirm", confirm);
+  assert.equal(result.workspace.available, true);
+  assert.equal(result.workspace.stage, "active");
+  assert.equal(result.license.id, license);
+  assert.equal(kv.get("tenant:" + id).status, "active");
+  assert.equal(kv.get("license:" + license).entitlements.max_users, 5);
+  assert.equal(kv.get("cloud:" + id).upgrade_hash, undefined);
+  assert.equal(kv.get("cloud:" + id).pending, undefined);
+  assert.deepEqual(await cloud("confirm", confirm), result);
+  await cloud("reserve", order, 409);
+  await cloud("confirm", { ...confirm, subscription: "sub_other" }, 409);
+  const current = (await operator("job", { id })).job;
+  for (const field of ["id", "license_key", "host", "cluster", "database", "bucket", "origins"])
+    assert.deepEqual(current[field], job[field]);
+  assert.equal(sent.length, 1);
+});
+
+test("a failed welcome message never saves the private upgrade link to the outbox", async () => {
+  const c = cloudClient();
+  c.env.EMAIL_FROM = "admin@blasto.dev";
+  c.env.EMAIL = { async send() { throw new Error("unavailable"); } };
+  await c.setup();
+  await activatedTrial(c);
+  const [mail] = (await c.api("admin/outbox")).outbox;
+  assert.match(mail.text, /acme\.core\.blasto\.dev\/#activate/);
+  assert.doesNotMatch(JSON.stringify(mail), /#upgrade/);
+});
+
+test("seat orders require a current paid period, approval and matched operator settlement", async () => {
+  const { cloud, operator, kv } = cloudClient();
+  const order = { ...acme, interval: "monthly" };
+  const { id } = (await cloud("reserve", order)).workspace;
+  const subscription = "sub_studio", confirm = { ...order, id, subscription };
+  const { license } = await cloud("confirm", confirm);
+  const grant = () => kv.get("license:" + license.id);
+  for (const stage of ["database", "storage", "deployed", "active"]) {
+    const { job } = await operator("job", { id });
+    await operator("report", { id, stage, revision: job.revision, verified: true });
+  }
+  const now = Math.floor(Date.now() / 1000), period_end = now + 15 * 86400;
+  const preview = { id, action: "preview", seats: 6 };
+  await cloud("seats", preview, 403);
+  await operator("seats", preview, 409);
+  await cloud("billing", { id, subscription, total_cents: 24300, created: now, status: "active", period_end });
+  const { seats: offer } = await operator("seats", preview);
+  assert.equal(offer.next.total_cents, 27800);
+  assert.equal(offer.current.total_cents, 24300);
+  const change = "d".repeat(32);
+  const hold = { ...preview, action: "hold", change, revision: offer.revision, period_end,
+    subscription, proration_date: now, proration_cents: 1750, due_cents: 1750, total_cents: 27800, customer_approved: true };
+  for (const altered of [{ proration_date: now - 900 }, { due_cents: 1751 }, { revision: 0 }, { customer_approved: false },
+    { period_end: period_end - 1 }, { total_cents: 1 }, { change: "unsafe" }, { subscription: "sub_other" }])
+    await operator("seats", { ...hold, ...altered }, 409);
+  const { seats: pending } = await operator("seats", hold);
+  assert.equal(pending.pending.change, change);
+  await operator("seats", preview, 409);
+  await operator("report", { id, stage: "moving", revision: pending.revision, destination: "b" }, 409);
+  const settle = { id, subscription, action: "apply", change, invoice: "in_first", total_cents: 27800, paid_cents: 1750,
+    proration_cents: 1750, paid: true };
+  for (const bad of [{ invoice: "" }, { paid_cents: 0 }, { change: "e".repeat(32) }, { paid: false }])
+    await operator("seats", { ...settle, ...bad }, 409);
+  assert.equal(grant().entitlements.max_users, 5);
+  const key = grant().license_key;
+  const applied = await operator("seats", settle);
+  assert.equal(applied.seats.current.seats, 6);
+  assert.deepEqual(await operator("seats", settle), applied);
+  assert.equal(grant().entitlements.max_users, 6);
+  assert.equal(grant().license_key, key);
+  await cloud("confirm", confirm);
+  await cloud("billing", { id, subscription, total_cents: 24300, created: now + 1, status: "active", period_end: period_end + 30 * 86400 }, 409);
+  const less = { ...hold, revision: applied.seats.revision, change: "e".repeat(32), seats: 5, total_cents: 24300,
+    proration_cents: -1750, due_cents: 0 };
+  await operator("seats", less);
+  const cancel = { id, subscription, action: "cancel", change: less.change, unchanged: true };
+  await operator("seats", { ...cancel, unchanged: false }, 409);
+  const canceled = await operator("seats", cancel);
+  assert.equal(canceled.seats.current.seats, 6);
+  const retry = { ...less, revision: canceled.seats.revision, change: "f".repeat(32) };
+  await operator("seats", retry);
+  await operator("seats", { ...settle, change: retry.change, total_cents: 24300, paid_cents: 0, proration_cents: -1750,
+    invoice: "in_credit" });
+  assert.equal(grant().entitlements.max_users, 5);
+});
+
+test("a paid commercial invoice records the Cloud payment without adding a second year to its grant", async () => {
+  const { api, cloud, kv, setup } = cloudClient();
+  await setup();
+  const order = { ...acme, interval: "annual", invoice_days: 30, total_cents: 233280 };
+  const { id } = (await cloud("reserve", order)).workspace;
+  const subscription = "sub_invoice";
+  const { license } = await cloud("confirm", { ...order, id, subscription });
+  const end = Math.floor(Date.now() / 1000) + 365 * 86400;
+  await cloud("billing", { id, subscription, total_cents: order.total_cents, period_end: end, status: "active", created: 101 });
+  const payment = { tenant_id: id, license_id: license.id, stripe_subscription_id: subscription,
+    stripe_invoice_id: "in_first", amount_cents: order.total_cents, status: "paid", days_until_due: 30 };
+  const record = await api("admin/invoices/sync-stripe", payment);
+  assert.equal(record.invoice.status, "paid");
+  assert.equal(record.invoice.term_applied, false);
+  assert.equal(Date.parse(kv.get("license:" + license.id).expires_at), end * 1000);
+});

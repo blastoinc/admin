@@ -14,6 +14,10 @@ Success is HTTP 200 with {"ok":true,"api_version":"1","data":{...}}. The followi
 * Custom invite codes must contain 6 to 64 characters after trimming and uppercasing and match `^[A-Z0-9][A-Z0-9_-]*$` or creation returns 400. Generated codes retain the BLASTO-XXXX-XXXX format.
 * Waitlist submissions trim and lowercase email, update pending requests and return `{request:{id,status}}` in data. Only the first submission per email triggers an operator alert, even after approval or archival. Deleting an entry clears the alert marker for that email.
 
+## Blasto Cloud
+
+[Managed workspaces](CLOUD.md) use the same invitation controls. The website checks the invitation and reserves the approved price and label before taking payment. The website redeems a trial before queuing setup or redeems a paid signup at verified payment. A private trial conversion changes the existing workspace in place. No second signup or invite is issued. Closing the pilot stops new reservations. Keep receipt, payment, existing sign-in and provisioning service secrets in place.
+
 ## Signup endpoints
 
 * POST /api/v1/invites/validate {code} returns {valid:true,invite:Summary}. Validation reserves nothing.

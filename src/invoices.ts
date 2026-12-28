@@ -76,7 +76,7 @@ export function invoices(
   const grant = read<{ applied: boolean; status?: License["status"]; expires?: number }>("invoice.grant",
     decision.state, activation_mode, !!old?.term_applied, license?.status ?? "", millis(license?.expires_at), now,
     rows.some(row => row.license_id === license_id && flag("invoice.covered", row.status, row.license_id ?? "", license_id ?? "", row.id, old?.id ?? "")),
-    old?.status ?? "");
+    old?.status ?? "", !!s.get("cloud:" + tenant_id));
   const row: Invoice = {
     id: old?.id ?? generated, invoice_number, tenant_id, license_id, stripe_invoice_id,
     payment_method: field("payment_method"), contract_term: field("contract_term"), activation_mode,
