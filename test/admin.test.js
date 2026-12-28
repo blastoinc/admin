@@ -1400,6 +1400,30 @@ function cloudClient() {
 const acme = { email: "a@example.org", owner_ref: "a".repeat(64), slug: "acme", name: "Ada", company: "Acme",
   interval: "trial", selection: "vibe", seats: 5, total_cents: 24300 };
 
+test("the Cloud contract keeps the dashboard and both service credentials separate", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const spec = JSON.parse(await readFile(new URL("../spec/service.blastospec", import.meta.url), "utf8"));
+  const surface = spec.provides.find(p => p.id === "admin.cloud.v1");
+  const { api, cloud } = cloudClient();
+  assert.equal(surface.api_version, "1");
+  assert.equal(surface.endpoints.length, 9);
+  for (const endpoint of surface.endpoints) {
+    if (endpoint.path === "/api/admin/cloud") {
+      assert.equal(endpoint.auth, "session");
+      assert.equal(endpoint.method, "GET");
+      await api("admin/cloud", undefined, 401);
+      continue;
+    }
+    assert.equal(endpoint.auth, "worker_token");
+    assert.equal(endpoint.method, "POST");
+    assert.match(endpoint.path, /^\/api\/v1\/cloud\/[a-z]+$/);
+    const operator = endpoint.notes.startsWith("Private operator");
+    const name = endpoint.path.split("/").at(-1);
+    await cloud(name, {}, 403, operator ? "fixture-site" : "fixture-operator");
+    await cloud(name, {}, 403, operator ? "fixture-operator" : "fixture-site", { "Sec-Fetch-Mode": "cors" });
+  }
+});
+
 test("Cloud uses catalog rates, additive hosting, proration and strict service boundaries", async () => {
   const { cloud, env, setup, api } = cloudClient();
   await cloud("quote", acme, 403, "fixture-operator");
