@@ -86,7 +86,7 @@ export function deployment({ job, cluster, drive, config, stack, store, packs })
       const base = join(dir, variant.dir);
       plan.push({ app: "gateway", worker: { name: name("gateway"), account_id: account,
         main: join(base, variant.main), base_dir: base, no_bundle: true, find_additional_modules: true,
-        compatibility_date: variant.config.compatibility_date,
+        compatibility_date: variant.config.compatibility_date, rules: variant.config.rules,
         workers_dev: false, preview_urls: false, upload_source_maps: false, observability: { enabled: false },
         vars: marker, services: [{ binding: "CORE_SERVICE", service: name("core") }] }, secrets: gateway });
     }

@@ -3,9 +3,12 @@ import test from "node:test";
 import { config, sample, journal, hex } from "./fixture.mjs";
 import { deployment, maintenance, installer, wrangler, verify } from "../deployment.mjs";
 import { workerName } from "../directory.mjs";
-import gatewayWorker from "../gateway/worker.js";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { register } from "node:module";
+
+register("../../../scripts/loader.mjs", import.meta.url);
+const { default: gatewayWorker } = await import("../gateway/worker.js");
 
 const path = process.env.LOCAL_CLOUD_INSTALLER || fileURLToPath(new URL("../../../../stack-installer", import.meta.url));
 test("workspace-specific stack-installer bindings, independent R2 and gateway, with no private administrator credentials",
