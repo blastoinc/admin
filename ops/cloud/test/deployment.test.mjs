@@ -5,6 +5,10 @@ import { deployment, maintenance, installer, wrangler, verify } from "../deploym
 import { workerName } from "../directory.mjs";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { register } from "node:module";
+
+register("../../../scripts/loader.mjs", import.meta.url);
+const { default: gatewayWorker } = await import("../gateway/worker.js");
 
 const path = process.env.LOCAL_CLOUD_INSTALLER || fileURLToPath(new URL("../../../../stack-installer", import.meta.url));
 test("workspace-specific stack-installer bindings, independent R2 and gateway, with no private administrator credentials",
@@ -25,8 +29,7 @@ test("workspace-specific stack-installer bindings, independent R2 and gateway, w
       assert.equal(core.worker.vars.BLASTO_PUBLIC_URL, job.origins.core);
       assert.equal(core.worker.send_email[0].name, "EMAIL");
       assert.equal(core.worker.services, undefined);
-      assert.equal(gateway.worker.vars.CORE_SAFETY_MODE, "enforce");
-      assert.equal(gateway.worker.vars.CORE_SAFETY_FAIL_MODE, "closed");
+      assert.equal(gateway.worker.ai, undefined);
       assert.equal(gateway.worker.services[0].service, core.worker.name);
       assert.equal(gateway.secrets.BLASTO_GATEWAY_SECRET, core.secrets.BLASTO_GATEWAY_SECRET);
       assert.equal(maintenance(job, plan).worker.services, undefined);
@@ -74,6 +77,28 @@ test("an activation checks discovery, claim, registration, every entitled app an
   Fake.prototype.checkApp = async () => { throw Error("SSO"); };
   await assert.rejects(verify({ job, fresh: true, store, stack: { Owners: Fake } }), /SSO/);
   assert.deepEqual(checked.slice(-2), ["logout", "logout"]);
+});
+
+test("the gateway replaces a caller's proof, keeps the request and closes without Core or its secret", async () => {
+  const seen = [];
+  const env = { BLASTO_GATEWAY_SECRET: hex(), CORE_SERVICE: { async fetch(request) {
+    seen.push(request);
+    return new Response("core", { status: 302, headers: { location: "/next" } });
+  } } };
+  const send = bindings => gatewayWorker.fetch(new Request("https://alpha.core.blasto.dev/api/jobs?a=1", { method: "POST",
+    headers: { "X-Blasto-Gateway": "caller", Authorization: "Bearer fixture" }, body: "payload" }), bindings);
+  const response = await send(env);
+  assert.deepEqual([response.status, response.headers.get("location")], [302, "/next"]);
+  const [request] = seen;
+  assert.equal(request.url, "https://alpha.core.blasto.dev/api/jobs?a=1");
+  assert.equal(request.method, "POST");
+  assert.equal(request.redirect, "manual");
+  assert.equal(request.headers.get("X-Blasto-Gateway"), env.BLASTO_GATEWAY_SECRET);
+  assert.equal(request.headers.get("Authorization"), "Bearer fixture");
+  assert.equal(await request.text(), "payload");
+  for (const missing of ["CORE_SERVICE", "BLASTO_GATEWAY_SECRET"])
+    assert.equal((await send({ ...env, [missing]: undefined })).status, 503);
+  assert.equal(seen.length, 1);
 });
 
 test("Wrangler defaults to local dry-run and requires credentials to deploy", () => {

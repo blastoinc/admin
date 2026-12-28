@@ -51,8 +51,9 @@ Business rules live in `blasto/`. TypeScript handles HTTP, storage, crypto, emai
 | `billing.blasto`, `catalog.blasto` | Quotes, default catalog, bundle prices, editable ranges, deals and proration |
 | `signup.blasto`, `invite.blasto`, `pagination.blasto`, `mail.blasto` | Signup codes, waitlist, invite email, list pages and message layout |
 | `installer.blasto`, `switcher.blasto` | Installer sign-in and releases, app switcher |
+| `gateway.blasto` | When the private gateway of a Blasto Cloud workspace may forward to Core |
 
-Add assertions to `blasto/main.blasto`, which also dispatches commands by prefix. A program can hold 32 interfaces, so pass plain facts instead of adding one for each command.
+Add assertions to `blasto/main.blasto`, which also dispatches commands by prefix. Only `gateway.blasto` holds its own, because it compiles to a separate `generated/blasto/gateway.wasm` that ships without the rules of Admin. A program can hold 32 interfaces, so pass plain facts instead of adding one for each command.
 
 Use Node 22 for the compiler’s WASI tests. Install [Blasto](https://github.com/blastoinc/blasto) and Rust with the WASI target. The build script uses `BLASTO_BIN` when set, otherwise `blasto` on PATH.
 

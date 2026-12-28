@@ -116,10 +116,8 @@ test("a Complete trial opens five apps, converts, changes seats and moves withou
         name: app, bindings: { ...worker.vars, ...secrets }, modules: modules(worker),
         compatibilityDate: worker.compatibility_date, compatibilityFlags: worker.compatibility_flags, outboundService,
       };
-      if (app === "gateway") {
-        options.bindings.CORE_SAFETY_LAYER2_BACKEND = "heuristic-local";
+      if (app === "gateway")
         return { ...options, routes: [current.origins.core + "/*"], serviceBindings: { CORE_SERVICE: "core" } };
-      }
       assert.equal(worker.hyperdrive[0].id, store.state.drives[cluster]);
       return { ...options, hyperdrives: { HYPERDRIVE: connection },
         r2Buckets: { R2_BUCKET: worker.r2_buckets[0].bucket_name },

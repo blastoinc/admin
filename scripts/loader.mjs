@@ -10,6 +10,8 @@ export async function load(url, context, next) {
     const json = await readFile(new URL(url), "utf8");
     return { format: "module", shortCircuit: true, source: "export default " + json };
   }
+  if (url.endsWith(".wasm")) return { format: "module", shortCircuit: true,
+    source: `import { readFileSync } from "node:fs"; export default new WebAssembly.Module(readFileSync(new URL(${JSON.stringify(url)})));` };
   if (!url.endsWith(".ts")) return next(url, context);
   const { outputText } = ts.transpileModule(
     await readFile(new URL(url), "utf8"),
