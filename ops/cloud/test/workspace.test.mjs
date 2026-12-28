@@ -10,6 +10,7 @@ import { basename, join, resolve } from "node:path";
 import { createConnection } from "mysql2/promise";
 import { config, hex, http, journal } from "./fixture.mjs";
 import { local, trial } from "./site.mjs";
+import { checkBilling } from "./paid-workspace.mjs";
 import { Database } from "../database.mjs";
 import { deployment, installer, packages, packageHash, verify } from "../deployment.mjs";
 import { Cloudflare } from "../provider.mjs";
@@ -26,7 +27,7 @@ function modules(worker) {
   }));
 }
 
-test("a Complete trial opens all five apps and survives moving the active workspace", { timeout: 240000 }, async t => {
+test("a Complete trial opens five apps, converts, changes seats and moves without losing access", { timeout: 240000 }, async t => {
   const { LOCAL_CLOUD_MYSQL, LOCAL_CLOUD_MYSQL_PASSWORD, LOCAL_CLOUD_PACKAGES } = process.env;
   const ports = LOCAL_CLOUD_MYSQL?.split(",").map(Number);
   assert.ok(ports?.length === 2 && ports[0] !== ports[1] &&
@@ -37,10 +38,12 @@ test("a Complete trial opens all five apps and survives moving the active worksp
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const cfg = config();
   cfg.publicKey = publicKey.export({ type: "spki", format: "der" }).toString("base64url");
-  const { call, job, operator, sent, admin } = local(t, {
+  const site = local(t, {
     LICENSE_ED25519_PUBLIC_KEY: cfg.publicKey,
     LICENSE_ED25519_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
   });
+  const { call, job, operator, sent, admin, issueInvite } = site;
+  const invite = await issueInvite(2);
   const { id, receipt } = await call("signup/trial", { ...trial, selection: "complete", total_cents: 36300 }, 201);
   const status = () => call("signup/cloud-status", { id, receipt });
   const initial = await job(id);
@@ -50,6 +53,7 @@ test("a Complete trial opens all five apps and survives moving the active worksp
   assert.deepEqual([...initial.price.products].sort(), ["bots", "command-center", "core", "pulse", "vibe"]);
   const second = await call("signup/trial", { ...trial, slug: "beta", email: "beta@example.org" }, 201);
   const peer = await job(second.id);
+  assert.deepEqual(invite().redemptions.map(r => r.tenant_id), [id, second.id]);
   assert.equal(peer.cluster, "b"); // placement a has reached the local fixture's budget
   assert.notEqual(peer.bucket, initial.bucket);
   assert.notEqual(peer.database, initial.database);
@@ -57,6 +61,7 @@ test("a Complete trial opens all five apps and survives moving the active worksp
   const { dir, store } = journal(t, initial);
   const directory = {
     job,
+    async seats(id, body) { return (await operator("seats", { id, ...body })).seats; },
     async report(current, stage, detail) {
       await operator("report", { id, revision: current.revision, stage, ...detail });
       if (stage === "moving") assert.equal((await status()).ready, false);
@@ -176,9 +181,12 @@ test("a Complete trial opens all five apps and survives moving the active worksp
     assert.equal(store.secrets.bootstrap, undefined);
     assert.equal((await status()).ready, true);
     await signIn();
-    assert.equal(await activeUsers(initial, store, {
+    const count = current => activeUsers(current, store, {
       Owners: class extends stack.Owners { constructor(input) { super({ ...input, fetch: dispatch }); } },
-    }), 1);
+    });
+    assert.equal(await count(initial), 1);
+    await checkBilling({ id, site, directory, status, count, database: databases.a });
+    assert.equal(invite().uses_count, 2);
     const before = sent.length;
     const key = "core/demo.bin";
     await (await bucket("core")).put(key, "retain me");
@@ -198,6 +206,10 @@ test("a Complete trial opens all five apps and survives moving the active worksp
     assert.equal(sent.length, before);
     const moved = await job(id);
     assert.equal(moved.cluster, "b");
+    assert.equal(moved.price.interval, "monthly");
+    assert.equal(moved.price.seats, 5);
+    assert.equal(Number((await databases.b.open()).seat_limit), 5);
+    assert.equal(await count(moved), 1);
     for (const key of ["id", "host", "license_key", "database", "bucket"]) assert.ok(initial[key] === moved[key], key);
     assert.equal((await status()).ready, true);
     await signIn();

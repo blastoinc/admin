@@ -22,6 +22,7 @@ type Workspace = Assets & {
   stage: Stage;
   hold_until: number;
   owner_ref: string;
+  invite_id?: string;
   owner: Tenant;
   locale: Language;
   price: ReturnType<typeof cloudQuote>;
@@ -101,6 +102,27 @@ function receipt(w: Workspace) {
 export function withCloud(s: KeyValues, t: Tenant) {
   const w = s.get<Workspace>("cloud:" + t.id);
   return w ? { ...t, cloud: { host: w.host, stage: w.stage } } : t;
+}
+
+// Called inside the same transaction as an authenticated signup invite.
+// The opaque reference comes from the website, never from browser input.
+export function cloudInvite(
+  s: KeyValues, ref: string, inviteId: string, redemption?: { id: string; email: string },
+) {
+  rule("cloud.reference", ref);
+  const row = redemption ? s.get<Workspace>("cloud:" + redemption.id)
+    : Array.from(s.list<Workspace>({ prefix: "cloud:" }), ([, value]) => value).find(w => w.owner_ref === ref);
+  const live = !!row && flag("cloud.live", row.stage, row.hold_until, Date.now());
+  const recorded = live && row.invite_id === inviteId;
+  rule("cloud.invite", !!redemption, live, row?.owner_ref === ref && row.owner.email === redemption?.email,
+    !!row?.invite_id, recorded, row?.stage ?? "");
+  return {
+    recorded,
+    attach() {
+      if (!row || !inviteId) throw Error("Missing Cloud reservation");
+      s.put("cloud:" + row.id, { ...row, invite_id: inviteId });
+    },
+  };
 }
 
 export async function cloud(

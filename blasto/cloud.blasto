@@ -124,6 +124,18 @@ export function cloudCommand(op: string, a: string[]): Answer {
         const abort = a[0] === "cancel" && flag(a, 4);
         return answer(need((success || abort) && flag(a, 5), "cloud.conflict", 409));
     }
+    if (op === "cloud.invite") {
+        // Validation can precede the reservation. A new redemption must name
+        // its live hold. Only that same workspace can reuse its recorded claim.
+        const redeem = flag(a, 0);
+        const live = flag(a, 1);
+        const matches = flag(a, 2);
+        const claimed = flag(a, 3);
+        const recorded = flag(a, 4);
+        const allowed = redeem ? live && matches && (recorded || (!claimed && a[5] === "reserved"))
+            : !live || !claimed || recorded;
+        return answer(need(allowed, "INVITE_INVALID", 404));
+    }
     if (op === "cloud.reference") {
         return answer(need(a[0].length === 64 && only(a[0], "0123456789abcdef"), "cloud.invalid", 400));
     }

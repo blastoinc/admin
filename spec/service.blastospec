@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 29,
+  "revision": 30,
   "deployment": {
     "entrypoints": ["deploy-all-dev-blasto-dev.yml", "deploy-all-prod-blasto-dev.yml"],
     "rules": [
@@ -225,6 +225,7 @@
     },
     {"id": "managed-cloud-mode", "rule": "Enable new reservations only with BLASTO_CLOUD_ENABLED=true, separate service credentials and operator-configured cluster capacity. Existing workspaces survive a signup pause.", "severity": "must"},
     {"id": "managed-cloud-pricing", "rule": "Optional hosting=cloud adds 1900 base cents per workspace and 1000 per paid human user per month. Apply annual policy once. Product promos and worker packs do not reduce hosting. Otherwise preserve software pricing.", "severity": "must"},
+    {"id": "managed-cloud-invitation", "rule": "Bind the invitation ID and redemption atomically to the matching live reservation. Only the same authenticated order can retry that redemption without consuming another use. Honor revocation and expiry.", "severity": "must"},
     {"id": "managed-cloud-directory", "rule": "A single CLIENT.core.blasto.dev origin. Atomic holds expire in 25 hours. No host reuse after confirmation. Issue and link a single grant with max_users equal to purchased seats. Private bucket and MySQL database follow the workspace ID. A move reserves both clusters through verified cutover or rollback.", "severity": "must"},
     {"id": "managed-cloud-checkout", "rule": "Require BLASTO_CLOUD_CHECKOUT_ENABLED=true for paid reservations and trial conversion invitations. The service receives a one-use trial proof only for the original label, plan, owner, products and seats. Keep only the hash. A verified payment preserves tenant and license identity. Commercial invoices are accounting records. Only a matched subscription sets the paid period.", "severity": "must"},
     {"id": "managed-cloud-seat-changes", "rule": "Operator-only preview, hold, status and apply or cancel. Require customer consent, the current revision, a fresh dated provider preview and an active paid recurring subscription. Reconcile one paid adjustment per change, keeping the base quantity at one. A rejected payment leaves entitlements unchanged. Protect live users with a database ceiling, recheck active people and block movement during settlement.", "severity": "must"},
@@ -276,6 +277,8 @@
       },
       "signup": {
         "prefixes": ["/api/", "/api/v1/"],
+        "contract": "spec/signup.blastospec",
+        "cloud_retry": "X-Blasto-Cloud-Owner on either invite route requires the same service authentication as redemption and disallows browser requests. Use the owner HMAC for validation. Redemption also requires the reserved tenant_id and owner email. A recorded claim bypasses only the maximum use check for that same live order. All other redemptions consume a use.",
         "service": {
           "route": "invites/redeem",
           "secret": "BLASTO_INVITE_SERVICE_SECRET",

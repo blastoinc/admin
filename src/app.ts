@@ -151,7 +151,7 @@ export async function handle(
   const path = url.pathname;
   const method = request.method;
   const signupPath = call("route.signup", path);
-  const redeemInvite = signupPath === "redeem";
+  const privateInvite = signupPath && flag("signup.service", signupPath, request.headers.has("X-Blasto-Cloud-Owner"));
   const freePath = call("route.free", path);
   const origin = request.headers.get("Origin");
   const local = env.BLASTO_LOCAL_MODE === "true" && localOrigin(url.origin) &&
@@ -174,7 +174,7 @@ export async function handle(
         } : undefined,
       }))
     : await dispatch();
-  if (signupPath && !redeemInvite) {
+  if (signupPath && !privateInvite) {
     response.headers.append("Vary", "Origin");
     if (origin && flag("request.signupOrigin", origin, env.ALLOWED_ORIGINS ?? "")) {
       response.headers.set("Access-Control-Allow-Origin", origin);
@@ -215,7 +215,7 @@ export async function handle(
         }
       }
       if (method !== "GET") {
-        if (redeemInvite) {
+        if (privateInvite) {
           const secret = env.BLASTO_INVITE_SERVICE_SECRET ?? "";
           rule("auth.serviceReady", !!secret.trim());
           const supplied = request.headers.get("X-Blasto-Service-Secret") ||
@@ -535,7 +535,7 @@ async function route(
       },
     });
   if (operation === "signup" || group === "invites" || group === "waitlist")
-    return signup(s, url, method, to, b, locale, audit, atomic, ip);
+    return signup(s, url, method, to, b, locale, audit, atomic, ip, req.headers.get("X-Blasto-Cloud-Owner"));
   if (operation === "free.grant" || operation === "free.machine" || operation === "free.status")
     return freePremium(operation, b, url.searchParams, s, sql, env.MACHINE_PEPPER ?? "", secret, atomic, audit);
   if (operation === "overview") return { data: overview(tenants(), licenses()) };

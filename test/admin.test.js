@@ -943,6 +943,36 @@ test("HTTP keeps Secure by default and on public hosts", async () => {
   }
 });
 
+test("signup v5 provider matches live discovery, request fields and responses", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const spec = JSON.parse(await readFile(new URL("../spec/signup.blastospec", import.meta.url), "utf8"));
+  const [provider] = spec.provides;
+  assert.equal(provider.id, "admin.signup.v1");
+  const { api, setup } = client();
+  const discovery = await api(provider.discovery_endpoint.slice(5));
+  for (const name of provider.capabilities) {
+    assert.equal(discovery[name], true);
+    assert.ok(discovery.capabilities.includes(name));
+  }
+  await setup();
+  const { invite: { code } } = (await api("admin/invites", {})).data;
+  const requests = {
+    "/api/v1/invites/validate": { code },
+    "/api/v1/invites/redeem": { code, email, username: "visitor", product: "vibe", tenant_id: "example" },
+    "/api/v1/waitlist": { name: "Ana", email, company: "Studio", use_case: "Design", language: "es", source: "vibe" },
+  };
+  assert.deepEqual(provider.endpoints.map(e => e.path).sort(), Object.keys(requests).sort());
+  for (const { method, path, auth, request_fields, response_fields } of provider.endpoints) {
+    assert.equal(auth, path.endsWith("/redeem") ? "worker_token" : "none");
+    assert.deepEqual(Object.keys(request_fields).sort(), Object.keys(requests[path]).sort());
+    const reply = await api(path.slice(5), requests[path], 200, method);
+    assert.equal(reply.ok, true);
+    for (const key of provider.envelope.success_fields) assert.equal(typeof reply[key], response_fields[key].type);
+  }
+  const exhausted = await api("v1/invites/validate", { code }, 410);
+  for (const key of provider.envelope.error_fields) assert.ok(Object.hasOwn(exhausted, key));
+});
+
 test("signup invite lifecycle, metadata privacy and redemption limits", async () => {
   const { api, setup, restart } = client();
   await setup();
@@ -1399,6 +1429,64 @@ function cloudClient() {
 }
 const acme = { email: "a@example.org", owner_ref: "a".repeat(64), slug: "acme", name: "Ada", company: "Acme",
   interval: "trial", selection: "vibe", seats: 5, total_cents: 24300 };
+
+test("scoped invites authenticate validation, count once and bind the owner and reservation", async () => {
+  const { api, setup, cloud, fetch, kv, restart } = cloudClient();
+  await setup();
+  const { invite } = (await api("admin/invites", {})).data;
+  const { code } = invite;
+  const { id } = (await cloud("reserve", acme)).workspace;
+  const headers = { ...serviceHeader, "X-Blasto-Cloud-Owner": acme.owner_ref };
+  const body = { code, product: "website", tenant_id: id, email: acme.email };
+  for (const action of ["validate", "redeem"]) {
+    for (const variant of [
+      { "X-Blasto-Cloud-Owner": acme.owner_ref },
+      { ...headers, "Sec-Fetch-Mode": "cors" },
+      { ...headers, Origin: "https://blasto.dev" },
+    ]) {
+      const response = await post(fetch, "v1/invites/" + action, body, variant);
+      assert.equal(response.status, 401);
+      assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
+    }
+  }
+  const redeem = (data = body, proof = headers) => post(fetch, "invites/redeem", data, proof);
+  assert.equal((await redeem({ ...body, email: "other@example.org" })).status, 404);
+  assert.equal((await redeem({ ...body, tenant_id: "stale" })).status, 404);
+  assert.equal((await redeem(body, { ...headers, "X-Blasto-Cloud-Owner": "b".repeat(64) })).status, 404);
+  const claims = await Promise.all([redeem(), redeem()]);
+  assert.deepEqual(claims.map(r => r.status), [200, 200]);
+  restart();
+  const replay = await post(fetch, "v1/invites/validate", { code }, headers);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).data.invite.remaining_uses, 0);
+  assert.equal((await redeem()).status, 200);
+  assert.equal((await api("invites/validate", { code }, 410)).error, "INVITE_EXHAUSTED");
+  assert.equal((await api("invites/redeem", body, 410)).error, "INVITE_EXHAUSTED");
+  assert.equal(kv.get("cloud:" + id).invite_id, invite.id);
+  const replacement = (await api("admin/invites", {})).data.invite;
+  assert.equal((await redeem({ ...body, code: replacement.code })).status, 404);
+  assert.equal(kv.get("invite:" + replacement.id).uses_count, 0);
+  assert.equal(kv.get("invite:" + invite.id).uses_count, 1);
+  assert.equal(kv.get("invite:" + invite.id).redemptions.length, 1);
+  await api("admin/invites/" + invite.id + "/revoke", {});
+  assert.equal((await (await redeem()).json()).error, "INVITE_REVOKED");
+});
+
+test("an expired reservation or invite cannot resume an unconfirmed redemption", async () => {
+  const { api, setup, cloud, fetch, kv } = cloudClient();
+  await setup();
+  const { invite } = (await api("admin/invites", {})).data;
+  const { id } = (await cloud("reserve", acme)).workspace;
+  const redeem = () => post(fetch, "v1/invites/redeem", { code: invite.code, email: acme.email, tenant_id: id },
+    { ...serviceHeader, "X-Blasto-Cloud-Owner": acme.owner_ref });
+  assert.equal((await redeem()).status, 200);
+  await api("admin/invites/" + invite.id, { expires_at: "2001-01-01T00:00:00Z" }, 200, "PATCH");
+  assert.equal((await (await redeem()).json()).error, "INVITE_EXPIRED");
+  await api("admin/invites/" + invite.id, { expires_at: null }, 200, "PATCH");
+  kv.put("cloud:" + id, { ...kv.get("cloud:" + id), hold_until: 1 });
+  assert.equal((await redeem()).status, 404);
+  assert.equal(kv.get("invite:" + invite.id).uses_count, 1);
+});
 
 test("the Cloud contract keeps the dashboard and both service credentials separate", async () => {
   const { readFile } = await import("node:fs/promises");

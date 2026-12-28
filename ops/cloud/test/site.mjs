@@ -16,7 +16,7 @@ export const trial = {
 
 export function local(t, signing = {}) {
   const site = {
-    BLASTO_ADMIN_URL: "https://admin.example.org", BLASTO_INVITE_CODES: trial.invite_code,
+    BLASTO_ADMIN_URL: "https://admin.example.org", BLASTO_INVITE_SERVICE_SECRET: randomUUID(),
     BLASTO_ADMIN_API_KEY: randomUUID(), IDENTITY_PEPPER: randomUUID(),
     TURNSTILE_SITE_KEY: "site-key", TURNSTILE_SECRET_KEY: randomUUID(),
     STRIPE_SECRET_KEY: randomUUID(), STRIPE_WEBHOOK_SECRET: randomUUID(), BLASTO_CLOUD_ENABLED: "true",
@@ -24,8 +24,10 @@ export function local(t, signing = {}) {
     BLASTO_CLOUD_SERVICE_SECRET: randomUUID(),
   };
   const sent = [], forms = [], records = new Map();
+  let drop = "";
   const env = {
     ...signing,
+    BLASTO_INVITE_SERVICE_SECRET: site.BLASTO_INVITE_SERVICE_SECRET,
     BLASTO_CLOUD_ENABLED: "true", BLASTO_CLOUD_CHECKOUT_ENABLED: "true",
     BLASTO_CLOUD_SERVICE_SECRET: site.BLASTO_CLOUD_SERVICE_SECRET, BLASTO_CLOUD_OPERATOR_SECRET: randomUUID(),
     BLASTO_CLOUD_CLUSTERS: "a:1,b:5", BLASTO_ADMIN_API_KEY: site.BLASTO_ADMIN_API_KEY,
@@ -50,7 +52,14 @@ export function local(t, signing = {}) {
   }, env);
   t.mock.method(globalThis, "fetch", async (url, params = {}) => {
     const { origin, pathname } = new URL(url);
-    if (origin === site.BLASTO_ADMIN_URL) return admin.fetch(new Request(url, params));
+    if (origin === site.BLASTO_ADMIN_URL) {
+      const res = await admin.fetch(new Request(url, params));
+      if (res.ok && drop === pathname) {
+        drop = "";
+        throw Error("simulated lost reply after commit");
+      }
+      return res;
+    }
     if (origin === "https://challenges.cloudflare.com" && pathname === "/turnstile/v0/siteverify")
       return Response.json({ success: true, hostname: "blasto.dev", action: new URLSearchParams(params.body).get("response") });
     if (origin !== "https://api.stripe.com") throw Error("unexpected fixture origin");
@@ -85,15 +94,26 @@ export function local(t, signing = {}) {
     assert.equal(result.status, 200, method);
     return result.json();
   }
-  async function webhook(type, object, created = now()) {
+  async function webhook(type, object, created = now(), status = 200) {
     const raw = JSON.stringify({ id: randomUUID(), type, created, data: { object } });
     const timestamp = now();
     const signature = createHmac("sha256", site.STRIPE_WEBHOOK_SECRET).update(timestamp + "." + raw).digest("hex");
     const result = await handleBillingApi(new Request("https://blasto.dev/api/webhooks/stripe", {
       method: "POST", headers: { "Stripe-Signature": "t=" + timestamp + ",v1=" + signature }, body: raw,
     }), site);
-    assert.equal(result.status, 200, type);
+    assert.equal(result.status, status, type);
   }
-  return { call, operator, webhook, job: async id => (await operator("job", { id })).job,
+  async function issueInvite(max_uses = 1) {
+    const post = (path, body, cookie = "") => admin.fetch(new Request(site.BLASTO_ADMIN_URL + "/api/" + path, {
+      method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", cookie },
+    }));
+    const setup = await post("auth/setup", { username: "owner", password: randomUUID() });
+    assert.equal(setup.status, 200);
+    const res = await post("v1/admin/invites", { code: trial.invite_code, max_uses }, setup.headers.get("set-cookie").split(";")[0]);
+    assert.equal(res.status, 200);
+    const id = (await res.json()).data.invite.id;
+    return () => records.get("invite:" + id);
+  }
+  return { issueInvite, loseReply: path => { drop = path; }, call, operator, webhook, job: async id => (await operator("job", { id })).job,
     admin, records, sent, forms, setSession: data => { session = data; } };
 }

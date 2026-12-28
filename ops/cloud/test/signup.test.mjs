@@ -7,8 +7,68 @@ const now = () => Math.floor(Date.now() / 1000);
 const meta = form => Object.fromEntries(Object.entries(form)
   .filter(([name]) => name.startsWith("metadata[")).map(([name, value]) => [name.slice(9, -1), value]));
 
+for (const path of ["/api/v1/invites/redeem", "/api/v1/cloud/confirm"]) {
+  test("one-use trial survives a lost reply from " + path, async t => {
+    const { call, records, issueInvite, loseReply } = local(t);
+    const order = { ...trial, email: "retry-" + path.split("/").at(-1) + "@example.org" };
+    const read = await issueInvite();
+    loseReply(path);
+    await call("signup/trial", order, 503);
+    assert.equal(read().uses_count, 1);
+    const { id, receipt } = await call("signup/trial", order, 201);
+    assert.equal(read().redemptions[0].tenant_id, id);
+    assert.equal(records.get("cloud:" + id).stage, "queued");
+    const again = await call("signup/trial", order, 201);
+    assert.equal(again.id, id);
+    assert.equal(again.receipt, receipt);
+    assert.equal(read().uses_count, 1);
+    assert.equal([...records.keys()].filter(key => key.startsWith("license:")).length, 1);
+    const other = { ...trial, email: "other@example.org", slug: "bravo" };
+    assert.equal((await call("signup/trial", other, 410)).error.code, "INVITE_EXHAUSTED");
+    assert.equal([...records.keys()].filter(key => key.startsWith("cloud:")).length, 1);
+    await call("signup/trial", { ...order, slug: "another" }, 409);
+    assert.equal(read().redemptions.length, 1);
+  });
+}
+
+test("a net invoice retry consumes exactly one invitation and still requires paid delivery", async t => {
+  const { call, records, issueInvite, loseReply, forms } = local(t);
+  const read = await issueInvite();
+  loseReply("/api/v1/invites/redeem");
+  const body = { ...trial, billing_cycle: "annual", total_cents: 233280 };
+  await call("signup/invoice", body, 503);
+  assert.equal(forms.length, 0);
+  const reply = await call("signup/invoice", body);
+  assert.equal(reply.invoice_id, "in_acme");
+  assert.equal(read().uses_count, 1);
+  assert.equal(read().redemptions.length, 1);
+  const id = read().redemptions[0].tenant_id;
+  assert.equal(records.get("cloud:" + id).stage, "reserved");
+  assert.equal([...records.keys()].filter(key => key.startsWith("license:")).length, 0);
+});
+
+test("a paid checkout recovers a committed redemption when the webhook receives no reply", async t => {
+  const { call, webhook, records, issueInvite, loseReply, forms } = local(t);
+  const read = await issueInvite();
+  await call("signup/checkout", { ...trial, interval: "monthly" });
+  assert.equal(read().uses_count, 0);
+  const metadata = meta(forms.at(-1));
+  const paid = { metadata, id: "cs_cloud_lost", customer_email: trial.email, payment_status: "paid",
+    currency: "usd", amount_total: trial.total_cents, subscription: "sub_cloud_lost", status: "complete" };
+  loseReply("/api/v1/invites/redeem");
+  await webhook("checkout.session.completed", paid, now(), 503);
+  assert.equal(read().uses_count, 1);
+  assert.equal(records.get("cloud:" + metadata.cloud_id).stage, "reserved");
+  await webhook("checkout.session.completed", paid);
+  assert.equal(read().uses_count, 1);
+  assert.equal(read().redemptions[0].tenant_id, metadata.cloud_id);
+  assert.equal(records.get("cloud:" + metadata.cloud_id).stage, "queued");
+  assert.equal([...records.keys()].filter(key => key.startsWith("license:")).length, 1);
+});
+
 test("trial activates once, then converts only for its owner in the original workspace", async t => {
-  const { call, operator, job, webhook, records, sent, forms } = local(t);
+  const { call, operator, job, webhook, records, sent, forms, issueInvite } = local(t);
+  const invite = await issueInvite();
   assert.equal((await call("billing/plans")).managed_cloud, true);
   const quote = await call("billing/cloud-quote?seats=5&selection=vibe&interval=trial");
   assert.equal(quote.price.total_cents, trial.total_cents);
@@ -50,6 +110,7 @@ test("trial activates once, then converts only for its owner in the original wor
   assert.equal(record().subscription, "sub_annual");
   assert.equal(record().pending, undefined);
   assert.equal(record().upgrade_hash, undefined);
+  assert.equal(invite().uses_count, 1);
   await call("billing/cloud-upgrade", upgrade, 409);
   const after = await job(id);
   for (const key of ["id", "license_key", "db_user", "bucket", "cluster", "database", "host"])
@@ -58,7 +119,8 @@ test("trial activates once, then converts only for its owner in the original wor
 });
 
 test("a second placement, monthly renewal, failure, recovery and one annual net invoice", async t => {
-  const { call, forms, webhook, job, records, setSession } = local(t);
+  const { call, forms, webhook, job, records, setSession, issueInvite } = local(t);
+  const invite = await issueInvite(3);
   const { id } = await call("signup/trial", trial, 201);
   assert.equal((await job(id)).cluster, "a");
   const email = "beta@example.org";
@@ -102,5 +164,7 @@ test("a second placement, monthly renewal, failure, recovery and one annual net 
     parent: { subscription_details: { metadata: details, subscription: inv.subscription_id } } }, date + 11);
   assert.equal(record().stage, "queued");
   assert.equal(ledger(), 1);
+  assert.equal(invite().uses_count, 3);
+  assert.deepEqual(invite().redemptions.map(r => r.tenant_id), [id, metadata.cloud_id, details.cloud_id]);
   assert.equal(Date.parse(records.get("license:" + record().license_id).expires_at), (date + 365 * day) * 1000);
 });
