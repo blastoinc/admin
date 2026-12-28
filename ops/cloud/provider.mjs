@@ -32,7 +32,7 @@ export class Cloudflare {
     this.fetch = fetcher;
   }
 
-  async api(path, { method = "GET", body, missing = false } = {}) {
+  async request(path, { method = "GET", body, missing = false } = {}) {
     const response = await this.fetch(endpoint + path, {
       method, redirect: "error", signal: AbortSignal.timeout(60000),
       headers: { Authorization: "Bearer " + this.token, "Content-Type": "application/json" },
@@ -40,10 +40,65 @@ export class Cloudflare {
     });
     if (missing && response.status === 404) return null;
     if (!response.ok) throw Error("provider request failed");
-    const result = await response.json();
-    if (!result.success || !result.result || Number(result.result_info?.total_pages) > 1 ||
-        result.result_info?.cursors?.after) throw Error("incomplete provider response");
-    return result.result;
+    const data = await response.json();
+    if (data?.success !== true || !data.result) throw Error("incomplete provider response");
+    return data;
+  }
+
+  async api(path, options) {
+    const data = await this.request(path, options);
+    if (!data) return null;
+    const info = data.result_info;
+    if (info?.total_pages > 1 || info?.cursor || info?.cursors?.after) throw Error("incomplete provider response");
+    return data.result;
+  }
+
+  // Hyperdrive uses page numbers. Workers routes can return opaque cursors.
+  // Preserve the exact filter and fail closed if the inventory changes in flight.
+  async list(path) {
+    const all = [], ids = new Set(), cursors = new Set();
+    const invalid = () => { throw Error("incomplete provider inventory"); };
+    let next = path, expected, pages, mode;
+    for (let page = 1; page <= 1000; page++) {
+      const { result, result_info: info = {} } = await this.request(next);
+      if (!Array.isArray(result) || !info || typeof info !== "object") invalid();
+      for (const n of [info.page, info.per_page, info.total_count, info.total_pages, info.count])
+        if (n != null && (!Number.isSafeInteger(n) || n < 0)) invalid();
+      if ((info.count != null && info.count !== result.length) ||
+          (info.page != null && info.page !== page) ||
+          (info.total_count != null && expected != null && info.total_count !== expected) ||
+          (info.total_pages != null && pages != null && info.total_pages !== pages)) invalid();
+      expected ??= info.total_count;
+      pages ??= info.total_pages;
+      for (const row of result) {
+        if (row?.id != null) {
+          if (ids.has(row.id)) invalid();
+          ids.add(row.id);
+        }
+        all.push(row);
+      }
+      const cursor = info.cursor || info.cursors?.after;
+      const more = pages != null ? page < pages : expected != null && all.length < expected;
+      if (expected != null && (all.length > expected || (all.length === expected && (more || cursor)))) invalid();
+      if (!more && !cursor) {
+        if (expected != null && all.length !== expected) invalid();
+        return all;
+      }
+      if (result.length === 0) invalid();
+      const query = new URLSearchParams();
+      if (cursor) {
+        if (mode === "page" || typeof cursor !== "string" || cursors.has(cursor)) invalid();
+        mode = "cursor";
+        cursors.add(cursor);
+        query.set("cursor", cursor);
+      } else {
+        if (mode === "cursor" || (!pages && (!info.per_page || info.page == null))) invalid();
+        mode = "page";
+        query.set("page", String(page + 1));
+      }
+      next = path + (path.includes("?") ? "&" : "?") + query;
+    }
+    invalid();
   }
 
   async checkCluster(id) {
@@ -63,7 +118,7 @@ export class Cloudflare {
     const name = workerName(job, id);
     const known = this.store.state.drives[id];
     if (!known) {
-      const configs = await this.api(path);
+      const configs = await this.list(path);
       if (configs.some(conf => conf.name === name) || configs.length >= this.config.maxConfigs)
         throw Error("duplicate Hyperdrive or no capacity");
       const result = await this.api(path, { method: "POST", body: { name,
@@ -113,8 +168,8 @@ export class Cloudflare {
       throw Error("unexpected zone or account");
     const tls = await this.api(this.zone + "/settings/always_use_https");
     if (tls.value !== "on") throw Error("HTTPS redirect required");
-    const certs = await this.api(this.zone + "/ssl/certificate_packs?status=all");
-    const records = name => this.api(this.zone + "/dns_records?name=" + encodeURIComponent(name));
+    const certs = await this.list(this.zone + "/ssl/certificate_packs?status=all");
+    const records = name => this.list(this.zone + "/dns_records?name=" + encodeURIComponent(name));
     for (const origin of Object.values(job.origins)) {
       const host = new URL(origin).hostname;
       const wildcard = "*" + host.slice(host.indexOf("."));
@@ -132,7 +187,7 @@ export class Cloudflare {
   async routes(job, mode) {
     if (!["check", "maintenance", "serve"].includes(mode)) throw Error("invalid route operation");
     const path = this.zone + "/workers/routes";
-    const routes = await this.api(path);
+    const routes = await this.list(path);
     const hold = workerName(job, "maintenance");
     const changes = [];
     for (const [app, origin] of Object.entries(job.origins)) {
@@ -152,7 +207,7 @@ export class Cloudflare {
       if (!cfid(result.id)) throw Error("no route confirmation");
     }
     if (mode !== "check") {
-      const actual = await this.api(path);
+      const actual = await this.list(path);
       for (const [app, origin] of Object.entries(job.origins)) {
         const target = mode === "maintenance" ? hold : publicName(job, app);
         if (!actual.some(r => r.pattern === route(new URL(origin).hostname) && r.script === target))

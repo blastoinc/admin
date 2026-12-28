@@ -106,6 +106,78 @@ function setup(t) {
   return { args, w, c, mock, provider, store, reports, servers, events, checks };
 }
 
+const responsePage = (result, result_info) => Response.json({ result, result_info, success: true });
+
+test("check every Hyperdrive page before using a placement or creating a new configuration", async t => {
+  const { c, provider, w, mock } = setup(t);
+  const rows = Array.from({ length: 47 }, (_, i) => ({ id: hex(), name: "other-" + i }));
+  const reads = [];
+  provider.fetch = (url, init) => {
+    const u = new URL(url);
+    if (!u.pathname.endsWith("/hyperdrive/configs") || init.method !== "GET") return mock.fetcher(url, init);
+    const page = Number(u.searchParams.get("page") || 1);
+    reads.push(page);
+    return responsePage(rows.slice((page - 1) * 20, page * 20), { page, per_page: 20, total_count: rows.length });
+  };
+  c.maxConfigs = 47;
+  await assert.rejects(provider.ensureDrive(w, "a", hex()), /no capacity/);
+  assert.deepEqual(reads, [1, 2, 3]);
+  c.maxConfigs = 48;
+  rows.at(-1).name = workerName(w, "a");
+  await assert.rejects(provider.ensureDrive(w, "a", hex()), /duplicate/);
+  assert.equal(mock.posts.length, 0);
+  rows.at(-1).name = "unrelated";
+  assert.equal(await provider.ensureDrive(w, "a", hex()), mock.drives[0].id);
+  assert.equal(mock.drives.length, 1);
+  assert.deepEqual(reads, [1, 2, 3, 1, 2, 3, 1, 2, 3]);
+});
+
+test("a route on the next cursor page blocks deployment and lookup preserves DNS filters", async t => {
+  const { provider, w, mock } = setup(t);
+  const cursor = "part+two/a?b=c&d";
+  let dnsPages = 0;
+  provider.fetch = (url, init) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith("/dns_records")) {
+      assert.ok(u.searchParams.get("name").endsWith(".blasto.dev"));
+      const page = Number(u.searchParams.get("page") || 1);
+      dnsPages++;
+      return responsePage([{ id: hex(), type: page === 1 ? "TXT" : "AAAA", proxied: page === 2 }], { page, total_pages: 2 });
+    }
+    if (!u.pathname.endsWith("/workers/routes")) return mock.fetcher(url, init);
+    assert.equal(init.method, "GET");
+    if (!u.searchParams.has("cursor"))
+      return responsePage([{ id: hex(), pattern: "elsewhere.com/*" }], { cursor });
+    assert.equal(u.searchParams.get("cursor"), cursor);
+    return responsePage([{ id: hex(), pattern: w.host + "/*", script: "other" }], {});
+  };
+  await assert.rejects(provider.preflight(w), /conflicting route/);
+  assert.equal(dnsPages, 2 * Object.keys(w.origins).length);
+  assert.equal(mock.posts.length, 0);
+});
+
+test("do not provision from a repeated, truncated or changing inventory", async t => {
+  const { provider, w, mock } = setup(t);
+  const id = hex();
+  for (const respond of [
+    () => responsePage([{ id: hex() }], { cursors: { after: "repeated" } }),
+    () => responsePage([{ id: hex() }], { page: 1, total_pages: 2 }),
+    p => responsePage([{ id }], { page: p, per_page: 1, total_count: 2 }),
+    p => responsePage([{ id: hex() }], { page: p, per_page: 1, total_count: p + 1 }),
+    p => responsePage(p === 1 ? [{ id }] : [], { page: p, total_count: 2, total_pages: 2 }),
+    () => responsePage([{ id }], { page: 1, total_pages: 1, total_count: 2 }),
+  ]) {
+    let reads = 0;
+    provider.fetch = (url, init) => {
+      if (!new URL(url).pathname.endsWith("/hyperdrive/configs") || init.method !== "GET") return mock.fetcher(url, init);
+      assert.ok(++reads <= 2);
+      return respond(reads);
+    };
+    await assert.rejects(provider.ensureDrive(w, "a", hex()), /incomplete provider/);
+    assert.equal(mock.posts.length, 0);
+  }
+});
+
 test("Cloudflare rejects public or foreign storage, unverified private networking and conflicting routes", async t => {
   const { provider, w, mock, c } = setup(t);
   await provider.preflight(w);

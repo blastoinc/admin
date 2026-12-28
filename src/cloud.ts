@@ -118,13 +118,20 @@ export async function cloud(
   }
   const now = Date.now();
   const live = (row: Workspace) => flag("cloud.live", row.stage, row.hold_until, now);
-  const rows = () => Array.from(s.list<Workspace>({ prefix: "cloud:" }), ([, row]) => row).filter(live);
+  const rows = (expired?: string[]) => {
+    const active: Workspace[] = [];
+    for (const [key, row] of s.list<Workspace>({ prefix: "cloud:" })) {
+      if (live(row)) active.push(row);
+      else expired?.push(key);
+    }
+    return active;
+  };
   const persist = (row: Workspace) => {
     s.put("cloud:" + row.id, row);
     audit(row.id, operation + "." + row.stage);
   };
-  const place = (source = "", requested = "") => {
-    const used = rows().flatMap(w => [w.cluster, w.destination]).filter(Boolean);
+  const place = (active: Workspace[], source = "", requested = "") => {
+    const used = active.flatMap(w => [w.cluster, w.destination]).filter(Boolean);
     const name = call("cloud.cluster", env.BLASTO_CLOUD_CLUSTERS ?? "", used.join(","), source, requested);
     rule("cloud.capacity", name);
     return name;
@@ -141,7 +148,9 @@ export async function cloud(
     rule("cloud.terms", price.interval, invoice_days);
     rule("cloud.accept", price.interval, cloudCheckout(env));
     rule("cloud.match", price.total_cents === b.total_cents);
-    const active = rows();
+    // Under the Admin gate one snapshot covers uniqueness, capacity and stale holds.
+    const expired: string[] = [];
+    const active = rows(expired);
     const existing = active.find(w => w.owner_ref === owner_ref);
     const ticket = str(b.upgrade_token ?? "");
     if (ticket) {
@@ -175,12 +184,12 @@ export async function cloud(
       status: call("cloud.license", price.interval) });
     const row: Workspace = {
       ...read<Assets>("cloud.assets", owner.id, slug), id: owner.id, slug, owner, owner_ref,
-      cluster: place(), destination: "", revision: 1, stage: "reserved", hold_until: Number(call("cloud.hold", now, invoice_days)),
+      cluster: place(active), destination: "", revision: 1, stage: "reserved", hold_until: Number(call("cloud.hold", now, invoice_days)),
       price, license_id: "", subscription: "", last_event: 0, paid_until: 0, failed_until: 0, invoice_days, activated_at: "", locale,
     };
     atomic(() => {
       // Only untouched holds expire. Never reuse the name of a provisioned tenant.
-      for (const [key, old] of s.list<Workspace>({ prefix: "cloud:" })) if (!live(old)) s.delete(key);
+      for (const key of expired) s.delete(key);
       persist(row);
     });
     return { data: { workspace: receipt(row) } };
@@ -335,7 +344,7 @@ export async function cloud(
   rule("cloud.progress", w.stage, stage, b.verified === true);
   if (stage === "moving") {
     rule("cloud.match", !w.adjustment && (!w.pending || w.pending.until <= now));
-    w.destination = place(w.cluster, str(b.destination, 1));
+    w.destination = place(rows(), w.cluster, str(b.destination, 1));
   }
   if (w.stage === "moving") {
     rule("cloud.match", b.destination === w.destination && typeof b.rollback === "boolean");

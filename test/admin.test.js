@@ -1485,6 +1485,49 @@ test("Cloud holds are atomic and idempotent, and the last free slot moves to the
   await api("admin/tenants/" + id, { instance_urls: { core: "https://example.org" } }, 409, "PATCH");
 });
 
+test("an expired hold frees one slot without recycling the name of a queued customer", async () => {
+  const { cloud, kv, restart } = cloudClient();
+  const beta = { ...acme, slug: "beta", owner_ref: "b".repeat(64), email: "b@example.org" };
+  const reserved = (await cloud("reserve", acme)).workspace;
+  const queued = (await cloud("reserve", beta)).workspace;
+  await cloud("confirm", { ...beta, id: queued.id });
+  for (const { id } of [reserved, queued]) {
+    const key = "cloud:" + id;
+    kv.put(key, { ...kv.get(key), hold_until: 1 });
+  }
+  restart();
+  const next = { ...acme, email: "c@example.org", owner_ref: "c".repeat(64) };
+  await cloud("reserve", { ...next, slug: beta.slug }, 409);
+  const replacement = (await cloud("reserve", next)).workspace;
+  assert.notEqual(replacement.id, reserved.id);
+  assert.equal(kv.get("cloud:" + replacement.id).cluster, "a");
+  assert.equal(kv.get("cloud:" + reserved.id), undefined);
+  assert.equal(kv.get("cloud:" + queued.id).stage, "queued");
+  await cloud("confirm", { ...acme, id: reserved.id }, 404);
+});
+
+test("three placement budgets admit many workspaces and leave existing assignments pinned", async () => {
+  const { cloud, kv, env, restart } = cloudClient();
+  env.BLASTO_CLOUD_CLUSTERS = "a:20,b:0,c:30";
+  const owner = i => ({ ...acme, slug: "client-" + i, email: "owner" + i + "@example.org",
+    owner_ref: (i + 1).toString(16).padStart(64, "0") });
+  const reserve = async i => (await cloud("reserve", owner(i))).workspace.id;
+  const ids = await Promise.all(Array.from({ length: 50 }, (_, i) => reserve(i)));
+  await cloud("reserve", owner(50), 503);
+  env.BLASTO_CLOUD_CLUSTERS = "a:0,b:10,c:30";
+  restart();
+  ids.push(...await Promise.all(Array.from({ length: 10 }, (_, i) => reserve(i + 50))));
+  await cloud("reserve", owner(60), 503);
+  assert.equal(await reserve(0), ids[0]);
+  const assigned = ids.map(id => kv.get("cloud:" + id));
+  for (const key of ["database", "db_user", "bucket", "host"])
+    assert.equal(new Set(assigned.map(row => row[key])).size, 60);
+  for (const [cluster, count] of [["a", 20], ["b", 10], ["c", 30]])
+    assert.equal(assigned.filter(w => w.cluster === cluster).length, count);
+  assert.equal(assigned[0].cluster, "a");
+  assert.equal(assigned[59].cluster, "b");
+});
+
 test("activation, move and rollback retain both identity and private files, including through a pause", async () => {
   const { env, cloud, operator, kv } = cloudClient();
   const { id } = (await cloud("reserve", acme)).workspace;
