@@ -11,6 +11,7 @@
     "test": "node --test test/admin.test.js test/app-switcher.test.js test/billing-ui.test.js test/blasto-worker.test.js test/database.test.js test/delivery.test.js test/free-premium.test.js test/i18n.test.js test/installer.test.js test/login-ui.test.js test/migrations.test.js test/native.test.js test/release.test.js test/sso.test.js test/turnstile.test.js test/ui.test.js ops/cloud/test/operator.test.mjs ops/cloud/test/seats.test.mjs ops/cloud/test/deployment.test.mjs ops/cloud/test/database.test.mjs",
     "build:blasto": "node scripts/build-blasto.mjs",
     "test:cloud-signup": "node --test ops/cloud/test/signup.test.mjs",
+    "test:cloud-workspace": "node --test ops/cloud/test/workspace.test.mjs",
     "test:blasto": "node scripts/build-blasto.mjs --test-only"
   },
   "devDependencies": {

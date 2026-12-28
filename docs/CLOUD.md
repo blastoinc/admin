@@ -95,6 +95,14 @@ LOCAL_CLOUD_MYSQL=3307,3308 LOCAL_CLOUD_SCHEMA=../core/migrations/managed/001_co
 
 With the reviewed `website` checkout next to `admin`, run `npm run test:cloud-signup` on Node 22 or 24. This exercises both compiled applications in process. The test intercepts all fetches. It covers address and quote checks, signed receipts, activation, trial conversion, cluster overflow, monthly renewals and annual invoices. The email, payment and Turnstile providers are simulated.
 
+For a full local rehearsal, keep the reviewed `website`, `core`, `vibe` and `stack-installer` checkouts beside `admin`. Use Node 22 with the locked Vibe development dependencies for Miniflare. Set `LOCAL_CLOUD_MYSQL_PASSWORD` as above. Point `LOCAL_CLOUD_PACKAGES` at an **offline test copy** of the six reviewed package directories. This fixture calculates digests from local inputs. Verify their origin before running it.
+
+```sh
+LOCAL_CLOUD_MYSQL=3307,3308 LOCAL_CLOUD_PACKAGES=/tmp/blasto-test-packages npm run test:cloud-workspace
+```
+
+The rehearsal runs signup, signed licensing, the private gateway, Core and all four companion APIs. It opens Command Center as the owner, verifies sign-in, moves a populated database to the second server, starts with fresh Durable Objects and signs back in. Two workspace buckets hold different contents at the same key. The fixture intercepts outgoing requests, uses the local safety classifier and emulates provider operations. Miniflare's local database hop uses a disposable workspace login without TLS on loopback only. The separate database test keeps TLS enabled. Never reuse these containers or test credentials.
+
 Use Miniflare for Worker and R2 tests and simulated Stripe signatures. Repeat gateway, HTTPS, database privileges, mail delivery and recovery checks during an approved production rollout. Local tests cannot establish actual Aurora behavior, certificate coverage, Tunnel reachability, live payment processing, quotas or failover times.
 
 ## Changing a paid headcount
