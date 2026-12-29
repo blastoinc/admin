@@ -1,4 +1,3 @@
-import { cloud, cloudClaims, cloudCheckout, cloudEnabled, withCloud } from "./cloud.ts";
 import { invoices } from "./invoices.ts";
 import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
@@ -83,7 +82,7 @@ type Result = {
   blocked?: boolean;
   cookie?: string;
   alert?: [string, string];
-  mail?: [string, string, string, string?];
+  mail?: [string, string, string];
   inviteMail?: boolean;
   // Sent in the background. The answer must not reveal whether there was a message.
   notice?: [to: string, subject: string, text: string, record: string];
@@ -151,7 +150,7 @@ export async function handle(
   const path = url.pathname;
   const method = request.method;
   const signupPath = call("route.signup", path);
-  const privateInvite = signupPath && flag("signup.service", signupPath, request.headers.has("X-Blasto-Cloud-Owner"));
+  const redeemInvite = signupPath === "redeem";
   const freePath = call("route.free", path);
   const origin = request.headers.get("Origin");
   const local = env.BLASTO_LOCAL_MODE === "true" && localOrigin(url.origin) &&
@@ -174,7 +173,7 @@ export async function handle(
         } : undefined,
       }))
     : await dispatch();
-  if (signupPath && !privateInvite) {
+  if (signupPath && !redeemInvite) {
     response.headers.append("Vary", "Origin");
     if (origin && flag("request.signupOrigin", origin, env.ALLOWED_ORIGINS ?? "")) {
       response.headers.set("Access-Control-Allow-Origin", origin);
@@ -215,7 +214,7 @@ export async function handle(
         }
       }
       if (method !== "GET") {
-        if (privateInvite) {
+        if (redeemInvite) {
           const secret = env.BLASTO_INVITE_SERVICE_SECRET ?? "";
           rule("auth.serviceReady", !!secret.trim());
           const supplied = request.headers.get("X-Blasto-Service-Secret") ||
@@ -400,7 +399,7 @@ async function route(
   /** The lists of the first page, read once in the gate pass that confirmed the session. */
   function opening() {
     try {
-      const owners = tenants().map(t => withCloud(s, t)), grants = licenses();
+      const owners = tenants(), grants = licenses();
       return { dashboard: { overview: overview(owners, grants), tenants: owners, licenses: licenseRows(grants) } };
     } catch {
       // A damaged record must not hide the session. The page then asks for each list and shows the error.
@@ -413,9 +412,7 @@ async function route(
     return { data: JSON.parse(invoke("capabilities", JSON.stringify({
       plans, products, migrations: version.capabilities,
     }))) };
-  if (operation === "catalog") return { data: {
-    ...catalog(billing), ...(cloudEnabled(env) && { managed_cloud: true, cloud_checkout: cloudCheckout(env) }),
-  } };
+  if (operation === "catalog") return { data: catalog(billing) };
   async function byKey(key: string) {
     const info = await verifyOffline(key, secret());
     // The HMAC authenticates the ID. A renewal can outlive the key's embedded expiry.
@@ -444,13 +441,11 @@ async function route(
         rule("free.serviceReady", true, !!(env.MACHINE_PEPPER ?? "").trim(), !!sql);
         await bindMachine(sql!, env.MACHINE_PEPPER!, grantForLicense(sql, l.id, s), str(b.machine_hash, 1, 256), Date.now(), atomic, s);
       }
-      const placement = await cloudClaims(s, l, info.valid);
       const manifest: Manifest = {
         license_id: l.id,
         tenant_id: l.tenant_id,
         plan: l.plan,
-        entitlements: { ...withFreeCaps(l), ...placement } as Manifest["entitlements"],
-        ...(placement.instance_urls && { instance_urls: placement.instance_urls }),
+        entitlements: withFreeCaps(l) as Manifest["entitlements"],
         ...licensePolicy(info),
         issuedAt: now(), nextCheckInAt: after(1), expires_at: l.expires_at,
         offlineGraceHours: hours, renewUrl: env.LICENSE_RENEW_URL || env.ADMIN_PUBLIC_URL || url.origin,
@@ -517,8 +512,6 @@ async function route(
   if (recovered) return { data: recovered };
   rule("request.safe", !!recovery?.safe, method);
   const ip = req.headers.get("CF-Connecting-IP") || "unknown";
-  if (operation.startsWith("cloud."))
-    return cloud(operation, req, b, env, s, atomic, billing, secret, audit, locale);
   if (operation === "installer")
     return installer({
       request: req, url, b, s, env, locale, ip, atomic, audit, secret,
@@ -535,7 +528,7 @@ async function route(
       },
     });
   if (operation === "signup" || group === "invites" || group === "waitlist")
-    return signup(s, url, method, to, b, locale, audit, atomic, ip, req.headers.get("X-Blasto-Cloud-Owner"));
+    return signup(s, url, method, to, b, locale, audit, atomic, ip);
   if (operation === "free.grant" || operation === "free.machine" || operation === "free.status")
     return freePremium(operation, b, url.searchParams, s, sql, env.MACHINE_PEPPER ?? "", secret, atomic, audit);
   if (operation === "overview") return { data: overview(tenants(), licenses()) };
@@ -560,7 +553,7 @@ async function route(
     });
     return { data: { ...catalog(billing, true), id: key } };
   }
-  if (operation === "tenants.list") return { data: { tenants: tenants().map(t => withCloud(s, t)) } };
+  if (operation === "tenants.list") return { data: { tenants: tenants() } };
   if (operation === "licenses.list") return { data: { licenses: licenseRows(licenses()) } };
   if (operation === "codes.list") {
     const rows = all<Invite>("code"), open = availability(rows);
@@ -569,10 +562,6 @@ async function route(
   if (["tenants.create", "tenants.update", "tenants.delete"].includes(operation)) {
     const old = id ? s.get<Tenant>("tenant:" + id) : undefined;
     check(!id || old, "Unknown tenant", 404);
-    if (old && s.get("cloud:" + old.id))
-      rule("cloud.match", operation !== "tenants.delete" &&
-        (b.email === undefined || b.email === old.email) &&
-        (b.instance_urls === undefined || JSON.stringify(b.instance_urls) === JSON.stringify(old.instance_urls)));
     if (operation === "tenants.delete") {
       atomic(() => {
         for (const l of licenses())
@@ -653,8 +642,6 @@ async function route(
       ? tenants().find((t) => t.email === address)
       : s.get<Tenant>("tenant:" + str(b.tenant_id));
     check(old || address, "Unknown tenant", 404);
-    if (old && s.get("cloud:" + old.id))
-      rule("cloud.match", b.instance_urls === undefined);
     rule("license.tenant", old?.status ?? "");
     const status = call("license.tenantStatus", old?.status ?? "", plan);
     const t = tenant(

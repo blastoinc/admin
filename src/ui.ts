@@ -458,8 +458,7 @@ function rows() {
             esc(tenant.name) +
             "</button><small>" +
             esc(tenant.email) +
-            "</small>" + (tenant.cloud ? "<small>" + esc(tenant.cloud.host) + " · " +
-              esc(t("cloud.stage." + tenant.cloud.stage)) + "</small>" : ""),
+            "</small>",
           l ? names[l.plan] : "-",
           badge(l?.status || tenant.status),
           l ? date(l.expires_at) : "-",
@@ -927,7 +926,7 @@ function tierSummary() {
 // Calculator inputs survive page renders, price edits and language changes.
 const calc = {
   tier: "team", seats: { team: 5, enterprise: 25 }, bundle_id: "complete", products: [], interval: "monthly",
-  hosting: "self", packs: 0, setup_tier: "none", setup_amount: "", deal_code: "", override: false,
+  packs: 0, setup_tier: "none", setup_amount: "", deal_code: "", override: false,
 };
 let calcTimer, calcRun = 0;
 function calcSeats() {
@@ -949,9 +948,7 @@ function calcFields() {
     solo = calc.tier === "solo",
     plan = billing.tiers[calc.tier];
   if (!billing.bundles.some((x) => x.id === calc.bundle_id)) calc.bundle_id = "";
-  let fields = picker(t("cloud.hosting"), "hosting", [
-    ["self", t("cloud.self")], ["cloud", "Blasto Cloud"],
-  ], calc.hosting);
+  let fields = "";
   if (!solo)
     fields += input(
       t("tiers.seats"), "seats", calcSeats(), "number",
@@ -1030,7 +1027,6 @@ function readCalculator(form) {
     paintCalcFields();
     return;
   }
-  if (data.has("hosting")) calc.hosting = data.get("hosting");
   if (data.has("seats")) calc.seats[tier] = data.get("seats");
   const hadDeal = !!String(calc.deal_code).trim();
   for (const k of ["packs", "setup_tier", "setup_amount", "deal_code"]) if (data.has(k)) calc[k] = data.get(k);
@@ -1051,7 +1047,6 @@ function calcRequest() {
   const { tier } = calc,
     enterprise = tier === "enterprise",
     body = { tier, interval: enterprise ? "annual" : calc.interval };
-  if (calc.hosting === "cloud") body.hosting = "cloud";
   if (!enterprise) {
     if (calc.bundle_id) body.bundle_id = calc.bundle_id;
     else body.products = calc.products;
@@ -1090,8 +1085,7 @@ function calcResults(body, q, monthly) {
     workers = q.included_workers ?? billing.tiers.solo.included_workers,
     setup = q.setup_cents ?? 0,
     yearOne = q.first_year_total_cents ?? (setup +
-      (annual ? q.total_cents : recurring * 12 -
-        (once ? (recurring - (q.hosting?.total_cents ?? 0)) * Math.min(12, deal.value) : 0)));
+      (annual ? q.total_cents : recurring * (once ? 12 - Math.min(12, deal.value) : 12)));
   const items = [];
   if (team) items.push([t("tiers.platformFee"), per(q.platform_fee_cents)]);
   if (team || enterprise) {
@@ -1105,11 +1099,7 @@ function calcResults(body, q, monthly) {
       [t("calc.seatsTotal", { n: seats }), per(q.seats_total_cents)],
       [t("calc.packsTotal", { n: q.extra_worker_packs }), per(q.worker_packs_cents)],
     );
-  } else items.push([t("calc.flat"), per(q.subtotal_cents - (q.hosting?.total_cents ?? 0))]);
-  if (q.hosting) items.push(
-    [t("cloud.base"), per(q.hosting.base_cents)],
-    [t("cloud.people", { n: q.hosting.users }), per(q.hosting.user_cents * q.hosting.users)],
-  );
+  } else items.push([t("calc.flat"), per(q.subtotal_cents)]);
   items.push([t("calc.setupFee"), money(setup)]);
   if (monthly) items.push([t("calc.annualSavings"), perYear(monthly.subtotal_cents * 12 - q.subtotal_cents)]);
   items.push([t("calc.promoSavings"), money(q.discount_cents)]);

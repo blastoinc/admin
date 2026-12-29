@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "blasto-admin",
   "repo": "blastoinc/admin",
-  "revision": 30,
+  "revision": 31,
   "deployment": {
     "entrypoints": ["deploy-all-dev-blasto-dev.yml", "deploy-all-prod-blasto-dev.yml"],
     "rules": [
@@ -49,8 +49,6 @@
       "Public callers can discover, verify and redeem licenses. Signup invite redemption requires service authentication."
     ],
     "blasto_wasi": {
-      "managed_cloud": "blasto/cloud.blasto owns workspace addresses, placement, application origins, price composition, seat changes, payment admission and operator transitions.",
-      "cloud_gateway": "blasto/gateway.blasto decides whether the private gateway of a managed workspace forwards to Core. It refuses with 503 without the Core binding or the gateway secret. It is a separate program, generated/blasto/gateway.wasm, that ops/cloud/gateway/worker.js runs. Core checks the gateway secret and the workspace address.",
       "entry": "blasto/main.blasto dispatches commands through main. Names with a dot, such as auth.gate, go to the command table of the module with that prefix and take a JSON list of strings.",
       "rule": "Business rules, limits and defaults live only in blasto/*.blasto. TypeScript gathers facts, calls src/rules.ts and carries out the answer. It keeps HTTP, storage and transactions, crypto, email, Intl formatting, templates and browser scripts. A refusal is a Verdict with error and status, and any malformed answer is refused.",
       "routing": "blasto/routes.blasto supplies route for GET /, GET /device, GET /healthz and API requests. health returns liveness and capabilities builds GET /api/capabilities from Discovery. route.resolve names the operation, group, ID and action of every API request and whether it is public. blasto/request.blasto decides origins, body limits, safe mode, page policy and storage selection.",
@@ -161,7 +159,7 @@
     },
     {
       "id": "shared-ui",
-      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.5.0 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
+      "rule": "Every HTML page opens with pageStart in src/page-shell.ts: the exact theme snippet first in head, data-module and data-blasto-module set to admin, /app-icons/admin.svg as the browser tab icon, then the shared styles. The sign-in heading and button say Sign in, or Iniciar sesión in Spanish. src/blasto-ui.ts is generated from blastoinc/branding ui 2.4.1 and fonts by scripts/sync-blasto-ui.mjs and never edited by hand. Admin serves the brand fonts Outfit, Geist and Geist Mono itself, and the page policy allows fonts only from its own origin. The sign-in error page loads no file, so it uses the system fonts. dashboardStyles in src/ui-styles.ts uses the shared 06 Light and 03 Dark tokens. Use the shared .blasto-topbar, BlastoUI.initAppSwitcher and BlastoUI.initNavSheet on every page, and do not override their sizes. Verify both themes at 320px.",
       "severity": "must"
     },
     {
@@ -223,15 +221,7 @@
       "id": "compiled-only-distribution",
       "rule": "Ship customers only compiled or production output: no raw source, source maps, tests, specs or repository checkouts. The Docker image contains only the minified server.mjs bundle. The Worker deploys minified with source map uploads disabled. A release must not ship if its artifact includes source files or source maps. Keep installation easy.",
       "severity": "must"
-    },
-    {"id": "managed-cloud-mode", "rule": "Enable new reservations only with BLASTO_CLOUD_ENABLED=true, separate service credentials and operator-configured cluster capacity. Existing workspaces survive a signup pause.", "severity": "must"},
-    {"id": "managed-cloud-pricing", "rule": "Optional hosting=cloud adds 1900 base cents per workspace and 1000 per paid human user per month. Apply annual policy once. Product promos and worker packs do not reduce hosting. Otherwise preserve software pricing.", "severity": "must"},
-    {"id": "managed-cloud-invitation", "rule": "Bind the invitation ID and redemption atomically to the matching live reservation. Only the same authenticated order can retry that redemption without consuming another use. Honor revocation and expiry.", "severity": "must"},
-    {"id": "managed-cloud-directory", "rule": "A single CLIENT.core.blasto.dev origin. Atomic holds expire in 25 hours. No host reuse after confirmation. Issue and link a single grant with max_users equal to purchased seats. Private bucket and MySQL database follow the workspace ID. A move reserves both clusters through verified cutover or rollback.", "severity": "must"},
-    {"id": "managed-cloud-checkout", "rule": "Require BLASTO_CLOUD_CHECKOUT_ENABLED=true for paid reservations and trial conversion invitations. The service receives a one-use trial proof only for the original label, plan, owner, products and seats. Keep only the hash. A verified payment preserves tenant and license identity. Commercial invoices are accounting records. Only a matched subscription sets the paid period.", "severity": "must"},
-    {"id": "managed-cloud-seat-changes", "rule": "Operator-only preview, hold, status and apply or cancel. Require customer consent, the current revision, a fresh dated provider preview and an active paid recurring subscription. Reconcile one paid adjustment per change, keeping the base quantity at one. A rejected payment leaves entitlements unchanged. Protect live users with a database ceiling, recheck active people and block movement during settlement.", "severity": "must"},
-    {"id": "managed-cloud-managed-checkin", "rule": "Sign the entitled instance_urls in the manifest and entitlements. While deployed and valid only, include cloud_owner_sha256, the hexadecimal SHA-256 of workspace UUID, LF and normalized owner email. Managed Core requires this binding and an operator setup token. No offline invite override.", "severity": "must"},
-    {"id": "managed-cloud-activation", "rule": "reserved, queued, database, storage, deployed, verified active. All operator steps carry a revision. Only the initial activation sends the welcome link and starts the trial period.", "severity": "must"}
+    }
   ],
   "provides": [
     {
@@ -278,8 +268,6 @@
       },
       "signup": {
         "prefixes": ["/api/", "/api/v1/"],
-        "contract": "spec/signup.blastospec",
-        "cloud_retry": "X-Blasto-Cloud-Owner on either invite route requires the same service authentication as redemption and disallows browser requests. Use the owner HMAC for validation. Redemption also requires the reserved tenant_id and owner email. A recorded claim bypasses only the maximum use check for that same live order. All other redemptions consume a use.",
         "service": {
           "route": "invites/redeem",
           "secret": "BLASTO_INVITE_SERVICE_SECRET",
@@ -788,125 +776,6 @@
           "path": "/api/updates/components",
           "auth": "owner",
           "api_version": "2026-12-22"
-        }
-      ]
-    },
-    {
-      "id": "admin.cloud.v1",
-      "api_version": "1",
-      "capabilities": ["cloud.quote", "cloud.reserve", "cloud.provision", "cloud.billing", "cloud.seats", "cloud.move"],
-      "envelope": {"success_fields": ["ok", "api_version"], "error_fields": ["ok", "api_version", "error", "message", "locale"], "content_type": "application/json"},
-      "compatibility": {"additive_only": true, "defaults_for_missing_fields": true, "min_supported_version": "1"},
-      "endpoints": [
-        {
-          "method": "POST", "path": "/api/v1/cloud/quote", "auth": "worker_token",
-          "notes": "Website service only. Require the signup secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "selection": {"type": "string", "required": true},
-            "interval": {"type": "string", "required": true},
-            "seats": {"type": "integer", "required": true}
-          },
-          "response_fields": {"price": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/reserve", "auth": "worker_token",
-          "notes": "Website service only. Require the signup secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "selection": {"type": "string", "required": true},
-            "interval": {"type": "string", "required": true},
-            "seats": {"type": "integer", "required": true},
-            "slug": {"type": "string", "required": true},
-            "name": {"type": "string", "required": true},
-            "company": {"type": "string", "required": true},
-            "email": {"type": "string", "required": true},
-            "owner_ref": {"type": "string", "required": true},
-            "total_cents": {"type": "integer", "required": true},
-            "invoice_days": {"type": "integer", "required": false},
-            "upgrade_token": {"type": "string", "required": false}
-          },
-          "response_fields": {"workspace": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/confirm", "auth": "worker_token",
-          "notes": "Website service only. Require the signup secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "id": {"type": "string", "required": true},
-            "owner_ref": {"type": "string", "required": true},
-            "total_cents": {"type": "integer", "required": true},
-            "subscription": {"type": "string", "required": false}
-          },
-          "response_fields": {"workspace": {"type": "object"}, "tenant_id": {"type": "string"}, "license": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/status", "auth": "worker_token",
-          "notes": "Website service only. Require the signup secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "id": {"type": "string", "required": true}
-          },
-          "response_fields": {"workspace": {"type": "object"}, "tenant_id": {"type": "string"}, "license": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/billing", "auth": "worker_token",
-          "notes": "Website service only. Require the signup secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "id": {"type": "string", "required": true},
-            "subscription": {"type": "string", "required": true},
-            "status": {"type": "string", "required": true},
-            "total_cents": {"type": "integer", "required": true},
-            "created": {"type": "integer", "required": true},
-            "period_end": {"type": "integer", "required": true},
-            "invoice_id": {"type": "string", "required": false}
-          },
-          "response_fields": {"workspace": {"type": "object"}, "tenant_id": {"type": "string"}, "license": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/seats", "auth": "worker_token",
-          "notes": "Private operator only. Require the independent operator secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "id": {"type": "string", "required": true},
-            "action": {"type": "string", "required": true},
-            "seats": {"type": "integer", "required": false},
-            "change": {"type": "string", "required": false},
-            "revision": {"type": "integer", "required": false},
-            "subscription": {"type": "string", "required": false},
-            "customer_approved": {"type": "boolean", "required": false},
-            "proration_date": {"type": "integer", "required": false},
-            "period_end": {"type": "integer", "required": false},
-            "total_cents": {"type": "integer", "required": false},
-            "proration_cents": {"type": "integer", "required": false},
-            "due_cents": {"type": "integer", "required": false},
-            "invoice": {"type": "string", "required": false},
-            "paid": {"type": "boolean", "required": false},
-            "paid_cents": {"type": "integer", "required": false},
-            "unchanged": {"type": "boolean", "required": false}
-          },
-          "response_fields": {"seats": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/job", "auth": "worker_token",
-          "notes": "Private operator only. Require the independent operator secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "id": {"type": "string", "required": true}
-          },
-          "response_fields": {"job": {"type": "object"}}
-        },
-        {
-          "method": "POST", "path": "/api/v1/cloud/report", "auth": "worker_token",
-          "notes": "Private operator only. Require the independent operator secret in X-Blasto-Service-Secret. Refuse browser calls.",
-          "request_fields": {
-            "id": {"type": "string", "required": true},
-            "revision": {"type": "integer", "required": true},
-            "stage": {"type": "string", "required": true},
-            "verified": {"type": "boolean", "required": false},
-            "destination": {"type": "string", "required": false},
-            "rollback": {"type": "boolean", "required": false}
-          },
-          "response_fields": {"workspace": {"type": "object"}, "tenant_id": {"type": "string"}, "license": {"type": "object"}}
-        },
-        {
-          "method": "GET", "path": "/api/admin/cloud", "auth": "session",
-          "notes": "Owner session only. Return placement and stage without deployment credentials.",
-          "response_fields": {"workspaces": {"type": "array"}}
         }
       ]
     }

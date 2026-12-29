@@ -7,12 +7,12 @@ export function codeVerdict(given: boolean, isText: boolean, blank: boolean): st
 }
 
 export function inviteVerdict(
-    found: boolean, revoked: boolean, expiring: boolean, expires: i64, now: i64, uses: i64, max: i64, recorded: boolean
+    found: boolean, revoked: boolean, expiring: boolean, expires: i64, now: i64, uses: i64, max: i64
 ): string {
     if (!found) { return refuse("INVITE_INVALID", 404); }
     if (revoked) { return refuse("INVITE_REVOKED", 410); }
     if (expiring && expires <= now) { return refuse("INVITE_EXPIRED", 410); }
-    return need(recorded || uses < max, "INVITE_EXHAUSTED", 410);
+    return need(uses < max, "INVITE_EXHAUSTED", 410);
 }
 
 /// Only one pending request per email. The index names it.
@@ -29,13 +29,9 @@ export function pendingIndex(status: string, indexed: string, id: string): strin
 export function waiting(status: string): boolean { return status === "pending" || status === "approved"; }
 
 export function signupCommand(op: string, a: string[]): Answer {
-    if (op === "signup.service") {
-        return answer((a[0] === "redeem" || (a[0] === "validate" && flag(a, 1))).toString());
-    }
-    if (op === "signup.consume") { return answer((a[0] === "redeem" && !flag(a, 1)).toString()); }
     if (op === "signup.code") { return answer(codeVerdict(flag(a, 0), flag(a, 1), flag(a, 2))); }
     if (op === "signup.invite") {
-        return answer(inviteVerdict(flag(a, 0), flag(a, 1), flag(a, 2), int(a, 3), int(a, 4), int(a, 5), int(a, 6), a.length > 7 && flag(a, 7)));
+        return answer(inviteVerdict(flag(a, 0), flag(a, 1), flag(a, 2), int(a, 3), int(a, 4), int(a, 5), int(a, 6)));
     }
     if (op === "signup.pending") { return answer(pendingVerdict(a[0], a[1], a[2])); }
     if (op === "signup.index") { return answer(pendingIndex(a[0], a[1], a[2])); }

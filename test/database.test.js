@@ -72,10 +72,10 @@ function open(env, storage = newStorage(), Class = AdminDO, language = "en") {
       return result;
     },
   }, env);
-  async function api(path, body, status = 200, headers = {}) {
+  async function api(path, body, status = 200) {
     const response = await app.fetch(new Request("https://admin.example/api/" + path, {
       method: body ? "POST" : "GET",
-      headers: { cookie, "Accept-Language": language, "Content-Type": "application/json", ...headers },
+      headers: { cookie, "Accept-Language": language, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }));
     const data = await response.json();
@@ -134,30 +134,6 @@ for (const { name, Class, skip, env: start } of engines) {
     await restored.api("recovery/rollback", {});
     assert.deepEqual((await restored.api("admin/invoices")).invoices, []);
     assert.equal((await restored.api("admin/licenses")).licenses.length, 0);
-  });
-
-  test(name + " keeps a managed invite and its order together after losing local state", { skip }, async () => {
-    const env = { ...await start(), BLASTO_CLOUD_ENABLED: "true", BLASTO_CLOUD_CLUSTERS: "a:1",
-      BLASTO_CLOUD_SERVICE_SECRET: "local-website", BLASTO_CLOUD_OPERATOR_SECRET: "local-operator",
-      BLASTO_INVITE_SERVICE_SECRET: "local-invite" };
-    const original = open(env, undefined, Class);
-    await original.api("auth/setup", user);
-    const { invite: { code } } = (await original.api("admin/invites", {})).data;
-    const order = { email: "owner@example.org", owner_ref: "f".repeat(64), slug: "studio", name: "Ana",
-      company: "Studio", interval: "trial", selection: "vibe", seats: 5, total_cents: 24300 };
-    const site = { "X-Blasto-Service-Secret": env.BLASTO_CLOUD_SERVICE_SECRET };
-    const { id } = (await original.api("v1/cloud/reserve", order, 200, site)).workspace;
-    const headers = { "X-Blasto-Service-Secret": env.BLASTO_INVITE_SERVICE_SECRET, "X-Blasto-Cloud-Owner": order.owner_ref };
-    const claim = app => app.api("v1/invites/redeem", { code, tenant_id: id, email: order.email }, 200, headers);
-    await claim(original);
-    const restored = open(env, undefined, Class);
-    assert.equal((await restored.api("v1/invites/validate", { code }, 200, headers)).data.valid, true);
-    assert.equal((await restored.api("v1/cloud/reserve", order, 200, site)).workspace.id, id);
-    assert.equal((await claim(restored)).data.invite.uses_count, 1);
-    await restored.api("auth/login", user);
-    const { invites: [invite] } = (await restored.api("admin/invites")).data;
-    assert.deepEqual(invite.redemptions.map(r => r.tenant_id), [id]);
-    assert.equal((await restored.api("v1/invites/validate", { code }, 410)).error, "INVITE_EXHAUSTED");
   });
 
   test(name + " keeps every write from two active installations", { skip }, async () => {

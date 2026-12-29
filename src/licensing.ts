@@ -249,7 +249,6 @@ function validUrl(value: string) {
 }
 
 export type Manifest = TrialMetadata & {
-  instance_urls?: Tenant["instance_urls"];
   access: "active" | "suspended_unpaid";
   plan: Plan;
   entitlements: Entitlements;
