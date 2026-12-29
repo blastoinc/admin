@@ -115,28 +115,13 @@ export function fixedOperation(action: string): string {
     if (action === "GET /api/admin/overview") { return "overview"; }
     if (action === "GET /api/admin/audit") { return "audit"; }
     if (action === "GET /api/admin/outbox") { return "outbox"; }
-    if (action === "GET /api/admin/cloud") { return "cloud.list"; }
     if (action === "GET /api/admin/billing") { return "billing"; }
     if (action === "POST /api/admin/billing/quote") { return "billing.quote"; }
     if (action === "PUT /api/admin/billing/policy") { return "billing.policy"; }
     return action === "PUT /api/admin/billing/tiers" ? "billing.tiers" : "";
 }
 
-export function cloudRoute(action: string): string {
-    if (action === "POST /api/v1/cloud/quote") { return "cloud.quote"; }
-    if (action === "POST /api/v1/cloud/reserve") { return "cloud.reserve"; }
-    if (action === "POST /api/v1/cloud/confirm") { return "cloud.confirm"; }
-    if (action === "POST /api/v1/cloud/status") { return "cloud.status"; }
-    if (action === "POST /api/v1/cloud/billing") { return "cloud.billing"; }
-    if (action === "POST /api/v1/cloud/seats") { return "cloud.seats"; }
-    if (action === "POST /api/v1/cloud/job") { return "cloud.job"; }
-    if (action === "POST /api/v1/cloud/report") { return "cloud.report"; }
-    return "";
-}
-
 export function openOperation(action: string): string {
-    const service = cloudRoute(action);
-    if (service !== "") { return service; }
     if (action === "GET /api/health") { return "health"; }
     if (action === "GET /api/capabilities") { return "capabilities"; }
     if (action === "GET /api/billing/catalog") { return "catalog"; }

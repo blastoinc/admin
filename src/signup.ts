@@ -1,4 +1,3 @@
-import { cloudInvite } from "./cloud.ts";
 import { invoke } from "./blasto-runtime.ts";
 import type { KeyValues } from "./adapters/storage.ts";
 import { random } from "./auth.ts";
@@ -93,7 +92,6 @@ export function signup(
   audit: (id: string, event: string) => void,
   atomic: <T>(fn: () => T) => T,
   ip: string,
-  cloudOwner: string | null,
 ): {
   data: { data: object };
   alert?: [string, string];
@@ -105,12 +103,12 @@ export function signup(
     throttle(s, atomic, to.action === "waitlist" ? "wait" : to.action, ip);
     if (to.action === "waitlist") throttle(s, atomic, "email", email(b.email));
   }
-  return atomic(() => applySignup(s, url, to, b, locale, audit, cloudOwner));
+  return atomic(() => applySignup(s, url, to, b, locale, audit));
 }
 
 function applySignup(
   s: SyncKvStorage, url: URL, { operation, group, id, action }: SignupRoute, b: Body, locale: Language,
-  audit: (id: string, event: string) => void, cloudOwner: string | null,
+  audit: (id: string, event: string) => void,
 ) {
   const now = new Date().toISOString();
   const result = (data: object) => ({ data: { data } });
@@ -215,13 +213,11 @@ function applySignup(
       typeof b.code === "string", !code);
     // Storage refuses keys far longer than any code.
     const invite = code.length <= 384 ? find(code) : undefined;
-    const redeem = action === "redeem";
-    const claim = cloudOwner === null ? undefined : cloudInvite(s, cloudOwner, invite?.id ?? "",
-      redeem ? { id: str(b.tenant_id, 1), email: email(b.email) } : undefined);
     rule("signup.invite", !!invite, !!invite?.revoked_at, !!invite?.expires_at,
-      millis(invite?.expires_at), Date.now(), invite?.uses_count ?? 0, invite?.max_uses ?? 0, !!claim?.recorded);
+      millis(invite?.expires_at), Date.now(), invite?.uses_count ?? 0, invite?.max_uses ?? 0);
     check(invite, "INVITE_INVALID", 404);
-    if (flag("signup.consume", action, !!claim?.recorded)) {
+    const redeem = action === "redeem";
+    if (redeem) {
       invite.redemptions.push({
         redeemed_at: now,
         email: b.email === undefined ? undefined : email(b.email),
@@ -230,7 +226,6 @@ function applySignup(
         tenant_id: optional(b.tenant_id),
       });
       invite.uses_count++;
-      claim?.attach();
       s.put("invite:" + invite.id, invite);
       audit(invite.id, "signupRedeemed");
     }

@@ -412,12 +412,6 @@ interface Line {
   worker_packs_cents: number;
   first_year_total_cents: number;
 }
-export interface Hosting {
-  base_cents: number;
-  user_cents: number;
-  users: number;
-  total_cents: number;
-}
 export function quote(c: Billing, b: Body) {
   const { products, bundles, policy, tiers } = c;
   const tier = choice(b.tier ?? "solo", ["solo", "team", "enterprise"]),
@@ -486,16 +480,11 @@ export function quote(c: Billing, b: Body) {
     price = Number(call("billing.deal", d.type, d.value, price, interval === "annual"));
     trial_days = Number(call("billing.trial", d.type, d.value, trial_days));
   }
-  const hosting = choice(b.hosting ?? "self", ["self", "cloud"]) === "cloud"
-    ? read<Hosting>("cloud.price", seats, interval === "annual", policy.annual_discount_pct)
-    : undefined;
-  const combined = read<{ total: number; subtotal: number; first: number }>("cloud.totals",
-    hosting?.total_cents ?? 0, price, subtotal_cents, line.first_year_total_cents);
   let proration_cents = null;
   if (b.proration && policy.auto_proration) {
     const p = object(b.proration),
       days = num(p.period_days, 1, 366);
-    proration_cents = Number(call("billing.proration", combined.total,
+    proration_cents = Number(call("billing.proration", price,
       num(p.current_cents, 0, 12000000000), num(p.remaining_days, 0, days), days));
   }
   return {
@@ -509,14 +498,13 @@ export function quote(c: Billing, b: Body) {
     }),
     ...(enterprise && {
       billed_seats: line.billed_seats, volume_discount_pct: line.volume_discount_pct,
-      setup_tier, first_year_total_cents: combined.first,
+      setup_tier, first_year_total_cents: line.first_year_total_cents - (subtotal_cents - price),
     }),
     tier,
     interval,
-    ...(hosting && { hosting, software_cents: price }),
-    subtotal_cents: combined.subtotal,
+    subtotal_cents,
     discount_cents: subtotal_cents - price,
-    total_cents: combined.total,
+    total_cents: price,
     trial_days,
     proration_cents,
   };
