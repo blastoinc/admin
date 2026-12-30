@@ -16,7 +16,7 @@ const run = (path, conclusion = "success", id = 1) => ({
 const ci = [run("ci"), run("dev-bundle"), run("build-admin-only-bundle")];
 
 // "live" maps a Worker to the commit that it runs. Every other Worker runs the old one. main is at the next one.
-function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", drop, unhealthy, bundled = {}, request, env: extra } = {}) {
+function release(args, { live = {}, runs = ci, compare = "ahead", files = [], newest = "before", drop, unhealthy, hidden = 0, tags = {}, bundled = {}, request, env: extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "release-test-"));
   try {
     const log = join(dir, "calls"), output = join(dir, "output");
@@ -40,6 +40,13 @@ console.log(JSON.stringify(answer))
     chmodSync(join(dir, "gh"), 0o755);
     writeFileSync(join(dir, "fetch.mjs"), `
 import { appendFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import timers from "node:timers/promises";
+// Waiting takes no time here.
+timers.setTimeout = async () => {};
+syncBuiltinESMExports();
+const tags = ${JSON.stringify(tags)};
+let hidden = ${hidden};
 const live = ${JSON.stringify(live)};
 const current = {};
 const drop = ${JSON.stringify(drop)};
@@ -55,13 +62,15 @@ globalThis.fetch = async (url, init = {}) => {
   const files = init.body instanceof FormData ? [...init.body.values()].filter((f) => f.name && f.name !== "blob" && f.name !== "worker.js") : [];
   const modules = files.map((f) => " " + f.name + ":" + f.type).join("");
   if (init.method === "POST") appendFileSync(${JSON.stringify(log)}, kind + " " + worker + inherited + modules + "\\n");
+  if (kind === "versions" && id === "uploaded" && hidden-- > 0) return Response.json({ success: false, errors: [{ code: 100146 }] }, { status: 404 });
+  const tag = id !== "uploaded" ? tags.before : current[worker] === id ? tags.live : tags.uploaded;
   let result;
   if (kind === "deployments" && init.method === "POST") current[worker] = JSON.parse(init.body).versions[0].version_id;
   else if (kind === "deployments") result = { deployments: [{ versions: [{ version_id: current[worker] || "before" }] }] };
   else if (init.method === "POST") result = { id: "uploaded" };
   else if (!id) result = { items: [{ id: ${JSON.stringify(newest)} }] };
   else result = { annotations: { "workers/commit_sha": live[worker] || ${JSON.stringify(old)} },
-    resources: { script_runtime: { compatibility_date: "2025-09-01" }, bindings: [
+    resources: { script_runtime: { compatibility_date: "2025-09-01", migration_tag: tag }, bindings: [
       { name: "AI", type: "ai" }, { name: "SECRET", type: "secret_text" }
     ].filter(b => id !== "uploaded" || b.type !== drop) } };
   return Response.json({ success: true, result });
@@ -252,6 +261,40 @@ test("a missing binding or secret blocks cutover", () => {
     assert.equal(stopped.code, 1);
     assert.match(stopped.error, /live bindings/);
     assert.equal(stopped.calls, "versions blastoinc-dev-core\n");
+  }
+});
+
+test("a release waits until Cloudflare lists the uploaded version", () => {
+  const args = ["deploy", "core", "dev", "--sha", next];
+  const late = release(args, { hidden: 3 });
+  assert.equal(late.code, 0, late.error);
+  assert.equal(late.calls, "versions blastoinc-dev-core\ndeployments blastoinc-dev-core\n");
+  const never = release(args, { hidden: 1000 });
+  assert.equal(never.code, 1);
+  assert.match(never.error, /versions\/uploaded: HTTP 404/);
+  assert.equal(never.calls, "versions blastoinc-dev-core\n");
+});
+
+test("a version without a migration tag can go live, and gets the tag of the live one", () => {
+  const args = ["deploy", "core", "dev", "--sha", next];
+  const { code, error, calls } = release(args, { newest: "failed-upload", tags: { before: "v1", live: "v1" } });
+  assert.equal(code, 0, error);
+  assert.equal(calls, "versions blastoinc-dev-core from before\ndeployments blastoinc-dev-core\n");
+});
+
+test("another migration tag is never released", () => {
+  const args = ["deploy", "core", "dev", "--sha", next];
+  for (const tags of [{ before: "v1", uploaded: "v2" }, { uploaded: "v1" }]) {
+    const stopped = release(args, { tags });
+    assert.equal(stopped.code, 1);
+    assert.match(stopped.error, /migrations/);
+    assert.equal(stopped.calls, "versions blastoinc-dev-core\n");
+  }
+  for (const live of ["v2", undefined]) {
+    const restored = release(args, { tags: { before: "v1", live } });
+    assert.equal(restored.code, 1);
+    assert.match(restored.error, /migration tag.*Rolled back to before/);
+    assert.equal(restored.calls.split("deployments ").length, 3);
   }
 });
 

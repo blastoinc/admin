@@ -76,13 +76,23 @@ const postJson = (path, body, token) =>
 const mainSha = name => execFileSync('git', ['ls-remote', `https://github.com/blastoinc/${name}.git`, 'refs/heads/main'],
   { encoding: 'utf8' }).split(/\s/)[0] || fail(`Could not read main of ${name}`)
 
+// Cloudflare can take a moment to list a version that was just uploaded.
+async function readVersion(worker, id) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await cf(`/scripts/${worker}/versions/${id}`) } catch (error) {
+      if (attempt === 10 || !error.message.includes('HTTP 404')) throw error
+    }
+    await delay(3000)
+  }
+}
+
 async function live(worker) {
   const { deployments } = await cf(`/scripts/${worker}/deployments`)
   const [current] = deployments
   if (!current) fail(`${worker} has no active deployment.`)
   if (current.versions.length !== 1 || (current.versions[0].percentage ?? 100) !== 100) fail(`${worker} is in a gradual rollout. Finish it first.`)
   const id = current.versions[0].version_id
-  const version = await cf(`/scripts/${worker}/versions/${id}`)
+  const version = await readVersion(worker, id)
   const notes = version.annotations || {}
   const sha = notes['workers/commit_sha'] || /main ([0-9a-f]{7,40})/.exec(notes['workers/message'] || '')?.[1] || ''
   const settings = await cf(`/scripts/${worker}/settings`)
@@ -198,11 +208,14 @@ async function uploadVersion(worker, liveId, metadata, files) {
   return postJson(`/workers/${worker}/versions`, body)
 }
 
+const migrationTag = version => version.resources.script_runtime.migration_tag
+
 function compareVersions(before, next) {
   const bindings = v => [...v.resources.bindings].sort((a, b) => a.name.localeCompare(b.name))
   if (!isDeepStrictEqual(bindings(before), bindings(next))) fail('Version does not keep the live bindings.')
+  // Cloudflare can leave out the migration tag until a version is live. cutover checks it then.
   const runtime = ({ resources: { script_runtime: r } }) =>
-    [r.compatibility_date, r.compatibility_flags || [], r.limits, r.migration_tag]
+    [r.compatibility_date, r.compatibility_flags || [], r.limits, r.migration_tag ?? migrationTag(before)]
   if (!isDeepStrictEqual(runtime(before), runtime(next))) fail('Version changes compatibility, limits or migrations.')
 }
 
@@ -377,7 +390,16 @@ function validate(s, root) {
   return { modules, main: basename(mains[0]), assets }
 }
 
-async function cutover(name, env, before, id, message, result, asset) {
+async function verifyMigrationTag(worker, id, tag) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (attempt > 1) await delay(3000)
+    const now = await live(worker)
+    if (now.id !== id || migrationTag(now.version) === tag) return
+  }
+  fail(`${worker} does not have the migration tag ${tag}.`)
+}
+
+async function cutover(name, env, before, id, message, result, asset, tag) {
   const worker = service(name)[env]
   const baseline = await probe(name, env)
   result.http = baseline.map(c => `${c.path} ${c.status}`).join(', ')
@@ -389,6 +411,7 @@ async function cutover(name, env, before, id, message, result, asset) {
   await switchTo(worker, id, message)
   try {
     await verifyHealth(name, env, result, asset)
+    if (tag) await verifyMigrationTag(worker, id, tag)
     const after = await live(worker)
     if (after.id !== id || !isDeepStrictEqual(before.tails, after.tails)) fail('Active version or tail consumers changed.')
   } catch (error) {
@@ -442,10 +465,11 @@ async function deploy(name, env, flags, result = {}) {
     if (flags.dry) { result.result = 'dry run'; return }
     if (assets) metadata.assets = await uploadAssets(worker, assets)
     const uploaded = await uploadVersion(worker, before.id, metadata, modules)
-    const next = await cf(`/scripts/${worker}/versions/${uploaded.id}`)
+    const next = await readVersion(worker, uploaded.id)
     compareVersions(before.version, next)
     if (flags['upload-only']) return console.log(`Verified version ${uploaded.id}`)
-    await cutover(name, env, before, uploaded.id, metadata.annotations['workers/message'], result, assets?.asset)
+    await cutover(name, env, before, uploaded.id, metadata.annotations['workers/message'], result, assets?.asset,
+      migrationTag(before.version))
   } finally {
     if (bundle.dir) rmSync(bundle.dir, { recursive: true, force: true })
   }
