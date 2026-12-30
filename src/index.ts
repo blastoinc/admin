@@ -4,7 +4,7 @@ import { r2 } from "./adapters/r2.ts";
 import { d1 } from "./adapters/d1.ts";
 import { detach, mirror, Stalled, type Connect, type Session } from "./adapters/mirror.ts";
 import { Recovery } from "./migrations.ts";
-import { failure, handle } from "./app.ts";
+import { failure, handle, signupCors } from "./app.ts";
 import type { Config } from "./email.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
@@ -150,7 +150,8 @@ export default {
         }
       } catch (error) {
         console.error("Admin request failed", (error as Error).message);
-        return failure(new Failure("DATABASE_UNAVAILABLE", 503), request, negotiatedLanguage(request) ?? DEFAULT_LANGUAGE);
+        const response = failure(new Failure("DATABASE_UNAVAILABLE", 503), request, negotiatedLanguage(request) ?? DEFAULT_LANGUAGE);
+        return signupCors(request, response, env);
       }
     }, env);
   },

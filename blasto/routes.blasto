@@ -178,6 +178,7 @@ export function resolve(method: string, path: string): Route {
 /// Requests that may run twice with the same result. The sign-in callback spends a one-time code.
 export function repeatable(method: string, path: string): boolean {
     if (method === "GET") { return path !== "/api/auth/sso/callback"; }
+    if (method === "OPTIONS") { return true; }
     const route = resolve(method, path);
     if (route.operation === "signup") { return method === "POST" && route.action !== "redeem"; }
     return route.operation === "checkin" || route.operation === "verify";

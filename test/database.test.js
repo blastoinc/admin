@@ -232,6 +232,32 @@ test("a stalled D1 reports an error for a change that must not run twice", { ski
   assert.equal(objects(), 2);
 });
 
+test("allowed websites can read the error when Admin stays unavailable", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const allowed = "https://partner.example";
+  let calls = 0;
+  const env = { ALLOWED_ORIGINS: allowed, ADMIN: { idFromName: (name) => name, get: () => ({
+    async fetch() { calls++; throw new Error("unavailable"); },
+  }) } };
+  const send = async (path, origin, method = "POST") => {
+    calls = 0;
+    const response = await worker.fetch(new Request("https://admin.example/api/v1/" + path, {
+      method, headers: { Origin: origin }, body: method === "POST" ? "{}" : undefined,
+    }), env);
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error, "DATABASE_UNAVAILABLE");
+    return [response.headers.get("Access-Control-Allow-Origin"), response.headers.get("Vary"), calls];
+  };
+  for (const path of ["waitlist", "invites/validate"]) {
+    for (const origin of ["https://blasto.dev", allowed])
+      assert.deepEqual(await send(path, origin), [origin, "Origin", 2]);
+    assert.deepEqual(await send(path, "https://other.example"), [null, "Origin", 2]);
+    // A browser sends this first and drops the request if it fails.
+    assert.deepEqual(await send(path, allowed, "OPTIONS"), [allowed, "Origin", 2]);
+  }
+  assert.deepEqual(await send("invites/redeem", "https://blasto.dev"), [null, null, 1]);
+});
+
 test("a database from another installation is never overwritten", { skip: !DatabaseSync }, async () => {
   const env = { BLASTO_DATABASE: "d1", DB: fakeD1() };
   await open(env).api("auth/setup", user);

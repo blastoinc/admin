@@ -399,6 +399,7 @@ test(command("request.smtp", ["true", "true", "true", "false", "25"]) === "false
 
 // Routes
 test(command("route.repeatable", ["POST", "/api/v1/waitlist"]) === "true");
+test(command("route.repeatable", ["OPTIONS", "/api/v1/waitlist"]) === "true");
 test(command("route.repeatable", ["POST", "/api/v1/licenses/checkin"]) === "true");
 test(command("route.repeatable", ["GET", "/api/admin/waitlist"]) === "true");
 test(command("route.repeatable", ["GET", "/api/auth/sso/callback"]) === "false");
