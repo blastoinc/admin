@@ -277,7 +277,7 @@ export async function handle(
             recovery,
             sql,
           );
-          unsent = [...s.list<[string, string]>({ prefix: alerts, limit: 8 })];
+          unsent = [...s.list<[string, string]>({ prefix: alerts, limit: Number(recall("limit.alerts")) })];
           return answer;
         } catch (e) {
           return failure(e, request, locale);

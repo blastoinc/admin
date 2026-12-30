@@ -33,6 +33,48 @@ test("SQLite persists committed values and rolls back failed writes", {
   reopened.close();
 });
 
+test("an alert delivered after its session closed is sent once", { skip: !DatabaseSync }, async (t) => {
+  const { sessions, sqlite } = await import("../src/adapters/storage.ts");
+  const { handle } = await import("../src/app.ts");
+  const root = await mkdtemp(tmpdir() + "/admin-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Like PostgreSQL, opens a working copy for each session and closes it afterwards.
+  const { run } = sessions({
+    async run(work) {
+      const db = sqlite(root + "/test.db");
+      try {
+        return await work(db.storage, async () => {});
+      } finally {
+        db.close();
+      }
+    },
+  });
+  const tasks = [];
+  let sent = 0, refuse;
+  const env = { EMAIL_FROM: "admin@example.org", EMAIL: { send: () => {
+    sent++;
+    return new Promise((_, fail) => { refuse = fail; });
+  } } };
+  const join = async () => {
+    const response = await run((storage, kv, gate) => handle(new Request("https://admin.example/api/v1/waitlist", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Ana", email: "ana@example.org" }),
+    }), kv, env, gate, (fn) => storage.transactionSync(fn), undefined, (task) => tasks.push(task)));
+    assert.equal(response.status, 200);
+  };
+  await join();
+  await join();
+  assert.equal(sent, 1);
+  refuse(Error("refused"));
+  await Promise.all(tasks);
+  await join();
+  assert.equal(sent, 1);
+  await run(async (storage, kv) => {
+    assert.equal([...kv.list({ prefix: "outbox:" })].length, 1);
+    assert.equal([...kv.list({ prefix: "waitlist-alert:" })].length, 0);
+  });
+});
+
 test("disk keys stay opaque and S3 uses signed path-style requests", async t => {
   const root = await mkdtemp(tmpdir() + "/objects-");
   t.after(() => rm(root, {recursive:true,force:true}));

@@ -4,7 +4,7 @@ const { env } = process;
 import { dispatch } from "./index.ts";
 import { handle } from "./app.ts";
 import { Recovery } from "./migrations.ts";
-import { localDatabase, postgres, sqlite, type Backend } from "./adapters/storage.ts";
+import { localDatabase, postgres, sessions, sqlite, type Backend } from "./adapters/storage.ts";
 import { mirror } from "./adapters/mirror.ts";
 import { localObjects, s3 } from "./adapters/object-storage.ts";
 import { smtp } from "./adapters/email.ts";
@@ -23,6 +23,7 @@ const config = {
 };
 const recoveries = new WeakMap<import("./adapters/storage.ts").AdminStorage, Recovery>();
 let pending: Promise<unknown> = Promise.resolve();
+const background = (task: Promise<void>) => { pending = Promise.all([pending, task]); };
 const { api, close } = backend === "mysql" ? await mysqlApi(env.DATABASE_URL!) :
   storedApi(backend === "postgres" ? await postgres(env.DATABASE_URL!) : localDatabase(env.SQLITE_PATH || "admin.db"));
 async function mysqlApi(url: string) {
@@ -31,25 +32,23 @@ async function mysqlApi(url: string) {
   const recovery: Recovery = new Recovery(storage);
   return {
     api: (request: Request) => handle(request, storage.kv, config, run, fn => storage.transactionSync(fn), recovery,
-      task => { pending = Promise.all([pending, task]); }, storage.sql),
+      background, storage.sql),
     close: async () => {},
   };
 }
 function storedApi(database: Backend) {
-  return { api, close: () => database.close() };
-  function api(request: Request) {
-    const result = pending.then(() => database.run(async (storage, flush) => {
+  const { run, settled } = sessions(database);
+  return {
+    api: (request: Request) => run((storage, kv, gate) => {
       const recovery = recoveries.get(storage) ?? new Recovery(storage);
       recoveries.set(storage, recovery);
-      return handle(request, storage.kv, config, async fn => {
-        const value = await fn();
-        await flush();
-        return value;
-      }, fn => storage.transactionSync(fn), recovery, undefined, storage.sql);
-    }));
-    pending = result.then(() => {}, () => {});
-    return result;
-  }
+      return handle(request, kv, config, gate, fn => storage.transactionSync(fn), recovery, background, storage.sql);
+    }),
+    close: async () => {
+      await settled();
+      await database.close();
+    },
+  };
 }
 const server = createServer(async (req,res) => {
   try {

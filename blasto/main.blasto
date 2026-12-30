@@ -551,6 +551,7 @@ test(command("billing.name", ["?"]) === "?");
 test(command("auth.cookie", ["blasto_locale=?", "blasto_locale"]) === "?");
 // Rules that answer limits, defaults and verdicts used by the bridge
 test(command("limit.attemptLifetime", [""]) === "60000");
+test(command("limit.alerts", [""]) === "8");
 test(command("auth.serviceReady", ["true"]) === yes());
 test(command("auth.serviceReady", ["false"]) === no("INVITE_SERVICE_UNAVAILABLE", 503));
 test(command("billing.annual", ["1000", "10"]) === "10800");
