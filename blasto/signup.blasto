@@ -36,5 +36,10 @@ export function signupCommand(op: string, a: string[]): Answer {
     if (op === "signup.pending") { return answer(pendingVerdict(a[0], a[1], a[2])); }
     if (op === "signup.index") { return answer(pendingIndex(a[0], a[1], a[2])); }
     if (op === "signup.waiting") { return answer(waiting(a[0]).toString()); }
+    // Held signups wait for the database. The saved entry wins when it is as new as the held one.
+    if (op === "signup.hold") { return answer((a[0] === "DATABASE_UNAVAILABLE").toString()); }
+    if (op === "signup.superseded") { return answer((int(a, 0) >= int(a, 1)).toString()); }
+    // Milliseconds between attempts to copy held signups.
+    if (op === "signup.retry") { return answer("30000"); }
     return unhandled();
 }

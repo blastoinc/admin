@@ -30,7 +30,7 @@ type SignupInvite = {
     tenant_id?: string;
   }[];
 };
-type Entry = {
+export type Entry = {
   id: string;
   name: string;
   email: string;
@@ -65,13 +65,18 @@ function charge(s: KeyValues, name: string, subject: string) {
   if (!retry) s.put(key, count + 1);
   return retry;
 }
+/** Removes ended counters and tells whether others remain. */
+export function reclaim(s: KeyValues, limit?: number) {
+  for (const [key] of Array.from(s.list({ prefix: "signup-rate:", limit }))) {
+    if (!flag("limit.ended", key, Date.now())) return true;
+    s.delete(key);
+  }
+  return false;
+}
 // Throw outside the transaction so that the count is kept.
 export function throttle(s: KeyValues, atomic: <T>(fn: () => T) => T, name: string, subject: string) {
   const retry = atomic(() => {
-    for (const [key] of s.list({ prefix: "signup-rate:", limit: 8 })) {
-      if (!flag("limit.ended", key, Date.now())) break;
-      s.delete(key);
-    }
+    reclaim(s, 8);
     return charge(s, name, subject);
   });
   if (retry) throw new Failure("RATE_LIMITED", 429, retry);
@@ -82,6 +87,45 @@ export const alerts = "waitlist-alert:";
 export function waitlisted(s: KeyValues, address: string) {
   return Array.from(s.list<Entry>({ prefix: "waitlist:" }), ([, entry]) => entry)
     .filter((entry) => entry.email === address && recall("signup.waiting", entry.status) === "true");
+}
+function save(s: KeyValues, request: Entry) {
+  s.put("waitlist:" + request.id, request);
+  s.put("pending-email:" + request.email, request.id);
+  const marker = "waitlist-alerted:" + request.email;
+  if (s.get(marker)) return;
+  s.put(marker, true);
+  s.put(alerts + request.id, [
+    translate(request.language, "waitAlert"),
+    translate(request.language, "waitDetails", { ...request }),
+  ]);
+}
+function pending(s: KeyValues, address: string) {
+  const id = s.get<string>("pending-email:" + address);
+  return id ? s.get<Entry>("waitlist:" + id) : undefined;
+}
+/** Signups that wait for the database, in the object that holds them. */
+export const heldSignups = (s: KeyValues) =>
+  Array.from(s.list<Entry>({ prefix: "waitlist:", limit: Number(recall("limit.held")) }), ([, entry]) => entry);
+/** Forgets a copied signup unless a newer submission replaced it meanwhile. */
+export function release(s: KeyValues, { id, email, updated_at }: Entry) {
+  if (s.get<Entry>("waitlist:" + id)?.updated_at !== updated_at) return;
+  for (const key of ["waitlist:" + id, "pending-email:" + email, "waitlist-alerted:" + email, alerts + id])
+    s.delete(key);
+}
+/** Saves a held signup like a new submission. Repeating it changes nothing. */
+export function restore(s: KeyValues, held: Entry) {
+  const previous = pending(s, held.email);
+  const saved = s.get<Entry>("waitlist:" + held.id) ?? previous;
+  if (flag("signup.superseded", millis(saved?.updated_at), millis(held.updated_at))) return;
+  save(s, {
+    ...previous,
+    ...held,
+    id: previous?.id ?? held.id,
+    company: held.company || previous?.company || "",
+    use_case: held.use_case || previous?.use_case || "",
+    source: held.source || previous?.source || "",
+    created_at: previous?.created_at ?? held.created_at,
+  });
 }
 
 export function signup(
@@ -181,9 +225,7 @@ function applySignup(
   if (operation === "signup") {
     if (action === "waitlist") {
       const address = email(b.email);
-      const pendingKey = "pending-email:" + address;
-      const previousId = s.get<string>(pendingKey);
-      const previous = previousId ? s.get<Entry>("waitlist:" + previousId) : undefined;
+      const previous = pending(s, address);
       const request: Entry = {
         ...previous,
         id: previous?.id ?? crypto.randomUUID(),
@@ -197,16 +239,7 @@ function applySignup(
         created_at: previous?.created_at ?? now,
         updated_at: now,
       };
-      s.put("waitlist:" + request.id, request);
-      s.put(pendingKey, request.id);
-      const marker = "waitlist-alerted:" + address;
-      if (!s.get(marker)) {
-        s.put(marker, true);
-        s.put(alerts + request.id, [
-          translate(request.language, "waitAlert"),
-          translate(request.language, "waitDetails", { ...request }),
-        ]);
-      }
+      save(s, request);
       return result({ request: { id: request.id, status: request.status } });
     }
     const code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";

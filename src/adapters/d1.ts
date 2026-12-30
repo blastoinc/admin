@@ -8,7 +8,7 @@ const schema = [
 // D1 limits the size of one result, so load in ranges of about this many characters.
 const page = 8_000_000;
 
-async function within<T>(step: "revision" | "load" | "write", task: Promise<T>) {
+export async function within<T>(step: "revision" | "load" | "write" | "answer", task: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Stalled("D1 stalled: " + step)),

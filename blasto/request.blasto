@@ -52,8 +52,11 @@ export function workerDatabase(choice: string, d1: boolean, hyperdrive: boolean)
 }
 
 /// Milliseconds that one D1 call may take before AdminDO restarts. Requests wait behind it,
-/// and callers give up after 5 to 10 seconds.
-export function databaseDeadline(step: string): i64 { return step === "revision" ? 3000 : 10000; }
+/// and callers give up after 5 to 10 seconds. "answer" is the whole wait before a signup is held.
+export function databaseDeadline(step: string): i64 {
+    if (step === "revision") { return 3000; }
+    return step === "answer" ? 6000 : 10000;
+}
 
 export function nativeDatabase(choice: string, url: string): string {
     if (choice !== "") { return choice; }
