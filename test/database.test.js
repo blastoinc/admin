@@ -197,9 +197,9 @@ function stalling(t, storage, DB, step) {
     return new AdminDO({
       storage, waitUntil() {},
       blockConcurrencyWhile(fn) {
-        const result = pending.then(fn);
-        pending = result.catch(() => {});
-        return result;
+        // An error breaks the object for good, so requests that still wait fail at once.
+        pending = pending.then(fn);
+        return pending;
       },
     }, { ...env, DB: down ? stuck : DB });
   };
