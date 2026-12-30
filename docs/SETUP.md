@@ -65,6 +65,8 @@ Admin creates `blasto_admin_records` and `blasto_admin_meta` on first use. If th
 
 **How it works.** AdminDO still handles every request in order and keeps a working copy. The chosen database holds the committed records. Each request checks the database revision first and succeeds only after its changes are committed there. If the database is unreachable, requests return 503 `DATABASE_UNAVAILABLE`. If the choice has no matching binding or entry, they return 503 `DATABASE_NOT_CONFIGURED` instead of using another store.
 
+**When D1 stops answering.** A D1 read or write that takes too long restarts AdminDO with a new connection, after 3 seconds for the revision check and 10 seconds otherwise. The Worker then repeats the request once if it is safe to run twice, such as a page view, a license check-in or a waitlist request. Other requests, and a repeat that also fails, return 503 `DATABASE_UNAVAILABLE`. Allowed websites can read that answer on the waitlist and invite validation routes.
+
 **Existing installations.** Leave `BLASTO_DATABASE` unset to keep using Durable Object storage. To move, run setup and deploy. The first request copies all records into an empty database, including the owner, licenses, audit history and snapshots. Moving between D1 and MySQL works the same way. Take a recovery snapshot first. A database that already belongs to another installation is refused with 503 `DATABASE_MISMATCH`.
 
 **Going back.** The Durable Object keeps a complete copy up to the last request. Remove `BLASTO_DATABASE` and set `main` to `src/index.ts` to use it again. Changes made after that do not reach the old database, so use an empty one if you switch again.

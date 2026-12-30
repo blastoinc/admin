@@ -175,6 +175,15 @@ export function resolve(method: string, path: string): Route {
     return named(part, tenantOperation(method, part));
 }
 
+/// Requests that may run twice with the same result. The sign-in callback spends a one-time code.
+export function repeatable(method: string, path: string): boolean {
+    if (method === "GET") { return path !== "/api/auth/sso/callback"; }
+    if (method === "OPTIONS") { return true; }
+    const route = resolve(method, path);
+    if (route.operation === "signup") { return method === "POST" && route.action !== "redeem"; }
+    return route.operation === "checkin" || route.operation === "verify";
+}
+
 /// Errors of these routes report the migration API version.
 export function versioned(path: string): boolean {
     return path === "/api/health" || path.startsWith("/api/migrations/") || path.startsWith("/api/updates/") ||
@@ -191,6 +200,7 @@ export function routeCommand(op: string, a: string[]): Answer {
     if (op === "route.resolve") { return answer(JSON.stringify(resolve(a[0], a[1]))); }
     if (op === "route.signup") { return answer(signupPath(a[0])); }
     if (op === "route.free") { return answer(freePath(a[0])); }
+    if (op === "route.repeatable") { return answer(repeatable(a[0], a[1]).toString()); }
     if (op === "route.versioned") { return answer(versioned(a[0]).toString()); }
     if (op === "route.icon") { return answer(iconApp(a[0])); }
     return unhandled();

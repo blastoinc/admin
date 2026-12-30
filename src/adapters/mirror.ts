@@ -18,6 +18,9 @@ export interface Session {
 }
 export type Connect = () => Promise<Session>;
 
+/** The database did not answer in time. A new Durable Object gets a new connection. */
+export class Stalled extends Error {}
+
 // Migration leases stay local. Every other table is copied with its rowid because queries order by it.
 const tables: Record<string, string> = {
   schema_migrations: "version",
@@ -171,7 +174,7 @@ export function mirror(local: AdminStorage, connect: Connect, reloaded = () => {
       }
       throw Error("Too many concurrent writers");
     } catch (error) {
-      if (error instanceof Failure) throw error;
+      if (error instanceof Failure || error instanceof Stalled) throw error;
       // Other messages can quote record contents, so log only driver codes and D1 errors.
       const { code, name, message = "" } = error as { code?: string; name?: string; message?: string };
       console.error("Admin database request failed", code ?? (message.startsWith("D1_") ? message : name));

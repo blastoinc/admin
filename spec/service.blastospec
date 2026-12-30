@@ -86,7 +86,8 @@
           "unset": "durable_objects"
         },
         "native": {"variable": "STORAGE_BACKEND", "options": ["mysql", "postgres", "sqlite"], "url": "DATABASE_URL"},
-        "errors": {"503": ["DATABASE_UNAVAILABLE", "DATABASE_NOT_CONFIGURED", "DATABASE_MISMATCH"]}
+        "errors": {"503": ["DATABASE_UNAVAILABLE", "DATABASE_NOT_CONFIGURED", "DATABASE_MISMATCH"]},
+        "stalled_d1": "request.databaseDeadline in blasto/request.blasto limits each D1 call. A call past its deadline restarts AdminDO. The Worker repeats the request once when route.repeatable allows it and otherwise returns 503 DATABASE_UNAVAILABLE. That answer keeps the signup CORS headers of waitlist and invites/validate."
       },
       "blob_backends": ["r2", "s3", "local"],
       "worker_local_rules": [

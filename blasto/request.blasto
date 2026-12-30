@@ -51,6 +51,10 @@ export function workerDatabase(choice: string, d1: boolean, hyperdrive: boolean)
     return choice === "hyperdrive" && hyperdrive ? "hyperdrive" : "invalid";
 }
 
+/// Milliseconds that one D1 call may take before AdminDO restarts. Requests wait behind it,
+/// and callers give up after 5 to 10 seconds.
+export function databaseDeadline(step: string): i64 { return step === "revision" ? 3000 : 10000; }
+
 export function nativeDatabase(choice: string, url: string): string {
     if (choice !== "") { return choice; }
     if (url === "") { return "sqlite"; }
@@ -79,6 +83,7 @@ export function requestCommand(op: string, a: string[]): Answer {
     if (op === "request.safe") { return answer(need(!flag(a, 0) || a[1] === "GET", "Blasto Admin is in safe mode", 503)); }
     if (op === "request.pagePolicy") { return answer(pagePolicy(flag(a, 0))); }
     if (op === "request.workerDatabase") { return answer(workerDatabase(a[0], flag(a, 1), flag(a, 2))); }
+    if (op === "request.databaseDeadline") { return answer(databaseDeadline(a[0]).toString()); }
     if (op === "request.nativeDatabase") { return answer(nativeDatabase(a[0], a[1])); }
     if (op === "request.nativeStorage") { return answer(nativeStorage(a[0], a[1], a[2], a[3])); }
     if (op === "request.smtp") { return answer(smtpValid(flag(a, 0), flag(a, 1), flag(a, 2), flag(a, 3), int(a, 4)).toString()); }

@@ -94,7 +94,7 @@ type Recheck = { recheck: CoreSession };
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
-function failure(e: unknown, request: Request, locale: Language) {
+export function failure(e: unknown, request: Request, locale: Language) {
   const envelope = flag("route.versioned", new URL(request.url).pathname)
     ? version
     : { api_version: "1" };
@@ -123,6 +123,19 @@ function failure(e: unknown, request: Request, locale: Language) {
       },
     },
   );
+}
+// Lets allowed websites read the answers of the public signup routes, including errors.
+export function signupCors(request: Request, response: Response, env: Config) {
+  const route = call("route.signup", new URL(request.url).pathname);
+  if (!route || route === "redeem") return response;
+  const origin = request.headers.get("Origin");
+  response.headers.append("Vary", "Origin");
+  if (origin && flag("request.signupOrigin", origin, env.ALLOWED_ORIGINS ?? "")) {
+    response.headers.set("Access-Control-Allow-Origin", origin);
+    response.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    response.headers.set("Access-Control-Allow-Headers", "Content-Type");
+  }
+  return response;
 }
 // Native requests use ADMIN_PUBLIC_URL, so also check the incoming Host.
 const loopback = (host: string) => flag("request.loopback", host);
@@ -173,15 +186,7 @@ export async function handle(
         } : undefined,
       }))
     : await dispatch();
-  if (signupPath && !redeemInvite) {
-    response.headers.append("Vary", "Origin");
-    if (origin && flag("request.signupOrigin", origin, env.ALLOWED_ORIGINS ?? "")) {
-      response.headers.set("Access-Control-Allow-Origin", origin);
-      response.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-      response.headers.set("Access-Control-Allow-Headers", "Content-Type");
-    }
-  }
-  return response;
+  return signupCors(request, response, env);
 
   async function dispatch() {
     let locale = negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
