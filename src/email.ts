@@ -1,6 +1,8 @@
 import { call } from "./rules.ts";
 export interface Config {
   OBJECTS?: import("./adapters/object-storage.ts").Objects;
+  // Set by AdminDO while it holds signups. Their alerts go out after the copy.
+  HOLDING?: boolean;
   EMAIL?: SendEmail | import("./adapters/email.ts").Mailer;
   LICENSE_ED25519_PRIVATE_KEY?: string;
   LICENSE_ED25519_PUBLIC_KEY?: string;

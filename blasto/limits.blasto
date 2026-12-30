@@ -49,6 +49,10 @@ export function limitCommand(op: string, a: string[]): Answer {
     if (op === "limit.attemptLifetime") { return answer("60000"); }
     // How many saved waitlist alerts one request sends.
     if (op === "limit.alerts") { return answer("8"); }
+    // How many held signups are copied at once.
+    if (op === "limit.held") { return answer("50"); }
+    // Milliseconds after which every window has ended.
+    if (op === "limit.longest") { return answer("3600000"); }
     if (op === "limit.bucket") { return answer(attemptBucket(int(a, 0))); }
     if (op === "limit.attempt") { return answer(attemptCount(int(a, 0), int(a, 1), int(a, 2)).toString()); }
     return unhandled();

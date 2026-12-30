@@ -1,10 +1,11 @@
 import { invoke } from "./blasto-runtime.ts";
 import { appIcons } from "./app-icons.ts";
 import { r2 } from "./adapters/r2.ts";
-import { d1 } from "./adapters/d1.ts";
+import { d1, within } from "./adapters/d1.ts";
 import { detach, mirror, Stalled, type Connect, type Session } from "./adapters/mirror.ts";
 import { Recovery } from "./migrations.ts";
-import { failure, handle, signupCors } from "./app.ts";
+import { acceptHeld, failure, handle, signupCors } from "./app.ts";
+import { heldSignups, reclaim, release, type Entry } from "./signup.ts";
 import type { Config } from "./email.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
@@ -22,6 +23,8 @@ export interface Env extends Config, SsoConfig {
   HYPERDRIVE?: Hyperdrive;
   ADMIN: DurableObjectNamespace;
 }
+// Each call needs a new stub, because an error breaks the old one.
+const object = ({ ADMIN }: Env, name: "owner" | "held") => ADMIN.get(ADMIN.idFromName(name));
 type MySql = (binding: Hyperdrive) => Promise<Session>;
 // Unset keeps all state in the Durable Object. An incomplete choice fails instead of falling back.
 function database({ BLASTO_DATABASE: choice, DB, HYPERDRIVE }: Env, mysql?: MySql): Connect | undefined {
@@ -62,7 +65,51 @@ export class AdminDO {
     if ("error" in result) throw result.error;
     return result.value;
   }
+  /**
+   * Runs in the "held" object, which never waits for the database. It checks and keeps a signup
+   * in its own storage, and its alarm copies the signup to the "owner" object.
+   */
+  private hold(request: Request) {
+    const { state, state: { storage } } = this;
+    return handle(request, storage.kv, { ...this.env, HOLDING: true }, (fn) =>
+      state.blockConcurrencyWhile(async () => {
+        const result = await fn();
+        const due = Date.now() + Number(recall("signup.retry"));
+        const alarm = await storage.getAlarm();
+        if (alarm === null || alarm > due) await storage.setAlarm(due);
+        return result;
+      }), (fn) => storage.transactionSync(fn));
+  }
+  async alarm() {
+    const { storage, storage: { kv } } = this.state;
+    // Set the next attempt first, so that an interruption never leaves a signup behind.
+    await storage.setAlarm(Date.now() + Number(recall("signup.retry")));
+    try {
+      for (let entries; (entries = heldSignups(kv)).length;) {
+        const { status } = await object(this.env, "owner")
+          .fetch("https://admin/held", { method: "POST", body: JSON.stringify(entries) });
+        // During a release the owner object can still run a version that does not know this path.
+        if (status !== 204) throw Error("Owner object returned " + status);
+        storage.transactionSync(() => entries.forEach((entry) => release(kv, entry)));
+      }
+    } catch (error) {
+      console.error("Admin still holds signups", (error as Error).message);
+      return;
+    }
+    if (reclaim(kv)) await storage.setAlarm(Date.now() + Number(recall("limit.longest")));
+    else await storage.deleteAlarm();
+  }
   async fetch(request: Request) {
+    // dispatch forwards only / and /api/, so callers cannot reach these two paths.
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/hold/"))
+      return this.hold(new Request(url.origin + url.pathname.slice("/hold".length), request));
+    if (url.pathname === "/held") {
+      const { storage } = this.database ?? this.state;
+      await acceptHeld(await request.json<Entry[]>(), storage.kv, this.env, (fn) => this.run(fn),
+        (fn) => this.state.storage.transactionSync(fn), this.recovery, (task) => this.state.waitUntil?.(task));
+      return new Response(null, { status: 204 });
+    }
     const response = await handle(
       request,
       this.database?.storage.kv ?? this.state.storage.kv,
@@ -137,12 +184,23 @@ export async function dispatch(request: Request, api: () => Promise<Response>, e
 }
 export default {
   fetch(request: Request, env: Env) {
-    // Each call needs a new stub, because an error breaks the old one.
-    const admin = (request: Request) => env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request);
+    const admin = (request: Request) => object(env, "owner").fetch(request);
     return dispatch(request, async () => {
       const copy = request.clone();
-      const again = flag("route.repeatable", request.method, new URL(request.url).pathname);
+      const { origin, pathname } = new URL(request.url);
+      const again = flag("route.repeatable", request.method, pathname);
       try {
+        if (flag("route.holdable", request.method, pathname)) {
+          try {
+            const answer = await within("answer", admin(request));
+            const { error = "" } = answer.status === 503 ? await answer.clone().json<{ error?: string }>() : {};
+            if (!flag("signup.hold", error)) return answer;
+          } catch (error) {
+            console.error("Admin did not answer a signup", (error as Error).message);
+          }
+          console.warn("Admin holds a signup");
+          return await object(env, "held").fetch(new Request(origin + "/hold" + pathname, copy.clone()));
+        }
         try {
           return await admin(request);
         } catch (error) {

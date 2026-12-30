@@ -2,7 +2,7 @@ import { invoices } from "./invoices.ts";
 import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
-import { alerts, signup, type SignupRoute } from "./signup.ts";
+import { alerts, restore, signup, type Entry, type SignupRoute } from "./signup.ts";
 import { bindMachine, freePremium, grantForLicense, syncGrant, syncTenantGrants, withFreeCaps, type Sql } from "./free-premium.ts";
 import { installer } from "./installer.ts";
 import { call, flag, read, recall, rule } from "./rules.ts";
@@ -136,8 +136,44 @@ export function signupCors(request: Request, response: Response, env: Config) {
   }
   return response;
 }
+type WaitUntil = (task: Promise<void>) => void;
+function background(task: Promise<unknown>, waitUntil?: WaitUntil) {
+  const settled = task.then(() => {}, () => {});
+  waitUntil?.(settled);
+}
+type Alert = [key: string, message: [subject: string, text: string]];
+const unsentAlerts = (s: KeyValues): Alert[] =>
+  [...s.list<Alert[1]>({ prefix: alerts, limit: Number(recall("limit.alerts")) })];
 // Keeps two requests from sending the same alert at once.
 const sending = new Set<string>();
+// Delivery waits outside the gate. Its record goes back through it to be committed.
+const gated = (s: KeyValues, run: Run) => ({
+  put: (key: string, value: unknown) => run(async () => s.put(key, value)),
+});
+function sendAlerts(unsent: Alert[], s: KeyValues, env: Config, run: Run, waitUntil?: WaitUntil) {
+  for (const [key, message] of unsent) if (!sending.has(key)) {
+    sending.add(key);
+    background(deliver(env, gated(s, run), env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...message)
+      .then(() => run(async () => {
+        s.delete(key);
+        return unsentAlerts(s);
+      })).finally(() => sending.delete(key))
+      // One list holds only a few alerts, so go on until none are left.
+      .then((rest) => sendAlerts(rest, s, env, run, waitUntil)), waitUntil);
+  }
+}
+/** Saves signups that were held while the database was unavailable, then sends their alerts. */
+export async function acceptHeld(
+  entries: Entry[], s: KeyValues, env: Config, run: Run, atomic: Atomic, recovery?: Recovery, waitUntil?: WaitUntil,
+) {
+  const unsent = await run(async () => {
+    await recovery?.boot();
+    rule("request.safe", !!recovery?.safe, "POST");
+    atomic(() => entries.forEach((entry) => restore(s, entry)));
+    return unsentAlerts(s);
+  });
+  sendAlerts(unsent, s, env, run, waitUntil);
+}
 // Native requests use ADMIN_PUBLIC_URL, so also check the incoming Host.
 const loopback = (host: string) => flag("request.loopback", host);
 function localOrigin(origin: string) {
@@ -157,7 +193,7 @@ export async function handle(
   run: Run = (fn) => fn(),
   atomic: Atomic = (fn) => fn(),
   recovery?: Recovery,
-  waitUntil?: (task: Promise<void>) => void,
+  waitUntil?: WaitUntil,
   sql?: Sql,
 ) {
   const url = new URL(request.url);
@@ -257,7 +293,7 @@ export async function handle(
         return finish(await passwordLogin(b.username, b.password, s, env, !local, run));
       if (env.CORE_SSO_URL && action === "POST /api/auth/logout")
         return finish(await logout(request, s, env, !local, run, waitUntil));
-      let unsent: [string, [string, string]][] = [];
+      let unsent: Alert[] = [];
       const work = () => run(async () => {
         try {
           await recovery?.boot(
@@ -277,7 +313,7 @@ export async function handle(
             recovery,
             sql,
           );
-          unsent = [...s.list<[string, string]>({ prefix: alerts, limit: Number(recall("limit.alerts")) })];
+          unsent = env.HOLDING ? [] : unsentAlerts(s);
           return answer;
         } catch (e) {
           return failure(e, request, locale);
@@ -288,24 +324,13 @@ export async function handle(
         await validateSession(s, result.recheck, env, run);
         result = await work();
       }
-      // Delivery waits outside the gate. Its record goes back through it to be committed.
-      const outbox = {
-        put: (key: string, value: unknown) => run(async () => s.put(key, value)),
-      };
-      const background = (task: Promise<unknown>) => {
-        const settled = task.then(() => {}, () => {});
-        waitUntil?.(settled);
-      };
+      const outbox = gated(s, run);
       // Any request also sends the alerts that an interrupted one left behind.
-      for (const [key, message] of unsent) if (!sending.has(key)) {
-        sending.add(key);
-        background(deliver(env, outbox, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...message)
-          .then(() => run(async () => s.delete(key))).finally(() => sending.delete(key)));
-      }
+      sendAlerts(unsent, s, env, run, waitUntil);
       if (result instanceof Response) return finish(result);
       check(!("recheck" in result), "SSO_UNAVAILABLE", 503);
       if ("later" in result) return finish(await result.later(run));
-      if (result.notice) background(deliver(env, outbox, ...result.notice));
+      if (result.notice) background(deliver(env, outbox, ...result.notice), waitUntil);
       const delivery = result.mail
         ? await deliver(env, outbox, ...result.mail)
         : undefined;
