@@ -114,18 +114,14 @@ export function release(s: KeyValues, { id, email, updated_at }: Entry) {
 }
 /** Saves a held signup like a new submission. Repeating it changes nothing. */
 export function restore(s: KeyValues, held: Entry) {
+  // An approved or declined request is no longer pending, so look at every entry of this address.
+  const latest = Math.max(0, ...Array.from(s.list<Entry>({ prefix: "waitlist:" }), ([, entry]) => entry)
+    .filter((entry) => entry.email === held.email).map((entry) => millis(entry.updated_at)));
+  if (flag("signup.superseded", latest, millis(held.updated_at))) return;
   const previous = pending(s, held.email);
-  const saved = s.get<Entry>("waitlist:" + held.id) ?? previous;
-  if (flag("signup.superseded", millis(saved?.updated_at), millis(held.updated_at))) return;
-  save(s, {
-    ...previous,
-    ...held,
-    id: previous?.id ?? held.id,
-    company: held.company || previous?.company || "",
-    use_case: held.use_case || previous?.use_case || "",
-    source: held.source || previous?.source || "",
-    created_at: previous?.created_at ?? held.created_at,
-  });
+  const kept = previous && Object.fromEntries(Object.entries(previous).filter(([field]) =>
+    flag("signup.keepsSaved", field, !held[field as keyof Entry])));
+  save(s, { ...previous, ...held, ...kept });
 }
 
 export function signup(

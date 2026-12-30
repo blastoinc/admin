@@ -307,6 +307,32 @@ test("a held signup never replaces a newer submission or a decision", { skip: !D
     [["Held", "bob@example.org", "approved"], ["Newer", "ana@example.org", "pending"]]);
 });
 
+test("a held signup respects a decision about an earlier request", { skip: !DatabaseSync }, async (t) => {
+  const DB = fakeD1(), app = open({ BLASTO_DATABASE: "d1", DB });
+  await app.api("auth/setup", user);
+  const { id } = (await app.api("v1/waitlist", { name: "First", email: "ana@example.org" })).data.request;
+  const { send, rows, recover, wake } = stalling(t, app.storage, DB, "revision");
+  assert.equal((await send("v1/waitlist", { name: "Again", email: "ana@example.org" })).status, 200);
+  recover();
+  await new Promise((done) => setImmediate(done));
+  await app.api(`admin/waitlist/${id}/approve`, {});
+  await wake();
+  assert.deepEqual(rows("waitlist").map(({ name, status }) => [name, status]), [["First", "approved"]]);
+});
+
+test("every held signup is copied and announced, however many there are", { skip: !DatabaseSync }, async (t) => {
+  const DB = fakeD1(), app = open({ BLASTO_DATABASE: "d1", DB });
+  await app.api("auth/setup", user);
+  const { send, rows, recover, wake } = stalling(t, app.storage, DB, "revision");
+  const count = 55;
+  await Promise.all(Array.from({ length: count }, (_, i) =>
+    send("v1/waitlist", { name: "Guest", email: `guest${i}@example.org` }, { "CF-Connecting-IP": "192.0.2." + i })));
+  recover();
+  await wake();
+  for (let i = 0; i < 40 && rows("waitlist-alert").length; i++) await settle();
+  assert.deepEqual([rows("waitlist").length, rows("outbox").length, rows("waitlist-alert").length], [count, count, 0]);
+});
+
 test("a held signup stays when the owner object does not accept it", { skip: !DatabaseSync }, async (t) => {
   t.mock.method(console, "error", () => {});
   let alarm = null;

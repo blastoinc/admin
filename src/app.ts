@@ -154,7 +154,12 @@ function sendAlerts(unsent: Alert[], s: KeyValues, env: Config, run: Run, waitUn
   for (const [key, message] of unsent) if (!sending.has(key)) {
     sending.add(key);
     background(deliver(env, gated(s, run), env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...message)
-      .then(() => run(async () => s.delete(key))).finally(() => sending.delete(key)), waitUntil);
+      .then(() => run(async () => {
+        s.delete(key);
+        return unsentAlerts(s);
+      })).finally(() => sending.delete(key))
+      // One list holds only a few alerts, so go on until none are left.
+      .then((rest) => sendAlerts(rest, s, env, run, waitUntil)), waitUntil);
   }
 }
 /** Saves signups that were held while the database was unavailable, then sends their alerts. */
