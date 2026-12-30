@@ -2,7 +2,7 @@ import { invoices } from "./invoices.ts";
 import { invoke } from "./blasto-runtime.ts";
 import { appSwitcher } from "./app-switcher.ts";
 import type { KeyValues } from "./adapters/storage.ts";
-import { signup, type SignupRoute } from "./signup.ts";
+import { alerts, signup, type SignupRoute } from "./signup.ts";
 import { bindMachine, freePremium, grantForLicense, syncGrant, syncTenantGrants, withFreeCaps, type Sql } from "./free-premium.ts";
 import { installer } from "./installer.ts";
 import { call, flag, read, recall, rule } from "./rules.ts";
@@ -81,7 +81,6 @@ type Result = {
   data: object;
   blocked?: boolean;
   cookie?: string;
-  alert?: [string, string];
   mail?: [string, string, string];
   inviteMail?: boolean;
   // Sent in the background. The answer must not reveal whether there was a message.
@@ -137,6 +136,8 @@ export function signupCors(request: Request, response: Response, env: Config) {
   }
   return response;
 }
+// Keeps two requests from sending the same alert at once.
+const sending = new Set<string>();
 // Native requests use ADMIN_PUBLIC_URL, so also check the incoming Host.
 const loopback = (host: string) => flag("request.loopback", host);
 function localOrigin(origin: string) {
@@ -256,6 +257,7 @@ export async function handle(
         return finish(await passwordLogin(b.username, b.password, s, env, !local, run));
       if (env.CORE_SSO_URL && action === "POST /api/auth/logout")
         return finish(await logout(request, s, env, !local, run, waitUntil));
+      let unsent: [string, [string, string]][] = [];
       const work = () => run(async () => {
         try {
           await recovery?.boot(
@@ -263,7 +265,7 @@ export async function handle(
               url.pathname === "/api/migrations/run" &&
               b.dry_run === true,
           );
-          return await route(
+          const answer = await route(
             request,
             url,
             local,
@@ -275,6 +277,8 @@ export async function handle(
             recovery,
             sql,
           );
+          unsent = [...s.list<[string, string]>({ prefix: alerts, limit: Number(recall("limit.alerts")) })];
+          return answer;
         } catch (e) {
           return failure(e, request, locale);
         }
@@ -284,19 +288,24 @@ export async function handle(
         await validateSession(s, result.recheck, env, run);
         result = await work();
       }
-      if (result instanceof Response) return finish(result);
-      check(!("recheck" in result), "SSO_UNAVAILABLE", 503);
-      if ("later" in result) return finish(await result.later(run));
       // Delivery waits outside the gate. Its record goes back through it to be committed.
       const outbox = {
         put: (key: string, value: unknown) => run(async () => s.put(key, value)),
       };
-      const background = (...message: [string, string, string, string?]) => {
-        const task = deliver(env, outbox, ...message).then(() => {}, () => {});
-        waitUntil?.(task);
+      const background = (task: Promise<unknown>) => {
+        const settled = task.then(() => {}, () => {});
+        waitUntil?.(settled);
       };
-      if (result.alert) background(env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...result.alert);
-      if (result.notice) background(...result.notice);
+      // Any request also sends the alerts that an interrupted one left behind.
+      for (const [key, message] of unsent) if (!sending.has(key)) {
+        sending.add(key);
+        background(deliver(env, outbox, env.WAITLIST_ALERT_EMAIL || "hello@blasto.dev", ...message)
+          .then(() => run(async () => s.delete(key))).finally(() => sending.delete(key)));
+      }
+      if (result instanceof Response) return finish(result);
+      check(!("recheck" in result), "SSO_UNAVAILABLE", 503);
+      if ("later" in result) return finish(await result.later(run));
+      if (result.notice) background(deliver(env, outbox, ...result.notice));
       const delivery = result.mail
         ? await deliver(env, outbox, ...result.mail)
         : undefined;

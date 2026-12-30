@@ -165,13 +165,16 @@ test("a failed commit reports an error and leaves no trace", { skip: !DatabaseSy
   assert.deepEqual(await names(app), ["kept"]);
 });
 
+// Lets background delivery finish.
+const settle = async () => { for (let i = 0; i < 50; i++) await new Promise(setImmediate); };
 // Like Cloudflare, replaces the object once an error escapes its gate. Only the first object's D1 connection stalls.
 function stalling(t, storage, DB, step) {
   t.mock.method(console, "error", () => {});
   const wait = globalThis.setTimeout, waits = [];
   t.mock.method(globalThis, "setTimeout", (fn, ms) => { waits.push(ms); return wait(fn, ms / 100); });
   const never = () => new Promise(() => {});
-  const stuck = step === "write" ? { ...DB, batch: never } : { ...DB, prepare: () => ({ first: never }) };
+  const stuck = step === "acknowledgment" ? { ...DB, batch: (list) => DB.batch(list).then(never) }
+    : step === "write" ? { ...DB, batch: never } : { ...DB, prepare: () => ({ first: never }) };
   let objects = 0, current;
   const start = (db) => {
     objects++;
@@ -217,11 +220,37 @@ for (const [step, deadline] of [["revision", 3000], ["write", 10000]])
     assert.equal(DB.db.prepare("SELECT id FROM blasto_admin_records WHERE id LIKE 'waitlist:%'").all().length, 1);
   });
 
+test("a waitlist alert survives a write that D1 saves but never confirms", { skip: !DatabaseSync }, async (t) => {
+  const DB = fakeD1(), app = open({ BLASTO_DATABASE: "d1", DB });
+  await app.api("auth/setup", user);
+  const { send, objects } = stalling(t, app.storage, DB, "acknowledgment");
+  const count = (kind) => DB.db.prepare("SELECT id FROM blasto_admin_records WHERE id LIKE ?").all(kind + ":%").length;
+  const join = async () => {
+    assert.equal((await send("v1/waitlist", { name: "Ana", email: "ana@example.org" })).status, 200);
+    await settle();
+    assert.deepEqual([count("waitlist"), count("outbox"), count("waitlist-alert")], [1, 1, 0]);
+  };
+  await join();
+  assert.equal(objects(), 2);
+  await join();
+});
+
+test("the next request sends an alert that was left behind", { skip: !DatabaseSync }, async () => {
+  const app = open({});
+  await app.api("auth/setup", user);
+  app.storage.kv.put("waitlist-alert:lost", ["Subject", "Text"]);
+  await app.api("auth/session");
+  await settle();
+  assert.deepEqual((await app.api("admin/outbox")).outbox.map((mail) => mail.subject), ["Subject"]);
+  assert.equal(app.storage.kv.get("waitlist-alert:lost"), undefined);
+});
+
 test("a stalled D1 reports an error for a change that must not run twice", { skip: !DatabaseSync }, async (t) => {
   const DB = fakeD1(), app = open({ BLASTO_DATABASE: "d1", DB });
   await app.api("auth/setup", user);
   const { send, objects } = stalling(t, app.storage, DB, "revision");
-  const login = () => send("auth/login", user, { "Accept-Language": "es" });
+  // The language in the body wins over the browser's.
+  const login = () => send("auth/login", { ...user, locale: "es" }, { "Accept-Language": "en" });
   const failed = await login();
   assert.equal(failed.status, 503);
   const { error, message } = await failed.json();

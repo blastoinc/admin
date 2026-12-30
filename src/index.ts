@@ -140,17 +140,20 @@ export default {
     // Each call needs a new stub, because an error breaks the old one.
     const admin = (request: Request) => env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request);
     return dispatch(request, async () => {
-      const again = flag("route.repeatable", request.method, new URL(request.url).pathname) && request.clone();
+      const copy = request.clone();
+      const again = flag("route.repeatable", request.method, new URL(request.url).pathname);
       try {
         try {
           return await admin(request);
         } catch (error) {
           if (!again || (error as { overloaded?: boolean }).overloaded) throw error;
-          return await admin(again);
+          return await admin(copy.clone());
         }
       } catch (error) {
         console.error("Admin request failed", (error as Error).message);
-        const response = failure(new Failure("DATABASE_UNAVAILABLE", 503), request, negotiatedLanguage(request) ?? DEFAULT_LANGUAGE);
+        const body = await copy.json().catch(() => null) as { locale?: unknown } | null;
+        const locale = normalizeLanguage(body?.locale) ?? negotiatedLanguage(request) ?? DEFAULT_LANGUAGE;
+        const response = failure(new Failure("DATABASE_UNAVAILABLE", 503), request, locale);
         return signupCors(request, response, env);
       }
     }, env);

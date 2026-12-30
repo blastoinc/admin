@@ -70,6 +70,47 @@ export interface Backend {
   run<T>(work: Work<T>): Promise<T>;
   close(): Promise<void>;
 }
+/** Runs requests one at a time, each in its own session. Work that ends later, such as delivery, gets a new one. */
+export function sessions(database: Backend) {
+  let pending: Promise<unknown> = Promise.resolve();
+  function next<T>(work: Work<T>): Promise<T> {
+    const result = pending.then(() => database.run(work));
+    pending = result.then(() => {}, () => {});
+    return result;
+  }
+  return {
+    settled: () => pending,
+    run: <T>(work: (storage: AdminStorage, kv: KeyValues, gate: <V>(fn: () => Promise<V>) => Promise<V>) => Promise<T>) =>
+      next(async (storage, flush) => {
+        let { kv } = storage, open = true, active: Promise<unknown> = Promise.resolve();
+        const current: KeyValues = {
+          get: (key) => kv.get(key),
+          put: (key, value) => kv.put(key, value),
+          delete: (key) => kv.delete(key),
+          list: (options) => kv.list(options),
+        };
+        const commit = async <V>(fn: () => Promise<V>, save: () => Promise<void>) => {
+          const value = await fn();
+          await save();
+          return value;
+        };
+        try {
+          return await work(storage, current, (fn) => {
+            if (!open) return next((later, save) => {
+              kv = later.kv;
+              return commit(fn, save);
+            });
+            const result = commit(fn, flush);
+            active = Promise.allSettled([active, result]);
+            return result;
+          });
+        } finally {
+          open = false;
+          await active;
+        }
+      }),
+  };
+}
 export function localDatabase(path: string): Backend {
   const db = sqlite(path);
   return {

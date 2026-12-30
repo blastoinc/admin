@@ -76,6 +76,8 @@ export function throttle(s: KeyValues, atomic: <T>(fn: () => T) => T, name: stri
   });
   if (retry) throw new Failure("RATE_LIMITED", 429, retry);
 }
+/** Alerts are saved with their entry and stay here until they are delivered. */
+export const alerts = "waitlist-alert:";
 /** Waitlist entries of this address that are pending or were invited. */
 export function waitlisted(s: KeyValues, address: string) {
   return Array.from(s.list<Entry>({ prefix: "waitlist:" }), ([, entry]) => entry)
@@ -94,7 +96,6 @@ export function signup(
   ip: string,
 ): {
   data: { data: object };
-  alert?: [string, string];
   mail?: [string, string, string];
   inviteMail?: boolean;
 } {
@@ -198,15 +199,15 @@ function applySignup(
       };
       s.put("waitlist:" + request.id, request);
       s.put(pendingKey, request.id);
-      const response = result({ request: { id: request.id, status: request.status } });
       const marker = "waitlist-alerted:" + address;
-      if (s.get(marker)) return response;
-      s.put(marker, true);
-      const alert: [string, string] = [
-        translate(request.language, "waitAlert"),
-        translate(request.language, "waitDetails", { ...request }),
-      ];
-      return { ...response, alert };
+      if (!s.get(marker)) {
+        s.put(marker, true);
+        s.put(alerts + request.id, [
+          translate(request.language, "waitAlert"),
+          translate(request.language, "waitDetails", { ...request }),
+        ]);
+      }
+      return result({ request: { id: request.id, status: request.status } });
     }
     const code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
     rule("signup.code", b.code !== undefined && b.code !== null && b.code !== "",
@@ -272,6 +273,7 @@ function applySignup(
     if (pendingId === id) s.delete(pendingKey);
     s.delete(key);
     s.delete("waitlist-alerted:" + request.email);
+    s.delete(alerts + id);
     audit(id, "waitChanged");
     return result({ deleted: true });
   }
