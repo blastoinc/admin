@@ -198,11 +198,25 @@ async function uploadVersion(worker, liveId, metadata, files) {
   return postJson(`/workers/${worker}/versions`, body)
 }
 
+// Cloudflare can need a moment before it finds a version that it has just accepted.
+async function uploadedVersion(worker, id) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await cf(`/scripts/${worker}/versions/${id}`)
+    } catch (error) {
+      if (attempt === 20 || !error.message.includes('"code":100146')) throw error
+      await delay(3000)
+    }
+  }
+}
+
 function compareVersions(before, next) {
   const bindings = v => [...v.resources.bindings].sort((a, b) => a.name.localeCompare(b.name))
   if (!isDeepStrictEqual(bindings(before), bindings(next))) fail('Version does not keep the live bindings.')
+  // Cloudflare's newer endpoint leaves out the migration tag until the version is live. No release sends a migration.
+  const tag = before.resources.script_runtime.migration_tag
   const runtime = ({ resources: { script_runtime: r } }) =>
-    [r.compatibility_date, r.compatibility_flags || [], r.limits, r.migration_tag]
+    [r.compatibility_date, r.compatibility_flags || [], r.limits, r.migration_tag ?? tag]
   if (!isDeepStrictEqual(runtime(before), runtime(next))) fail('Version changes compatibility, limits or migrations.')
 }
 
@@ -442,7 +456,7 @@ async function deploy(name, env, flags, result = {}) {
     if (flags.dry) { result.result = 'dry run'; return }
     if (assets) metadata.assets = await uploadAssets(worker, assets)
     const uploaded = await uploadVersion(worker, before.id, metadata, modules)
-    const next = await cf(`/scripts/${worker}/versions/${uploaded.id}`)
+    const next = await uploadedVersion(worker, uploaded.id)
     compareVersions(before.version, next)
     if (flags['upload-only']) return console.log(`Verified version ${uploaded.id}`)
     await cutover(name, env, before, uploaded.id, metadata.annotations['workers/message'], result, assets?.asset)
