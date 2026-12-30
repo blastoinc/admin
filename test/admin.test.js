@@ -1113,7 +1113,7 @@ test("the owner can delete a waitlist entry in any status and the address can jo
     assert.equal(audit.filter((row) => row.action === "waitChanged" && JSON.stringify(row).includes(id)).length,
       status === "pending" ? 1 : 2);
     assert.deepEqual((await api("admin/waitlist")).data.requests.map((r) => r.id), [other]);
-    for (const key of ["waitlist:" + id, "pending-email:" + address, "waitlist-alerted:" + address])
+    for (const key of ["waitlist:" + id, "pending-email:" + address, "waitlist-alerted:" + address, "waitlist-alert:" + id])
       assert.equal(kv.get(key), undefined, key);
     assert.equal(kv.get("pending-email:other@example.org"), other);
     assert.equal((await api(path + id, undefined, 404, "DELETE")).error, "Not found");

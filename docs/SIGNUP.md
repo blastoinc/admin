@@ -37,4 +37,4 @@ Use same-origin blasto_session. Missing session gives 401 Sign in required. Malf
 * DELETE /api/v1/admin/waitlist/:id returns {deleted:true}. Revoke any issued invite separately.
 * Entry = {id,name,email,company,use_case,language,source,status,created_at,updated_at,note?,invite_id?,invite_code?}.
 
-Admin uses WAITLIST_ALERT_EMAIL (default hello@blasto.dev), EMAIL binding and verified EMAIL_FROM. ADMIN_PUBLIC_URL sets the email footer. Missing delivery configuration or send failure leaves an owner outbox entry. Waitlist alerts stay asynchronous. Invite emails wait for delivery and report email_sent.
+Admin uses WAITLIST_ALERT_EMAIL (default hello@blasto.dev), EMAIL binding and verified EMAIL_FROM. ADMIN_PUBLIC_URL sets the email footer. Missing delivery configuration or send failure leaves an owner outbox entry. Waitlist alerts stay asynchronous. Each alert is saved with its entry until delivery, so the next request sends one that an interruption left behind. A second copy is possible if the interruption comes after sending. Invite emails wait for delivery and report email_sent.
