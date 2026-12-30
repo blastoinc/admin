@@ -2,14 +2,14 @@ import { invoke } from "./blasto-runtime.ts";
 import { appIcons } from "./app-icons.ts";
 import { r2 } from "./adapters/r2.ts";
 import { d1 } from "./adapters/d1.ts";
-import { detach, mirror, type Connect, type Session } from "./adapters/mirror.ts";
+import { detach, mirror, Stalled, type Connect, type Session } from "./adapters/mirror.ts";
 import { Recovery } from "./migrations.ts";
-import { handle } from "./app.ts";
+import { failure, handle } from "./app.ts";
 import type { Config } from "./email.ts";
 import type { SsoConfig } from "./core-sso.ts";
 import { negotiatedLanguage, normalizeLanguage, DEFAULT_LANGUAGE, type Language } from "./languages.ts";
 import { translate } from "./i18n.ts";
-import { call, Failure, recall } from "./rules.ts";
+import { call, Failure, flag, recall } from "./rules.ts";
 import { renderHtml } from "./ui.ts";
 import { renderDevice } from "./device-page.ts";
 import { assetAnswer, hashAssets } from "./assets.ts";
@@ -36,6 +36,7 @@ function database({ BLASTO_DATABASE: choice, DB, HYPERDRIVE }: Env, mysql?: MySq
 export class AdminDO {
   private recovery?: Recovery;
   private database?: ReturnType<typeof mirror>;
+  private stalled?: Stalled;
   constructor(
     private state: DurableObjectState,
     private env: Env,
@@ -51,13 +52,18 @@ export class AdminDO {
     const { database, state } = this;
     if (!database) return state.blockConcurrencyWhile(fn);
     // An error that escapes the gate resets the object, so carry it out as a value.
+    // A stalled database needs that reset. Otherwise Cloudflare does it after 30 seconds.
     const result = await state.blockConcurrencyWhile(() =>
-      database.run(fn).then((value) => ({ value }), (error: unknown) => ({ error })));
+      database.run(fn).then((value) => ({ value }), (error: unknown) => {
+        if (!(error instanceof Stalled)) return { error };
+        console.error("Admin restarts", error.message);
+        throw this.stalled = error;
+      }));
     if ("error" in result) throw result.error;
     return result.value;
   }
-  fetch(request: Request) {
-    return handle(
+  async fetch(request: Request) {
+    const response = await handle(
       request,
       this.database?.storage.kv ?? this.state.storage.kv,
       this.env.BUCKET ? { ...this.env, OBJECTS: r2(this.env.BUCKET) } : this.env,
@@ -67,6 +73,8 @@ export class AdminDO {
       (task) => this.state.waitUntil?.(task),
       (this.database?.storage ?? this.state.storage).sql,
     );
+    if (this.stalled) throw this.stalled;
+    return response;
   }
 }
 function html(body: string, language: Language, headers: Record<string, string> = {}, siteKey = "") {
@@ -129,6 +137,21 @@ export async function dispatch(request: Request, api: () => Promise<Response>, e
 }
 export default {
   fetch(request: Request, env: Env) {
-    return dispatch(request, () => env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request), env);
+    // Each call needs a new stub, because an error breaks the old one.
+    const admin = (request: Request) => env.ADMIN.get(env.ADMIN.idFromName("owner")).fetch(request);
+    return dispatch(request, async () => {
+      const again = flag("route.repeatable", request.method, new URL(request.url).pathname) && request.clone();
+      try {
+        try {
+          return await admin(request);
+        } catch (error) {
+          if (!again || (error as { overloaded?: boolean }).overloaded) throw error;
+          return await admin(again);
+        }
+      } catch (error) {
+        console.error("Admin request failed", (error as Error).message);
+        return failure(new Failure("DATABASE_UNAVAILABLE", 503), request, negotiatedLanguage(request) ?? DEFAULT_LANGUAGE);
+      }
+    }, env);
   },
 };

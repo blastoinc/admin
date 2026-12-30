@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 register("../scripts/loader.mjs", import.meta.url);
-const { AdminDO } = await import("../src/index.ts");
+const { default: worker, AdminDO } = await import("../src/index.ts");
 const { AdminDO: HyperdriveDO } = await import("../src/hyperdrive.ts");
 const { catalogs } = await import("../src/i18n.ts");
 const { DatabaseSync } = await import("node:sqlite").catch(() => ({}));
@@ -163,6 +163,73 @@ test("a failed commit reports an error and leaves no trace", { skip: !DatabaseSy
   assert.deepEqual(await names(app), []);
   await app.api("admin/tenants", tenant("kept"));
   assert.deepEqual(await names(app), ["kept"]);
+});
+
+// Like Cloudflare, replaces the object once an error escapes its gate. Only the first object's D1 connection stalls.
+function stalling(t, storage, DB, step) {
+  t.mock.method(console, "error", () => {});
+  const wait = globalThis.setTimeout, waits = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { waits.push(ms); return wait(fn, ms / 100); });
+  const never = () => new Promise(() => {});
+  const stuck = step === "write" ? { ...DB, batch: never } : { ...DB, prepare: () => ({ first: never }) };
+  let objects = 0, current;
+  const start = (db) => {
+    objects++;
+    let pending = Promise.resolve();
+    return new AdminDO({
+      storage, waitUntil() {},
+      blockConcurrencyWhile(fn) {
+        const result = pending.then(fn);
+        pending = result.catch(() => {});
+        return result;
+      },
+    }, { BLASTO_DATABASE: "d1", DB: db });
+  };
+  current = start(stuck);
+  const env = { ADMIN: { idFromName: (name) => name, get: () => ({
+    async fetch(request) {
+      const object = current;
+      try {
+        return await object.fetch(request);
+      } catch (error) {
+        if (object === current) current = start(DB);
+        throw error;
+      }
+    },
+  }) } };
+  return {
+    waits, objects: () => objects,
+    send: (path, body, headers = {}) => worker.fetch(new Request("https://admin.example/api/" + path, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
+    }), env),
+  };
+}
+for (const [step, deadline] of [["revision", 3000], ["write", 10000]])
+  test("a waitlist request survives a D1 " + step + " that never answers", { skip: !DatabaseSync }, async (t) => {
+    const DB = fakeD1(), app = open({ BLASTO_DATABASE: "d1", DB });
+    await app.api("auth/setup", user);
+    const { send, waits, objects } = stalling(t, app.storage, DB, step);
+    const response = await send("v1/waitlist", { name: "Ana", email: "ana@example.org", source: "website" });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.request.status, "pending");
+    assert.ok(waits.includes(deadline));
+    assert.equal(objects(), 2);
+    assert.equal(DB.db.prepare("SELECT id FROM blasto_admin_records WHERE id LIKE 'waitlist:%'").all().length, 1);
+  });
+
+test("a stalled D1 reports an error for a change that must not run twice", { skip: !DatabaseSync }, async (t) => {
+  const DB = fakeD1(), app = open({ BLASTO_DATABASE: "d1", DB });
+  await app.api("auth/setup", user);
+  const { send, objects } = stalling(t, app.storage, DB, "revision");
+  const login = () => send("auth/login", user, { "Accept-Language": "es" });
+  const failed = await login();
+  assert.equal(failed.status, 503);
+  const { error, message } = await failed.json();
+  assert.equal(error, "DATABASE_UNAVAILABLE");
+  assert.equal(message, catalogs.es.DATABASE_UNAVAILABLE);
+  // The next request reaches a working object.
+  assert.equal((await login()).status, 200);
+  assert.equal(objects(), 2);
 });
 
 test("a database from another installation is never overwritten", { skip: !DatabaseSync }, async () => {

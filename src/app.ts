@@ -94,7 +94,7 @@ type Recheck = { recheck: CoreSession };
 const now = () => new Date().toISOString();
 const after = (days: number, start = Date.now()) =>
   new Date(start + days * day).toISOString();
-function failure(e: unknown, request: Request, locale: Language) {
+export function failure(e: unknown, request: Request, locale: Language) {
   const envelope = flag("route.versioned", new URL(request.url).pathname)
     ? version
     : { api_version: "1" };

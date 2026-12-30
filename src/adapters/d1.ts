@@ -1,4 +1,5 @@
-import type { Row, Session } from "./mirror.ts";
+import { Stalled, type Row, type Session } from "./mirror.ts";
+import { recall } from "../rules.ts";
 
 const schema = [
   "CREATE TABLE IF NOT EXISTS blasto_admin_records(kind TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(kind,id))",
@@ -7,23 +8,36 @@ const schema = [
 // D1 limits the size of one result, so load in ranges of about this many characters.
 const page = 8_000_000;
 
+async function within<T>(step: "revision" | "load" | "write", task: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Stalled("D1 stalled: " + step)),
+      Number(recall("request.databaseDeadline", step)));
+  });
+  try {
+    return await Promise.race([task, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function d1(db: D1Database): Promise<Session> {
   const current = () =>
-    db.prepare("SELECT revision FROM blasto_admin_meta WHERE id=1").first<string>("revision");
+    within("revision", db.prepare("SELECT revision FROM blasto_admin_meta WHERE id=1").first<string>("revision"));
   return {
     async revision() {
       try {
         return await current();
       } catch (error) {
         if (!/no such table/i.test(String(error))) throw error;
-        await db.batch(schema.map((sql) => db.prepare(sql)));
+        await within("write", db.batch(schema.map((sql) => db.prepare(sql))));
         return current();
       }
     },
     async load() {
-      const { results: sizes } = await db.prepare(
+      const { results: sizes } = await within("load", db.prepare(
         "SELECT rowid AS n,length(body) AS size FROM blasto_admin_records ORDER BY rowid",
-      ).all<{ n: number; size: number }>();
+      ).all<{ n: number; size: number }>());
       const rows: Row[] = [];
       for (let i = 0; i < sizes.length;) {
         const start = sizes[i].n;
@@ -32,9 +46,9 @@ export async function d1(db: D1Database): Promise<Session> {
           total += sizes[i].size;
           end = sizes[i++].n;
         }
-        const { results } = await db.prepare(
+        const { results } = await within("load", db.prepare(
           "SELECT kind,id,body FROM blasto_admin_records WHERE rowid BETWEEN ? AND ?",
-        ).bind(start, end).all<Row>();
+        ).bind(start, end).all<Row>());
         for (const row of results) rows.push(row);
       }
       return rows;
@@ -46,10 +60,10 @@ export async function d1(db: D1Database): Promise<Session> {
         : db.prepare("UPDATE blasto_admin_meta SET revision=CASE revision WHEN ? THEN ? END WHERE id=1")
           .bind(expected, next);
       try {
-        await db.batch([claim, ...rows.map(({ kind, id, body }) => body === null
+        await within("write", db.batch([claim, ...rows.map(({ kind, id, body }) => body === null
           ? db.prepare("DELETE FROM blasto_admin_records WHERE kind=? AND id=?").bind(kind, id)
           : db.prepare("INSERT OR REPLACE INTO blasto_admin_records(kind,id,body) VALUES(?,?,?)")
-            .bind(kind, id, body))]);
+            .bind(kind, id, body))]));
         return true;
       } catch (error) {
         if (/constraint failed: blasto_admin_meta/i.test(String(error))) return false;
